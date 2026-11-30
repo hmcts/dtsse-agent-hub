@@ -4,7 +4,7 @@ import { describeElement } from "@/feedback/anchor-words";
 import type { WidgetAnchor } from "@/feedback/protocol";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { MentionInput, type MentionPerson } from "./MentionInput";
-import { button, Icon } from "./shellLook";
+import { button, Icon, Key } from "./shellLook";
 import { ThreadCard } from "./ThreadCard";
 
 export interface ThreadActions {
@@ -19,6 +19,7 @@ export interface ThreadActions {
  */
 export function CommentsRail({
   path,
+  unavailable,
   draftAnchor,
   draftBody,
   onDraftBody,
@@ -36,6 +37,8 @@ export function CommentsRail({
   actionsFor
 }: {
   path: string | null;
+  /** The page in the frame has no widget, so `path` is the last page that had one. */
+  unavailable: boolean;
   draftAnchor: WidgetAnchor | null;
   draftBody: string;
   onDraftBody: (body: string) => void;
@@ -57,8 +60,8 @@ export function CommentsRail({
       <div className="flex items-start gap-2 border-b border-asst-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold text-asst-text">Comments on this page</h2>
-          <p className="truncate text-xs text-asst-faint" title={path ?? undefined}>
-            {path === null ? "Waiting for the page" : `${openCount} open · ${path}`}
+          <p className="truncate text-xs text-asst-faint" title={unavailable ? undefined : (path ?? undefined)}>
+            {railSubtitle(unavailable, path, openCount)}
           </p>
         </div>
         <label className="mt-0.5 flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-asst-muted hover:text-asst-text">
@@ -100,7 +103,7 @@ export function CommentsRail({
             />
             <div className="flex items-center gap-2">
               <p className="mr-auto text-[11px] text-asst-faint">
-                <kbd className="font-sans">Ctrl</kbd>+<kbd className="font-sans">Enter</kbd> to save
+                <Key>Ctrl</Key>+<Key>Enter</Key> to save
               </p>
               <button type="button" onClick={onDiscard} className={button("quiet")}>
                 Discard
@@ -112,7 +115,7 @@ export function CommentsRail({
           </form>
         )}
         {visible.length === 0 && draftAnchor === null ? (
-          <EmptyComments canComment={canComment} />
+          <EmptyComments canComment={canComment} unavailable={unavailable} />
         ) : (
           <ol className="flex flex-col gap-3">
             {visible.map(({ thread, number }) => (
@@ -135,7 +138,14 @@ export function CommentsRail({
   );
 }
 
-function EmptyComments({ canComment }: Readonly<{ canComment: boolean }>) {
+function railSubtitle(unavailable: boolean, path: string | null, openCount: number): string {
+  if (unavailable) {
+    return "Page not available for feedback";
+  }
+  return path === null ? "Waiting for the page" : `${openCount} open · ${path}`;
+}
+
+function EmptyComments({ canComment, unavailable }: Readonly<{ canComment: boolean; unavailable: boolean }>) {
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
       <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-full bg-asst-field text-asst-muted">
@@ -145,12 +155,11 @@ function EmptyComments({ canComment }: Readonly<{ canComment: boolean }>) {
         <>
           <p className="text-sm font-medium text-asst-text">No comments on this page yet.</p>
           <p className="text-[13px] text-asst-muted">
-            Choose Add comment, or press <kbd className="rounded border border-asst-strong px-1 font-sans text-[11px]">Alt</kbd>+
-            <kbd className="rounded border border-asst-strong px-1 font-sans text-[11px]">C</kbd>, then pick the part of the page your comment is about.
+            Choose Add comment, or press <Key>Alt</Key>+<Key>C</Key>, then pick the part of the page your comment is about.
           </p>
         </>
       ) : (
-        <p className="text-[13px] text-asst-muted">Waiting for the page…</p>
+        <p className="text-[13px] text-asst-muted">{unavailable ? "This page is not available for feedback." : "Waiting for the page…"}</p>
       )}
     </div>
   );

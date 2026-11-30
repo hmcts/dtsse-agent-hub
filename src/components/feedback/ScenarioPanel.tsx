@@ -39,7 +39,7 @@ function ScenarioText({ scenario }: Readonly<{ scenario: ReviewerScenario }>) {
             {scenario.acceptanceCriteria.map((criterion, index) => (
               <li key={`${index}-${criterion.title}`} className="flex flex-col gap-1.5">
                 <h4 className="text-sm font-semibold text-asst-text">{criterion.title}</h4>
-                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-asst-line bg-asst-rail px-4 py-3 font-plex-mono text-[13px] leading-6 text-asst-body">
+                <pre className="overflow-x-auto whitespace-pre rounded-lg border border-asst-line bg-asst-rail px-4 py-3 font-plex-mono text-[13px] leading-6 text-asst-body">
                   {criterion.gherkin}
                 </pre>
               </li>
@@ -119,14 +119,14 @@ export function ScenarioPanel({
         <h2 id="scenario-title" ref={heading} tabIndex={-1} className="-mt-3 text-2xl font-semibold leading-tight text-asst-text outline-none">
           {scenario.title}
         </h2>
-        <div className="flex flex-col gap-3 rounded-xl border border-asst-line bg-asst-panel p-4">
+        <div className="flex flex-col rounded-xl border border-asst-line bg-asst-panel p-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button
               type="button"
               onClick={onStart}
               aria-describedby={scenario.hasSetUp ? undefined : "scenario-no-set-up"}
               disabled={state.phase === "running" || !scenario.hasSetUp}
-              className={`${button("primary")} h-9 px-5 text-sm`}
+              className={button("primary", "lg")}
             >
               {running ? <Spinner /> : null}
               {startLabel(here.phase)}
@@ -140,12 +140,13 @@ export function ScenarioPanel({
             )}
           </div>
           {here.phase === "failed" ? (
-            <div className="flex items-start gap-2 rounded-lg border border-asst-error/50 bg-asst-error/10 px-3 py-2 text-[13px] text-asst-text">
+            <div className="mt-3 flex items-start gap-2 rounded-lg border border-asst-error/50 bg-asst-error/10 px-3 py-2 text-[13px] text-asst-text">
               <Icon name="warning" className="mt-0.5 size-4 text-asst-error" />
               <p role="alert">{here.error}</p>
             </div>
           ) : null}
-          <div aria-live="polite" className="flex flex-col gap-2 empty:hidden">
+          {/* Always rendered, and taking space only once it has something to say, so it is in the tree before its first announcement. */}
+          <div aria-live="polite" className="flex flex-col gap-2 not-empty:mt-3">
             {elsewhere === null ? null : (
               <p className="text-[13px] text-asst-muted">Setting up “{elsewhere.title}”. Wait for it to finish before starting another.</p>
             )}
@@ -159,7 +160,7 @@ export function ScenarioPanel({
                     const current = index === here.steps.length - 1;
                     return (
                       <li key={`${index}-${label}`} className={`flex items-center gap-2 ${current ? "text-asst-text" : "text-asst-muted"}`}>
-                        {current ? <Spinner className="size-3.5 text-asst-accent" /> : <Icon name="check" className="size-3.5 text-asst-ok" />}
+                        {current ? <Spinner className="text-asst-accent" /> : <Icon name="check" className="size-3.5 text-asst-ok" />}
                         {label}
                       </li>
                     );

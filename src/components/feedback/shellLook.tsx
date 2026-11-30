@@ -1,35 +1,68 @@
 /**
- * What the review page's parts share: one set of buttons in two sizes, the spinner, and the few line icons the chrome
- * uses. The page sits around someone else's prototype, so everything here is quiet by default and only the primary
- * action carries the accent.
+ * The buttons, status badges and keys every feedback page uses, the review page's and the team's alike, so each has
+ * one definition; and the spinner and line icons of the review page's chrome. Everything is quiet by default and only
+ * the primary action carries the accent, because the review page sits around someone else's prototype.
  */
 
-type Kind = "primary" | "secondary" | "quiet" | "recording";
+type Kind = "primary" | "secondary" | "quiet" | "recording" | "danger";
 
 const BASE =
-  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-asst-accent disabled:cursor-not-allowed";
+  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-asst-accent disabled:cursor-not-allowed";
 
 const KINDS: Record<Kind, string> = {
   primary: "bg-asst-accent font-semibold text-asst-ink hover:bg-asst-accent-hover active:bg-asst-accent disabled:bg-asst-field disabled:text-asst-faint",
   secondary:
     "border border-asst-strong bg-asst-raised text-asst-text hover:bg-asst-hover active:bg-asst-active disabled:opacity-50 aria-expanded:bg-asst-active aria-pressed:bg-asst-active",
   recording: "border border-asst-error/60 bg-asst-error/10 text-asst-text hover:bg-asst-error/20 disabled:opacity-50",
+  danger: "border border-asst-error text-asst-error hover:bg-asst-hover active:bg-asst-active disabled:opacity-50",
   quiet:
     "text-asst-muted hover:bg-asst-hover hover:text-asst-text active:bg-asst-active disabled:opacity-50 aria-expanded:bg-asst-active aria-expanded:text-asst-text"
 };
 
-const SIZES = { md: "h-8 px-3 text-[13px]", sm: "h-7 px-2.5 text-xs" } as const;
+/** `sm` and `md` sit in the review page's bars; `lg` is the team's pages' size and the review page's Start. */
+const SIZES = {
+  sm: "h-7 rounded-lg px-2.5 text-xs",
+  md: "h-8 rounded-lg px-3 text-[13px]",
+  lg: "rounded-[10px] px-3.5 py-2 text-[13px]"
+} as const;
 
 export function button(kind: Kind, size: keyof typeof SIZES = "md"): string {
   return `${BASE} ${SIZES[size]} ${KINDS[kind]}`;
 }
 
-export function Spinner({ className = "size-3.5" }: Readonly<{ className?: string }>) {
+const SPINNERS = { xs: "size-2.5 border-[1.5px]", sm: "size-3 border-2", md: "size-3.5 border-2" } as const;
+
+/** `className` carries the colour; the size is `size`'s. */
+export function Spinner({ size = "md", className = "" }: Readonly<{ size?: keyof typeof SPINNERS; className?: string }>) {
   return (
     <span
       aria-hidden="true"
-      className={`inline-block shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none ${className}`}
+      className={`inline-block shrink-0 animate-spin rounded-full border-current border-t-transparent motion-reduce:animate-none ${SPINNERS[size]} ${className}`}
     />
+  );
+}
+
+export function Key({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <kbd className="rounded border border-asst-strong bg-asst-field px-1 font-sans text-[11px] text-asst-text">{children}</kbd>;
+}
+
+const STATUS_STYLE: Record<string, string> = {
+  neutral: "border-asst-line text-asst-muted",
+  open: "border-asst-accent-line text-asst-accent",
+  resolved: "border-asst-line text-asst-muted",
+  detached: "border-asst-warn text-asst-warn",
+  recording: "border-asst-warn text-asst-warn",
+  ready: "border-asst-line text-asst-muted",
+  failed: "border-asst-error text-asst-error",
+  passed: "border-asst-ok text-asst-ok"
+};
+
+/** A small rounded label coloured by a status: a thread's, a recording's, a run's, or `neutral` for a plain tag. */
+export function Badge({ status, children }: Readonly<{ status: string; children?: React.ReactNode }>) {
+  return (
+    <span className={`inline-flex max-w-full items-center gap-1 truncate rounded-full border px-2 py-px text-[11px] font-medium ${STATUS_STYLE[status] ?? ""}`}>
+      {children ?? status}
+    </span>
   );
 }
 
@@ -62,19 +95,5 @@ export function Icon({ name, className = "size-4" }: Readonly<{ name: keyof type
     >
       <path d={PATHS[name]} />
     </svg>
-  );
-}
-
-/** A small rounded label: a thread's status, a reviewer's access, a Jira key. */
-export function Chip({ tone = "neutral", children }: Readonly<{ tone?: "neutral" | "accent" | "warn"; children: React.ReactNode }>) {
-  const tones = {
-    neutral: "border-asst-line text-asst-muted",
-    accent: "border-asst-accent-line text-asst-accent",
-    warn: "border-asst-warn text-asst-warn"
-  };
-  return (
-    <span className={`inline-flex max-w-full items-center gap-1 truncate rounded-full border px-2 py-px text-[11px] font-medium leading-4 ${tones[tone]}`}>
-      {children}
-    </span>
   );
 }

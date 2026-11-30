@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Timestamp } from "@/components/time/Timestamp";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { MentionInput, type MentionPerson } from "./MentionInput";
-import { button, Chip, Icon } from "./shellLook";
+import { Badge, button, Icon } from "./shellLook";
 
 /**
  * One comment thread, as a card in the review shell's panel and the team's comments view: who raised it and when,
@@ -54,8 +54,6 @@ export function CommentBody({ body, mentions, people }: { body: string; mentions
 }
 
 export const STATUS_WORDS: Record<FeedbackThreadView["status"], string> = { open: "Open", resolved: "Resolved", detached: "Not found on the page" };
-
-const STATUS_TONE = { open: "accent", resolved: "neutral", detached: "warn" } as const;
 
 export function ThreadCard({
   thread,
@@ -155,24 +153,24 @@ export function ThreadCard({
             {first === undefined ? null : <Timestamp iso={first.createdAt} className="shrink-0 text-[11px] text-asst-faint" />}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Chip tone={STATUS_TONE[thread.status]}>
+            <Badge status={thread.status}>
               {resolved ? <Icon name="check" className="size-3" /> : null}
               {STATUS_WORDS[thread.status]}
               {resolved && thread.resolvedBy !== null ? <span className="font-normal"> by {thread.resolvedBy.name}</span> : null}
-            </Chip>
+            </Badge>
             {thread.scenario === null ? null : (
-              <Chip>
+              <Badge status="neutral">
                 <Icon name="flag" className="size-3" />
                 <span className="truncate">
                   <span className="sr-only">Scenario: </span>
                   {thread.scenario.title}
                 </span>
-              </Chip>
+              </Badge>
             )}
             {thread.jiraKeys.length === 0 ? null : (
-              <Chip>
+              <Badge status="neutral">
                 <span>In Jira {thread.jiraKeys.join(", ")}</span>
-              </Chip>
+              </Badge>
             )}
           </div>
           {where === undefined ? null : <p className="truncate text-xs text-asst-muted">On {where}</p>}

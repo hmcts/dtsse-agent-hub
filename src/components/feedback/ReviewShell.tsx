@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { initials } from "@/components/Avatar";
 import { MAX_RECORDING_MS } from "@/feedback/limits";
 import {
   isWidgetMessage,
@@ -18,7 +19,7 @@ import { type RecordingSession, startRecordingSession } from "./recording";
 import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, withRetries } from "./reviewClient";
 import { ScenarioNav } from "./ScenarioNav";
 import { ScenarioPanel } from "./ScenarioPanel";
-import { button, Chip, Icon, Spinner } from "./shellLook";
+import { Badge, button, Icon, Key, Spinner } from "./shellLook";
 import { useScenarioRun } from "./useScenarioRun";
 
 /**
@@ -489,6 +490,8 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(scenario);
   };
 
+  const accessWord = access === "team" ? "Team" : "Reviewer";
+
   const settingUp = scenarioRun.state.phase === "running" ? scenarioRun.state.scenario : null;
 
   const restartScenario = () => {
@@ -520,7 +523,9 @@ export function ReviewShell(props: ReviewShellProps) {
           Show feedback bar{recording === null ? "" : ` (recording ${clock(elapsed)})`}
         </button>
       ) : (
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-asst-line bg-asst-panel px-3">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-asst-line bg-asst-panel px-3 py-2">
+          {/* Below each breakpoint the secondary labels become screen-reader text, keeping every name, and at the narrowest
+              the controls wrap onto a second row rather than being cut off. */}
           {hasScenarios ? (
             <button
               type="button"
@@ -530,12 +535,12 @@ export function ReviewShell(props: ReviewShellProps) {
               className={button("quiet")}
             >
               <Icon name="railLeft" />
-              Scenarios
+              <span className="sr-only xl:not-sr-only">Scenarios</span>
             </button>
           ) : null}
-          <h1 className="flex min-w-0 flex-1 items-baseline gap-2 px-1 text-sm" title={`${projectName} – ${linkLabel}`}>
+          <h1 className="flex min-w-24 flex-1 items-baseline gap-2 px-1 text-sm" title={`${projectName} – ${linkLabel}`}>
             <span className="min-w-0 shrink truncate font-semibold">{projectName}</span>
-            <span aria-hidden="true" className="text-asst-faint">
+            <span aria-hidden="true" className="shrink-0 text-asst-faint">
               /
             </span>
             <span className="sr-only"> – </span>
@@ -569,7 +574,7 @@ export function ReviewShell(props: ReviewShellProps) {
               ) : (
                 <>
                   <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-asst-error" />
-                  Stop recording <span className="tabular-nums">{clock(elapsed)}</span>
+                  <span className="sr-only xl:not-sr-only">Stop recording</span> <span className="tabular-nums">{clock(elapsed)}</span>
                 </>
               )}
             </button>
@@ -583,8 +588,8 @@ export function ReviewShell(props: ReviewShellProps) {
             className={button("quiet")}
           >
             <Icon name="railRight" />
-            <span className="tabular-nums">{openCount}</span>
-            {openCount === 1 ? " open comment" : " open comments"}
+            <span className="tabular-nums">{openCount}</span>{" "}
+            <span className="sr-only xl:not-sr-only">{openCount === 1 ? "open comment" : "open comments"}</span>
           </button>
           <button type="button" onClick={() => void finish()} disabled={recordBusy || saving} className={button("secondary")}>
             Finish
@@ -593,7 +598,7 @@ export function ReviewShell(props: ReviewShellProps) {
           <details className="relative">
             <summary className={`${button("quiet")} list-none [&::-webkit-details-marker]:hidden`}>
               <Icon name="help" />
-              Help
+              <span className="sr-only xl:not-sr-only">Help</span>
             </summary>
             <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-80 rounded-xl border border-asst-strong bg-asst-raised p-4 text-sm shadow-2xl">
               <p className="font-semibold">Keyboard shortcuts</p>
@@ -619,15 +624,17 @@ export function ReviewShell(props: ReviewShellProps) {
           </details>
           <button type="button" onClick={() => setBarHidden(true)} title="Hide this bar to see the prototype alone" className={button("quiet")}>
             <Icon name="chevronUp" />
-            Hide
+            <span className="sr-only xl:not-sr-only">Hide</span>
           </button>
           <Divider />
-          <div className="flex shrink-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName}`}>
+          <div className="flex shrink-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName} (${accessWord})`}>
             <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-asst-active text-[11px] font-semibold text-asst-body">
-              {initialsOf(viewerName)}
+              {initials(viewerName)}
             </span>
             <span className="sr-only max-w-[160px] truncate text-xs text-asst-muted 2xl:not-sr-only">{viewerName}</span>
-            <Chip>{access === "team" ? "Team" : "Reviewer"}</Chip>
+            <span className="sr-only lg:not-sr-only">
+              <Badge status="neutral">{accessWord}</Badge>
+            </span>
           </div>
         </header>
       )}
@@ -675,15 +682,18 @@ export function ReviewShell(props: ReviewShellProps) {
               ) : (
                 <>
                   <span className="shrink-0 font-medium text-asst-muted">Prototype</span>
-                  <span className="min-w-0 truncate font-plex-mono text-asst-faint" title={path ?? undefined}>
-                    {path ?? (unavailable ? "" : "Loading…")}
+                  <span
+                    className={`min-w-0 truncate text-asst-faint ${unavailable ? "" : "font-plex-mono"}`}
+                    title={unavailable ? undefined : (path ?? undefined)}
+                  >
+                    {unavailable ? "Page not available for feedback" : (path ?? "Loading…")}
                   </span>
                 </>
               )}
               <div className="ml-auto flex min-w-0 items-center gap-3">
                 {settingUp === null ? null : (
                   <span className="flex min-w-0 items-center gap-1.5 text-asst-muted">
-                    <Spinner className="size-3 text-asst-accent" />
+                    <Spinner size="sm" className="text-asst-accent" />
                     <span className="truncate" title={settingUp.title}>
                       Setting up: {settingUp.title}…
                     </span>
@@ -742,6 +752,7 @@ export function ReviewShell(props: ReviewShellProps) {
         {panelOpen ? (
           <CommentsRail
             path={path}
+            unavailable={unavailable}
             draftAnchor={draft?.anchor ?? null}
             draftBody={draftBody}
             onDraftBody={setDraftBody}
@@ -776,20 +787,7 @@ export function ReviewShell(props: ReviewShellProps) {
 }
 
 function Divider() {
-  return <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-asst-line" />;
-}
-
-function Key({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <kbd className="rounded border border-asst-strong bg-asst-field px-1 font-sans text-[11px] text-asst-text">{children}</kbd>;
-}
-
-function initialsOf(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter((word) => word !== "")
-    .slice(0, 2)
-    .map((word) => word.charAt(0).toLocaleUpperCase("en-GB"))
-    .join("");
+  return <span aria-hidden="true" className="mx-1 hidden h-5 w-px shrink-0 bg-asst-line lg:block" />;
 }
 
 const DIALOG_BACKDROP = "fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5";

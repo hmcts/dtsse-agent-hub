@@ -78,7 +78,7 @@ function StoryMeta({ scenario, settingUp, ready }: Readonly<{ scenario: Reviewer
       {scenario.hasSetUp ? null : <span>No set-up yet</span>}
       {settingUp ? (
         <span className="inline-flex items-center gap-1 text-asst-muted">
-          <Spinner className="size-2.5 border-[1.5px]" />
+          <Spinner size="xs" />
           Setting up
         </span>
       ) : null}
