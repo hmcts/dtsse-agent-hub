@@ -234,6 +234,8 @@ export type RunCliOptions = {
   /** The running Node version, so the "needs Node 22" refusal is testable on a newer one. */
   nodeVersion?: string;
   bridgeStopWaitMs?: number;
+  /** Waits between a command's retries; a test passes one that does not sleep. */
+  wait?: (ms: number) => Promise<void>;
 };
 
 /** Entry point for `agent-hub …`; returns the exit code. */
@@ -247,9 +249,10 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
     readStdin = readStdinText,
     cwd = process.cwd,
     nodeVersion = process.versions.node,
-    bridgeStopWaitMs
+    bridgeStopWaitMs,
+    wait
   } = options;
-  const cli: Cli = { env, api: () => api ?? createApi({ env }), stdout, print, printError, readStdin, cwd, bridgeStopWaitMs };
+  const cli: Cli = { env, api: () => api ?? createApi({ env }), stdout, print, printError, readStdin, cwd, bridgeStopWaitMs, wait };
   const [command, ...args] = argv;
   if (!command || command === "help" || command === "--help" || command === "-h") {
     print(USAGE);

@@ -3,6 +3,7 @@ import { boundedArray } from "../agent-api/bounded-array.ts";
 import { DEFAULT_PRODUCT } from "../assistant/products.ts";
 import { MAX_BODY } from "../messages/limits.ts";
 import { ukLongDate } from "../web/format.ts";
+import { jiraKey } from "./jira-key.ts";
 
 /**
  * Writing a project's scenarios with the Assistant: the team gives it Jira epics and pasted stories, and starts a
@@ -10,9 +11,6 @@ import { ukLongDate } from "../web/format.ts";
  * asks it to write a scenario for each story, push them with the pod's CLI and try every one. Pure, so the message a
  * click sends is unit-tested; `generateFeedbackScenarios` sends it.
  */
-
-/** A Jira issue key as the scenario import takes it. */
-export const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 
 export const MAX_JIRA_KEYS = 10;
 export const MAX_SOURCES = 20;
@@ -25,7 +23,7 @@ const MAX_LABEL = 80;
  */
 export const MAX_STORIES = 18_000;
 
-const jiraKeys = boundedArray(z.string().trim().regex(JIRA_KEY, "must be a Jira key such as HDPI-123"), MAX_JIRA_KEYS, {
+const jiraKeys = boundedArray(jiraKey, MAX_JIRA_KEYS, {
   message: `at most ${MAX_JIRA_KEYS} Jira keys`
 }).default([]);
 
@@ -67,7 +65,7 @@ export function parseJiraKeys(text: string): { keys: string[]; invalid: string[]
   const invalid: string[] = [];
   for (const entry of text.split(/[\s,;]+/).filter((item) => item !== "")) {
     const key = entry.toUpperCase();
-    if (!JIRA_KEY.test(key)) {
+    if (!jiraKey.safeParse(key).success) {
       invalid.push(entry);
     } else if (!keys.includes(key)) {
       keys.push(key);

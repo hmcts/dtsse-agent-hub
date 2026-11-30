@@ -28,6 +28,10 @@ export type Skill = { name?: unknown; description?: unknown };
 export type MockFeedbackProject = {
   /** False for a project the pod's owner is on the team of but that none of its conversations writes. */
   generating: boolean;
+  /** The conversation the hub grants, as the hub holds it to one: another or none is refused like a pod that does not write the project. */
+  conversation?: string;
+  /** How many tries the runner turns away as busy before it takes one. */
+  busy?: number;
   groups: unknown[];
   scenarios: { id: string; title: string; group_title: string; jira_key: string | null; last_run_status: string | null }[];
   outcomes: Map<string, { status: "passed" | "failed"; steps_completed: number; step_count: number; duration_ms: number; error: string | null }>;
@@ -637,12 +641,19 @@ export function createMockHub({
   const KINDS = new Set(["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity"]);
   const DEFAULT_CLAUDE_MD = "You are running in a pod in Preview and connected via the agent hub.";
 
-  function handleFeedbackScenarios(res: ServerResponse, method: string, projectId: string, action: string | undefined, body: Body) {
+  function handleFeedbackScenarios(
+    res: ServerResponse,
+    method: string,
+    projectId: string,
+    action: string | undefined,
+    body: Body,
+    conversation: string | undefined
+  ) {
     const project = feedbackProjects.get(projectId);
     if (project === undefined) {
       return send(res, 404, { error: "not found" });
     }
-    if (project.generating === false) {
+    if (project.generating === false || (project.conversation !== undefined && project.conversation !== conversation)) {
       return send(res, 403, { error: "this virtual agent has no conversation writing that project's scenarios" });
     }
     if (method === "GET" && action === undefined) {
@@ -666,6 +677,10 @@ export function createMockHub({
       return send(res, 200, { groups: body.groups.length, scenarios: project.scenarios.length });
     }
     if (method === "POST" && action === "test") {
+      if ((project.busy ?? 0) > 0) {
+        project.busy = (project.busy ?? 0) - 1;
+        return send(res, 503, { error: "the scenario runner is busy; try again shortly" });
+      }
       const outcome = project.outcomes.get(body.scenario_id);
       if (outcome === undefined) {
         return send(res, 404, { error: "that scenario is not there" });
@@ -788,7 +803,7 @@ export function createMockHub({
       }
     }
     if (area === "feedback" && kind === "scenarios" && sub) {
-      return handleFeedbackScenarios(res, req.method ?? "", sub, parts[6], body);
+      return handleFeedbackScenarios(res, req.method ?? "", sub, parts[6], body, req.headers["x-agent-hub-conversation"] as string | undefined);
     }
     if (req.method === "PUT" && area === "uploads" && !kind) {
       const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;

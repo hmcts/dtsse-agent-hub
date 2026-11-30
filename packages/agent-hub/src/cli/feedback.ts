@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ApiError } from "../api.ts";
 import { CLI } from "../envelope.ts";
+import { withRetry } from "../retry.ts";
 import { requireVirtualAgent } from "../virtual-agent.ts";
 import type { FeedbackScenarioTest } from "../wire.ts";
 import { type Cli, type Command, parseFlags, UsageError } from "./command.ts";
@@ -126,6 +127,21 @@ function describeTry(title: string, result: FeedbackScenarioTest): string {
   return result.error === null ? head : `${head}\n      ${result.error.split("\n").join("\n      ")}`;
 }
 
+const BUSY_ATTEMPTS = 3;
+const BUSY_BACKOFF_MS = 2000;
+
+/** The hub answered that the runner has no room for another try, which a moment later may. */
+function runnerBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && String(error.body?.error ?? "").includes("busy");
+}
+
+function failureMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return typeof error.body?.error === "string" ? error.body.error : `the hub answered ${error.status}`;
+  }
+  return error instanceof Error ? error.message : "the try failed";
+}
+
 async function test(cli: Cli, argv: string[]): Promise<number> {
   const { flags, rest } = parseFlags(
     argv.filter((arg) => arg !== "--all"),
@@ -150,9 +166,19 @@ async function test(cli: Cli, argv: string[]): Promise<number> {
     }
     let failed = 0;
     for (const entry of chosen) {
-      const result = await api.testFeedbackScenario(id, project, entry.id);
-      cli.print(describeTry(entry.title, result));
-      failed += result.status === "passed" ? 0 : 1;
+      try {
+        const result = await withRetry(() => api.testFeedbackScenario(id, project, entry.id), {
+          attempts: BUSY_ATTEMPTS,
+          baseMs: BUSY_BACKOFF_MS,
+          wait: cli.wait,
+          retryable: runnerBusy
+        });
+        cli.print(describeTry(entry.title, result));
+        failed += result.status === "passed" ? 0 : 1;
+      } catch (e) {
+        cli.print(`FAIL  ${entry.title}  (${entry.id})\n      ${failureMessage(e).split("\n").join("\n      ")}`);
+        failed += 1;
+      }
     }
     cli.print(`agent-hub: ${chosen.length - failed} of ${chosen.length} scenarios passed`);
     return failed === 0 ? 0 : 1;

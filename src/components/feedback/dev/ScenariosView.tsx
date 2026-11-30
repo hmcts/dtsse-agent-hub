@@ -542,9 +542,13 @@ function Generations({ generations }: Readonly<{ generations: FeedbackScenariosP
       <ul className="flex flex-col divide-y divide-asst-line rounded-xl border border-asst-line">
         {generations.map((generation) => (
           <li key={generation.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
-            <Link href={`/assistant/${generation.conversationId}`} className={LINK}>
-              {generation.title ?? "Untitled conversation"}
-            </Link>
+            {generation.own && generation.conversationId !== null ? (
+              <Link href={`/assistant/${generation.conversationId}`} className={LINK}>
+                {generation.title ?? "Untitled conversation"}
+              </Link>
+            ) : (
+              <span>Started by {generation.authorName}</span>
+            )}
             <span className="text-asst-muted">{when(generation.createdAt)}</span>
             <span className="text-asst-muted">{described(generation.inputs)}</span>
           </li>

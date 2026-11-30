@@ -147,7 +147,7 @@ the first page of a case. The IDAM simulator is on `idam-sim.example.com`, and t
       "http": {
         "method": "POST",
         "url": "{{signIn:idam-sim.example.com}}/testing-support/accounts",
-        "json": { "email": "{{email}}", "forename": "Casey", "surname": "Citizen", "password": "{{password}}", "roles": ["citizen"] }
+        "json": { "email": "{{email}}", "forename": "Casey", "surname": "Citizen", "password": "{{password}}", "roles": [{ "code": "citizen" }] }
       }
     },
     {
@@ -175,9 +175,9 @@ the first page of a case. The IDAM simulator is on `idam-sim.example.com`, and t
 }
 ```
 
-The first step has no browser: it is a call to the sign-in service the hub allows. Whether the simulator takes its roles
-as names or as objects (`{"code": "citizen"}`) is the simulator's own contract: read how the prototype's own tests
-create a user, and copy that body. The second step uses the prototype's real login page, so its cookies are the ones the
+The first step has no browser: it is a call to the sign-in service the hub allows. The IDAM simulator's
+`POST /testing-support/accounts` takes `{ email, forename, surname, password, roles: [{ code: "citizen" }] }`, its
+roles as objects with a `code`. The second step uses the prototype's real login page, so its cookies are the ones the
 reviewer needs. The third answers the first pages as the user would, and the capture reads the case reference the
 prototype put in the address, which `start` then uses to land the reviewer part-way into the case.
 

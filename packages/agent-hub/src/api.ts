@@ -153,6 +153,7 @@ export function trimTrailingSlashes(url: string): string {
 
 export type RequestOptions = {
   timeoutMs?: number;
+  headers?: Record<string, string>;
 };
 
 export type FeedParams = { since?: string | number; limit?: number };
@@ -330,6 +331,8 @@ export function createApi({
   fetchImpl = globalThis.fetch
 }: CreateApiOptions = {}): Api {
   const base = trimTrailingSlashes(baseUrl);
+  // The conversation this session is, which the hub's scenario routes grant by: a pod's other conversations get nothing.
+  const conversationHeader: Record<string, string> = env.AGENT_HUB_CONVERSATION_ID ? { "X-Agent-Hub-Conversation": env.AGENT_HUB_CONVERSATION_ID } : {};
 
   async function headers(extra: Record<string, string> = {}): Promise<Record<string, string>> {
     const h: Record<string, string> = { ...extra };
@@ -343,10 +346,15 @@ export function createApi({
     return h;
   }
 
-  async function request<T>(method: string, path: string, body?: unknown, { timeoutMs = REQUEST_TIMEOUT_MS }: RequestOptions = {}): Promise<T> {
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    { timeoutMs = REQUEST_TIMEOUT_MS, headers: extra = {} }: RequestOptions = {}
+  ): Promise<T> {
     const init: RequestInit = {
       method,
-      headers: await headers(body === undefined ? {} : { "Content-Type": "application/json" }),
+      headers: await headers({ ...extra, ...(body === undefined ? {} : { "Content-Type": "application/json" }) }),
       signal: AbortSignal.timeout(timeoutMs)
     };
     if (body !== undefined) {
@@ -496,15 +504,21 @@ export function createApi({
     conversations: (virtualId) => request<ConversationsResponse>("GET", v(virtualId, "conversations")),
     putUploads: (virtualId, body) => request<null>("PUT", v(virtualId, "uploads"), body),
     putMemory: (virtualId, body) => request<null>("PUT", v(virtualId, "memory"), body),
-    feedbackScenarios: (virtualId, projectId) => request<FeedbackScenariosResponse>("GET", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`)),
+    feedbackScenarios: (virtualId, projectId) =>
+      request<FeedbackScenariosResponse>("GET", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`), undefined, {
+        headers: conversationHeader
+      }),
     putFeedbackScenarios: (virtualId, projectId, body) =>
-      request<FeedbackScenariosPut>("PUT", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`), body, { timeoutMs: SCENARIO_PUT_TIMEOUT_MS }),
+      request<FeedbackScenariosPut>("PUT", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`), body, {
+        timeoutMs: SCENARIO_PUT_TIMEOUT_MS,
+        headers: conversationHeader
+      }),
     testFeedbackScenario: (virtualId, projectId, scenarioId) =>
       request<FeedbackScenarioTest>(
         "POST",
         v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}/test`),
         { scenario_id: scenarioId },
-        { timeoutMs: SCENARIO_TEST_TIMEOUT_MS }
+        { timeoutMs: SCENARIO_TEST_TIMEOUT_MS, headers: conversationHeader }
       ),
     getArtefact: (agentId) => request<Artefact>("GET", `${a(agentId)}/artefact`),
     putArtefact: (agentId, body) => request<ArtefactResponse>("PUT", `${a(agentId)}/artefact`, body),

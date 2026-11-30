@@ -340,7 +340,10 @@ describe("generateFeedbackScenarios", () => {
     store.getProject.mockReset().mockResolvedValue(PROJECT);
     generation.recordGeneration.mockReset().mockResolvedValue(undefined);
     runStore.listScenarioSecretNames.mockReset().mockResolvedValue(["PASSWORD"]);
-    startConversation.mockReset().mockResolvedValue({ ok: true, id: "conv-1" });
+    startConversation.mockReset().mockImplementation(async ({ beforeSend }: { beforeSend: (id: string) => Promise<void> }) => {
+      await beforeSend("conv-1");
+      return { ok: true, id: "conv-1" };
+    });
     deleteConversation.mockReset().mockResolvedValue({ ok: true });
   });
 
@@ -403,6 +406,22 @@ describe("generateFeedbackScenarios", () => {
     expect(startConversation).not.toHaveBeenCalled();
   });
 
+  it("should record the generation before the first message is sent", async () => {
+    const order: string[] = [];
+    generation.recordGeneration.mockImplementation(async () => {
+      order.push("recorded");
+    });
+    startConversation.mockImplementation(async ({ beforeSend }: { beforeSend: (id: string) => Promise<void> }) => {
+      await beforeSend("conv-1");
+      order.push("sent");
+      return { ok: true, id: "conv-1" };
+    });
+
+    await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" });
+
+    expect(order).toEqual(["recorded", "sent"]);
+  });
+
   it("should pass on why the conversation could not start, and record nothing", async () => {
     startConversation.mockResolvedValue({ ok: false, error: "Connect GitHub and Claude to start chatting" });
 
@@ -413,14 +432,13 @@ describe("generateFeedbackScenarios", () => {
     expect(generation.recordGeneration).not.toHaveBeenCalled();
   });
 
-  it("should delete the chat it started when the generation cannot be recorded, and say why", async () => {
+  it("should say why when the generation cannot be recorded", async () => {
     generation.recordGeneration.mockRejectedValue(new HttpError(409, "that project is archived"));
 
     expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" })).toEqual({
       ok: false,
       error: "that project is archived"
     });
-    expect(deleteConversation).toHaveBeenCalledWith({ conversationId: "conv-1" });
   });
 
   it("should refuse while prototype feedback is off", async () => {

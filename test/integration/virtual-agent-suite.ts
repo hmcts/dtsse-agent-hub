@@ -69,10 +69,18 @@ export function atlassianAuthFor(user: string, refreshToken: string): string {
 export type Handler<P> = (request: Request, context: { params: Promise<P> }) => Promise<Response>;
 
 /** A request as a virtual agent's pod makes it: its launch token and nothing else. */
-export async function pod<P>(handler: Handler<P>, token: string, path: string, params: P, method = "GET", body?: unknown): Promise<Response> {
+export async function pod<P>(
+  handler: Handler<P>,
+  token: string,
+  path: string,
+  params: P,
+  method = "GET",
+  body?: unknown,
+  extraHeaders: Record<string, string> = {}
+): Promise<Response> {
   const request = new Request(`http://localhost:3000${path}`, {
     method,
-    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    headers: { authorization: `Bearer ${token}`, ...extraHeaders, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   return await handler(request, { params: Promise.resolve(params) });

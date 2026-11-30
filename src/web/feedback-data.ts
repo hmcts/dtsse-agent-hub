@@ -120,12 +120,12 @@ export interface FeedbackScenariosPageData {
 export async function feedbackScenariosPage(viewer: Identity, projectId: string): Promise<FeedbackScenariosPageData | undefined> {
   return await orMissing(async () => {
     const project = await getProject(prisma, viewer.oid, projectId);
-    return {
-      project,
-      groups: await listScenarioGroups(prisma, viewer.oid, project.id),
-      secretNames: await listScenarioSecretNames(prisma, viewer.oid, project.id),
-      generations: await listGenerations(prisma, viewer.oid, project.id)
-    };
+    const [groups, secretNames, generations] = await Promise.all([
+      listScenarioGroups(prisma, viewer.oid, project.id),
+      listScenarioSecretNames(prisma, viewer.oid, project.id),
+      listGenerations(prisma, viewer.oid, project.id)
+    ]);
+    return { project, groups, secretNames, generations };
   });
 }
 

@@ -369,16 +369,13 @@ export async function generateFeedbackScenarios(input: {
     if ("error" in request) {
       return { ok: false, error: request.error };
     }
-    const started = await startConversation(request);
+    // Recorded before the first message is sent, so the pod's first command already has its grant.
+    const started = await startConversation({
+      ...request,
+      beforeSend: (conversationId) => recordGeneration(prisma, viewer.oid, project.id, conversationId, inputsOf(body))
+    });
     if (!started.ok) {
       return started;
-    }
-    try {
-      await recordGeneration(prisma, viewer.oid, project.id, started.id, inputsOf(body));
-    } catch (error) {
-      // A chat its pod is not allowed to act from is no use, and a second click would only start another.
-      await deleteConversation({ conversationId: started.id });
-      throw error;
     }
     revalidatePath(PAGES, "layout");
     return { ok: true, id: started.id };

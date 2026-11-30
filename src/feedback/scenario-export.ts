@@ -2,9 +2,13 @@ import type { ScenarioGroupView } from "./scenario-store.ts";
 
 /**
  * A project's scenarios as the import takes them, so a file written out can be edited and put back unchanged in
- * everything it did not touch. Empty optional fields are left out, and every scenario names its link.
+ * everything it did not touch. Empty optional fields are left out. A scenario names its link only when that link is
+ * live and no other live link has its label: the import refuses a label no live link has, or more than one does, and
+ * leaves it out to mean the first live link.
  */
-export function scenarioImportJson(groups: readonly ScenarioGroupView[]) {
+export function scenarioImportJson(groups: readonly ScenarioGroupView[], liveLinks: readonly { id: string; label: string }[]) {
+  const nameable = (scenario: { linkId: string; linkLabel: string }) =>
+    liveLinks.some((link) => link.id === scenario.linkId) && liveLinks.filter((link) => link.label === scenario.linkLabel).length === 1;
   return {
     groups: groups.map((group) => ({
       title: group.title,
@@ -12,7 +16,7 @@ export function scenarioImportJson(groups: readonly ScenarioGroupView[]) {
       scenarios: group.scenarios.map((scenario) => ({
         title: scenario.title,
         ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }),
-        linkLabel: scenario.linkLabel,
+        ...(nameable(scenario) ? { linkLabel: scenario.linkLabel } : {}),
         story: scenario.story,
         ...(scenario.background === "" ? {} : { background: scenario.background }),
         ...(scenario.acceptanceCriteria.length === 0 ? {} : { acceptanceCriteria: scenario.acceptanceCriteria }),

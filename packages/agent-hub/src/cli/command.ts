@@ -21,6 +21,8 @@ export type Cli = {
   cwd: () => string;
   /** How long `disable` waits for the bridge to exit; `stopBridge`'s own wait unless a test says otherwise. */
   bridgeStopWaitMs?: number;
+  /** How a command waits between retries; `withRetry`'s own sleep unless a test says otherwise. */
+  wait?: (ms: number) => Promise<void>;
 };
 
 /** A command's exit code, returned straight or once whatever it awaits has settled. */

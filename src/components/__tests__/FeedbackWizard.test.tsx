@@ -323,25 +323,24 @@ describe("FeedbackWizard scenarios", () => {
     });
   }
 
-  it("should start no generation when the box is not ticked, whatever was typed", async () => {
+  it("should start no generation when the epics and stories are both empty", async () => {
     render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
     await toLastStep();
 
-    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "nope" } });
     await press();
 
+    expect(create).toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
     expect(heading()).toBe("Ready to share");
     expect(screen.queryByText("The Assistant is writing the scenarios.")).toBeNull();
   });
 
-  it("should create the project, then generate its scenarios and link to the conversation, when the box is ticked", async () => {
+  it("should create the project, then generate its scenarios and link to the conversation, when epics and stories are filled in", async () => {
     render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
     await toLastStep();
 
     fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "hdpi-100 HDPI-200" } });
     fireEvent.change(screen.getByLabelText("Stories (.feature or Markdown)"), { target: { value: "Rule: start" } });
-    fireEvent.click(screen.getByLabelText("Generate scenarios after creating"));
     await press();
 
     expect(generate).toHaveBeenCalledWith({ projectId: project().id, jiraKeys: ["HDPI-100", "HDPI-200"], stories: "Rule: start", sources: [] });
@@ -349,12 +348,11 @@ describe("FeedbackWizard scenarios", () => {
     expect(screen.getByRole("link", { name: "Follow the conversation" }).getAttribute("href")).toBe("/assistant/conv-1");
   });
 
-  it("should create nothing, and say what is wrong, when the box is ticked and the epics are not Jira keys", async () => {
+  it("should create nothing, and say what is wrong, when the epics are not Jira keys", async () => {
     render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
     await toLastStep();
 
     fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "nope" } });
-    fireEvent.click(screen.getByLabelText("Generate scenarios after creating"));
     await press();
 
     expect(screen.getByRole("alert").textContent).toBe("nope is not a Jira key; use keys such as HDPI-123");
@@ -368,7 +366,6 @@ describe("FeedbackWizard scenarios", () => {
     await toLastStep();
 
     fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "HDPI-1" } });
-    fireEvent.click(screen.getByLabelText("Generate scenarios after creating"));
     await press();
 
     expect(heading()).toBe("Ready to share");

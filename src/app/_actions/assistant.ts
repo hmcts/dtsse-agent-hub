@@ -180,13 +180,16 @@ function folderOf(value: unknown): string | null {
 /**
  * A new conversation, started with its first message: a starter card's prompt, what the person typed, or a workflow's
  * prompt such as the morning briefing's. `title` names it where the first message would make a poor name, as a
- * skill's invocation does; left out, the first message names it.
+ * skill's invocation does; left out, the first message names it. `beforeSend` runs once the conversation exists and
+ * before its first message can reach the pod, for a grant the pod's first command depends on; if it throws, the
+ * conversation is removed and nothing is sent.
  */
 export async function startConversation(input: {
   product: unknown;
   body: unknown;
   title?: unknown;
   folderId?: unknown;
+  beforeSend?: (conversationId: string) => Promise<void>;
 }): Promise<ActionResult<{ id: string }>> {
   return await runAction<{ id: string }>("start conversation", async () => {
     if (!virtualAgentsEnabled()) {
@@ -205,6 +208,14 @@ export async function startConversation(input: {
       title: text(input.title),
       folderId: folderOf(input.folderId)
     });
+    if (input.beforeSend !== undefined) {
+      try {
+        await input.beforeSend(conversation.id);
+      } catch (error) {
+        await removeUnsent(viewer.oid, conversation.id);
+        throw error;
+      }
+    }
     await send(viewer.oid, conversation, body);
     revalidatePath("/assistant");
     return { ok: true, id: conversation.id };

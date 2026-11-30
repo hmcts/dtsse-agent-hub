@@ -55,16 +55,42 @@ async function status(work: Promise<unknown>): Promise<number | undefined> {
 
 const IMPORT = { groups: [{ title: "Epic", jiraKey: "HDPI-10", scenarios: [{ title: "A", jiraKey: "HDPI-11", story: "Story", recipe: RECIPE }] }] };
 
-function get(token: string, id: string, projectId: string) {
-  return pod(scenariosRoute.GET, token, `/api/virtual/${id}/feedback/scenarios/${projectId}`, { virtualAgentId: id, projectId });
+const conversationHeader = (conversationId: string | undefined): Record<string, string> =>
+  conversationId === undefined ? {} : { "x-agent-hub-conversation": conversationId };
+
+function get(token: string, id: string, projectId: string, conversationId?: string) {
+  return pod(
+    scenariosRoute.GET,
+    token,
+    `/api/virtual/${id}/feedback/scenarios/${projectId}`,
+    { virtualAgentId: id, projectId },
+    "GET",
+    undefined,
+    conversationHeader(conversationId)
+  );
 }
 
-function put(token: string, id: string, projectId: string, body: unknown) {
-  return pod(scenariosRoute.PUT, token, `/api/virtual/${id}/feedback/scenarios/${projectId}`, { virtualAgentId: id, projectId }, "PUT", body);
+function put(token: string, id: string, projectId: string, body: unknown, conversationId?: string) {
+  return pod(
+    scenariosRoute.PUT,
+    token,
+    `/api/virtual/${id}/feedback/scenarios/${projectId}`,
+    { virtualAgentId: id, projectId },
+    "PUT",
+    body,
+    conversationHeader(conversationId)
+  );
+}
+
+/** A conversation of the pod's, recorded as started to write the project's scenarios. */
+async function generating(alice: { id: string }, projectId: string): Promise<string> {
+  const conversation = await conversationOf(ALICE.oid, alice.id);
+  await recordGeneration(prisma, ALICE.oid, projectId, conversation, INPUTS);
+  return conversation;
 }
 
 describe("recording a generation", () => {
-  it("should list a generation for the team, newest first, with its conversation's title", async () => {
+  it("should list a generation for its author, newest first, with its conversation's title", async () => {
     const { alice, project } = await setUp();
     const first = await conversationOf(ALICE.oid, alice.id);
     const second = await conversationOf(ALICE.oid, alice.id);
@@ -72,10 +98,19 @@ describe("recording a generation", () => {
     await recordGeneration(prisma, ALICE.oid, project.id, first, INPUTS);
     await recordGeneration(prisma, ALICE.oid, project.id, second, { ...INPUTS, jiraKeys: ["HDPI-20"] });
 
-    const listed = await listGenerations(prisma, BOB.oid, project.id);
+    const listed = await listGenerations(prisma, ALICE.oid, project.id);
     expect(listed.map((generation) => generation.conversationId)).toEqual([second, first]);
-    expect(listed[0]).toMatchObject({ title: "Write scenarios", inputs: { jiraKeys: ["HDPI-20"] } });
+    expect(listed[0]).toMatchObject({ own: true, authorName: ALICE.name, title: "Write scenarios", inputs: { jiraKeys: ["HDPI-20"] } });
     expect(await status(listGenerations(prisma, CAROL.oid, project.id))).toBe(404);
+  });
+
+  it("should list another team member's generation by its author and date alone, with no conversation or title", async () => {
+    const { alice, project } = await setUp();
+    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+
+    const listed = await listGenerations(prisma, BOB.oid, project.id);
+
+    expect(listed).toEqual([expect.objectContaining({ own: false, authorName: ALICE.name, conversationId: null, title: null })]);
   });
 
   it("should refuse a conversation that is not the viewer's, and a viewer who is not on the team", async () => {
@@ -99,36 +134,58 @@ describe("recording a generation", () => {
 });
 
 describe("podScenarioOwner", () => {
-  it("should answer the pod's owner when one of its conversations writes the project", async () => {
-    const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+  const virtualAgent = (alice: { id: string }) => ({ id: alice.id, ownerOid: ALICE.oid });
 
-    expect(await podScenarioOwner(prisma, { id: alice.id, ownerOid: ALICE.oid }, project.id)).toBe(ALICE.oid);
+  it("should answer the pod's owner for the conversation that writes the project", async () => {
+    const { alice, project } = await setUp();
+    const conversation = await generating(alice, project.id);
+
+    expect(await podScenarioOwner(prisma, virtualAgent(alice), project.id, conversation)).toBe(ALICE.oid);
   });
 
-  it("should refuse a pod that has no conversation writing the project", async () => {
+  it("should refuse another conversation of the same pod, and a pod that names none", async () => {
     const { alice, project } = await setUp();
+    await generating(alice, project.id);
+    const other = await conversationOf(ALICE.oid, alice.id);
 
-    expect(await status(podScenarioOwner(prisma, { id: alice.id, ownerOid: ALICE.oid }, project.id))).toBe(403);
+    expect(await status(podScenarioOwner(prisma, virtualAgent(alice), project.id, other))).toBe(403);
+    expect(await status(podScenarioOwner(prisma, virtualAgent(alice), project.id, null))).toBe(403);
+    expect(await status(podScenarioOwner(prisma, virtualAgent(alice), project.id, "not-a-uuid"))).toBe(403);
+  });
+
+  it("should refuse a conversation that is not on the pod's virtual agent", async () => {
+    const { alice, project } = await setUp();
+    const bob = await started(BOB, "bob-pod");
+    const conversation = await generating(alice, project.id);
+
+    expect(await status(podScenarioOwner(prisma, { id: bob.id, ownerOid: ALICE.oid }, project.id, conversation))).toBe(403);
+  });
+
+  it("should refuse a generation more than seven days old", async () => {
+    const { alice, project } = await setUp();
+    const conversation = await generating(alice, project.id);
+    const now = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 1000);
+
+    expect(await status(podScenarioOwner(prisma, virtualAgent(alice), project.id, conversation, now))).toBe(403);
   });
 
   it("should refuse a team member's pod that writes no project, and an owner who is not on the team", async () => {
     const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+    const conversation = await generating(alice, project.id);
     const bob = await started(BOB, "bob-pod");
 
-    expect(await status(podScenarioOwner(prisma, { id: bob.id, ownerOid: BOB.oid }, project.id))).toBe(403);
-    expect(await status(podScenarioOwner(prisma, { id: alice.id, ownerOid: CAROL.oid }, project.id))).toBe(404);
+    expect(await status(podScenarioOwner(prisma, { id: bob.id, ownerOid: BOB.oid }, project.id, conversation))).toBe(403);
+    expect(await status(podScenarioOwner(prisma, { id: alice.id, ownerOid: CAROL.oid }, project.id, conversation))).toBe(404);
   });
 });
 
 describe("the pod's scenario routes", () => {
   it("should put, read back and replace the scenarios with the pod's launch token", async () => {
     const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+    const conversation = await generating(alice, project.id);
 
-    const stored = await put(alice.token, alice.id, project.id, IMPORT);
-    const read = await get(alice.token, alice.id, project.id);
+    const stored = await put(alice.token, alice.id, project.id, IMPORT, conversation);
+    const read = await get(alice.token, alice.id, project.id, conversation);
 
     expect(stored.status).toBe(200);
     expect(await stored.json()).toEqual({ groups: 1, scenarios: 1 });
@@ -141,9 +198,9 @@ describe("the pod's scenario routes", () => {
 
   it("should refuse a put that is not an import, listing what is wrong", async () => {
     const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+    const conversation = await generating(alice, project.id);
 
-    const refused = await put(alice.token, alice.id, project.id, { groups: [{ title: "", scenarios: [] }] });
+    const refused = await put(alice.token, alice.id, project.id, { groups: [{ title: "", scenarios: [] }] }, conversation);
 
     expect(refused.status).toBe(400);
     expect((await refused.json()).error).toContain("groups.0.title");
@@ -155,6 +212,16 @@ describe("the pod's scenario routes", () => {
     expect((await get(alice.token, alice.id, project.id)).status).toBe(403);
     expect((await put(alice.token, alice.id, project.id, IMPORT)).status).toBe(403);
     expect(await listScenarioGroups(prisma, ALICE.oid, project.id)).toEqual([]);
+  });
+
+  it("should refuse another conversation of the pod, and a request naming none", async () => {
+    const { alice, project } = await setUp();
+    await generating(alice, project.id);
+    const other = await conversationOf(ALICE.oid, alice.id);
+
+    expect((await get(alice.token, alice.id, project.id, other)).status).toBe(403);
+    expect((await put(alice.token, alice.id, project.id, IMPORT, other)).status).toBe(403);
+    expect((await get(alice.token, alice.id, project.id)).status).toBe(403);
   });
 
   it("should not let a pod reach a project its owner is not on the team of", async () => {
@@ -173,29 +240,37 @@ describe("the pod's scenario routes", () => {
 
   it("should refuse a write on an archived project", async () => {
     const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+    const conversation = await generating(alice, project.id);
     await archiveProject(prisma, ALICE.oid, project.id);
 
-    expect((await put(alice.token, alice.id, project.id, IMPORT)).status).toBe(409);
+    expect((await put(alice.token, alice.id, project.id, IMPORT, conversation)).status).toBe(409);
   });
 
   it("should answer 404 while feedback is off", async () => {
     const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+    const conversation = await generating(alice, project.id);
     vi.stubEnv("FEEDBACK_ENABLED", "false");
 
-    expect((await get(alice.token, alice.id, project.id)).status).toBe(404);
+    expect((await get(alice.token, alice.id, project.id, conversation)).status).toBe(404);
   });
 });
 
 describe("trying a scenario from the pod", () => {
-  function test(token: string, id: string, projectId: string, body: unknown) {
-    return pod(testRoute.POST, token, `/api/virtual/${id}/feedback/scenarios/${projectId}/test`, { virtualAgentId: id, projectId }, "POST", body);
+  function test(token: string, id: string, projectId: string, body: unknown, conversationId?: string) {
+    return pod(
+      testRoute.POST,
+      token,
+      `/api/virtual/${id}/feedback/scenarios/${projectId}/test`,
+      { virtualAgentId: id, projectId },
+      "POST",
+      body,
+      conversationHeader(conversationId)
+    );
   }
 
   it("should refuse a body without a scenario id, and a scenario that is not the project's", async () => {
     const { alice, project } = await setUp();
-    await recordGeneration(prisma, ALICE.oid, project.id, await conversationOf(ALICE.oid, alice.id), INPUTS);
+    const conversation = await generating(alice, project.id);
     const other = await createProject(prisma, ALICE.oid, {
       name: "Other",
       links: [{ label: "V", targetUrl: "https://other.herokuapp.com/start", prototypeVersion: null }],
@@ -206,9 +281,9 @@ describe("trying a scenario from the pod", () => {
     await replaceScenarios(prisma, ALICE.oid, other.id, scenarioImportBody.parse(IMPORT));
     const foreign = (await listScenarioGroups(prisma, ALICE.oid, other.id))[0]?.scenarios[0]?.id as string;
 
-    expect((await test(alice.token, alice.id, project.id, {})).status).toBe(400);
-    expect((await test(alice.token, alice.id, project.id, { scenario_id: foreign })).status).toBe(404);
-    expect((await test(alice.token, alice.id, project.id, { scenario_id: "6f1d1c1e-0000-4000-8000-000000000000" })).status).toBe(404);
+    expect((await test(alice.token, alice.id, project.id, {}, conversation)).status).toBe(400);
+    expect((await test(alice.token, alice.id, project.id, { scenario_id: foreign }, conversation)).status).toBe(404);
+    expect((await test(alice.token, alice.id, project.id, { scenario_id: "6f1d1c1e-0000-4000-8000-000000000000" }, conversation)).status).toBe(404);
   });
 
   it("should refuse a pod with no generation for the project", async () => {

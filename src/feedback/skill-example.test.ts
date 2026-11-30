@@ -23,5 +23,6 @@ describe("the feedback-scenarios skill", () => {
 
     expect(result.error?.issues).toBeUndefined();
     expect(result.success).toBe(true);
+    expect(JSON.parse(worked).steps[0].http.json.roles).toEqual([{ code: "citizen" }]);
   });
 });

@@ -64,7 +64,9 @@ function data(archived = false, withGroups = true, lastRun: Partial<ScenarioView
     secretNames: ["PASSWORD"],
     generations: [] as {
       id: string;
-      conversationId: string;
+      authorName: string;
+      own: boolean;
+      conversationId: string | null;
       title: string | null;
       inputs: { jiraKeys: string[]; sources: string[]; linkLabel: string | null };
       createdAt: string;
@@ -327,6 +329,23 @@ describe("ScenariosView generation", () => {
     await waitFor(() => expect(a.generate).toHaveBeenCalledWith(expect.objectContaining({ sources: ["claims.feature"] })));
   });
 
+  it("should skip a story file that cannot be read, say which, and keep what was typed meanwhile", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    const good = new File(["Feature: claims"], "claims.feature", { type: "text/plain" });
+    Object.defineProperty(good, "text", { value: async () => "Feature: claims" });
+    const bad = new File(["x"], "broken.feature", { type: "text/plain" });
+    Object.defineProperty(bad, "text", { value: async () => Promise.reject(new Error("unreadable")) });
+    fireEvent.change(screen.getByLabelText("Or add story files"), { target: { files: [bad, good] } });
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "HDPI-5" } });
+
+    await waitFor(() => expect((screen.getByLabelText("Stories (.feature or Markdown)") as HTMLTextAreaElement).value).toBe("Feature: claims"));
+    expect((screen.getByLabelText("Jira epic keys") as HTMLInputElement).value).toBe("HDPI-5");
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not read broken.feature; it was left out.");
+    expect(screen.getByText("From claims.feature")).toBeTruthy();
+  });
+
   it("should say what is wrong, and send nothing, when a key is not a Jira key or nothing was given", async () => {
     const a = actions();
     render(<ScenariosView data={data()} actions={a} />);
@@ -371,18 +390,39 @@ describe("ScenariosView generation", () => {
     const generations = [
       {
         id: "g1",
+        authorName: "Alice",
+        own: true,
         conversationId: "c1",
         title: "Write scenarios: Claims",
         inputs: { jiraKeys: ["HDPI-10"], sources: ["a.feature"], linkLabel: null },
         createdAt: "2026-11-30T10:00:00Z"
       },
-      { id: "g2", conversationId: "c2", title: null, inputs: { jiraKeys: [], sources: [], linkLabel: null }, createdAt: "2026-11-29T10:00:00Z" }
+      {
+        id: "g2",
+        authorName: "Alice",
+        own: true,
+        conversationId: "c2",
+        title: null,
+        inputs: { jiraKeys: [], sources: [], linkLabel: null },
+        createdAt: "2026-11-29T10:00:00Z"
+      },
+      {
+        id: "g3",
+        authorName: "Bob",
+        own: false,
+        conversationId: null,
+        title: null,
+        inputs: { jiraKeys: ["HDPI-30"], sources: [], linkLabel: null },
+        createdAt: "2026-11-28T10:00:00Z"
+      }
     ];
     const { unmount } = render(<ScenariosView data={{ ...data(), generations }} actions={actions()} />);
 
     expect(screen.getByRole("link", { name: "Write scenarios: Claims" }).getAttribute("href")).toBe("/assistant/c1");
     expect(screen.getByText("HDPI-10 · a.feature")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Untitled conversation" }).getAttribute("href")).toBe("/assistant/c2");
+    expect(screen.getByText("Started by Bob")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /conversation|Write scenarios/ })).toHaveLength(2);
     unmount();
 
     render(<ScenariosView data={{ ...data(true), generations }} actions={actions()} />);

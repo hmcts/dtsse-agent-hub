@@ -5127,9 +5127,19 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     ...extra
   });
 
+  const waits: number[] = [];
+
   async function run(args: string[], extra: Env = {}): Promise<Invocation> {
     const out = sink();
-    const code = await runCli(args, { ...out.options, env: env(extra), readStdin: () => "", cwd: () => home.root });
+    const code = await runCli(args, {
+      ...out.options,
+      env: env(extra),
+      readStdin: () => "",
+      cwd: () => home.root,
+      wait: async (ms) => {
+        waits.push(ms);
+      }
+    });
     return { ...out, code };
   }
 
@@ -5209,6 +5219,65 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
       "FAIL  Landlord pays  (scenario-0-1; 1 of 3 steps, 0.9s)\n      waiting for #email\n      Timeout 15000ms",
       "agent-hub: 1 of 2 scenarios passed"
     ]);
+  });
+
+  it("should go on to the next scenario, and print the summary, when one scenario's try is refused", async () => {
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    hub.feedbackProjects.get(PROJECT)?.outcomes.set("scenario-0-1", PASSING);
+
+    const r = await run(["feedback", "scenarios", "test", PROJECT, "--all"]);
+
+    expect(r.code).toBe(1);
+    expect(r.lines).toEqual([
+      "FAIL  Landlord starts  (scenario-0-0)\n      that scenario is not there",
+      "PASS  Landlord pays  (scenario-0-1; 3 of 3 steps, 4.2s)",
+      "agent-hub: 1 of 2 scenarios passed"
+    ]);
+  });
+
+  it("should try a scenario again, after a short wait, while the runner is busy", async () => {
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    const project = hub.feedbackProjects.get(PROJECT);
+    project?.outcomes.set("scenario-0-0", PASSING);
+    if (project) {
+      project.busy = 2;
+    }
+    waits.length = 0;
+
+    const r = await run(["feedback", "scenarios", "test", PROJECT, "--scenario", "scenario-0-0"]);
+
+    expect(r.code).toBe(0);
+    expect(waits).toEqual([2000, 4000]);
+  });
+
+  it("should fail a scenario with the hub's message when the runner stays busy", async () => {
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    const project = hub.feedbackProjects.get(PROJECT);
+    project?.outcomes.set("scenario-0-0", PASSING);
+    if (project) {
+      project.busy = 10;
+    }
+
+    const r = await run(["feedback", "scenarios", "test", PROJECT, "--scenario", "scenario-0-0"]);
+
+    expect(r.code).toBe(1);
+    expect(r.lines).toEqual([
+      "FAIL  Landlord starts  (scenario-0-0)\n      the scenario runner is busy; try again shortly",
+      "agent-hub: 0 of 1 scenarios passed"
+    ]);
+  });
+
+  it("should send the session's conversation, so only the conversation the hub granted is answered", async () => {
+    const conversation = "0f8a6a1e-0000-4000-8000-000000000001";
+    hub.feedbackProjects.set(PROJECT, { generating: true, conversation, groups: [], scenarios: [], outcomes: new Map() });
+
+    const own = await run(["feedback", "scenarios", "get", PROJECT], { AGENT_HUB_CONVERSATION_ID: conversation });
+    const other = await run(["feedback", "scenarios", "get", PROJECT], { AGENT_HUB_CONVERSATION_ID: "0f8a6a1e-0000-4000-8000-000000000002" });
+    const none = await run(["feedback", "scenarios", "get", PROJECT]);
+
+    expect(own.code).toBe(0);
+    expect(other.code).toBe(1);
+    expect(none.code).toBe(1);
   });
 
   it("should try one scenario, chosen by id, title or Jira key, and exit 0 when it passes", async () => {

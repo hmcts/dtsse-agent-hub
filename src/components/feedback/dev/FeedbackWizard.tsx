@@ -7,7 +7,7 @@ import type { FeedbackProjectView } from "@/feedback/store";
 import type { ActionResult } from "@/web/action";
 import { FIELD, isTargetUrl, LINK, PRIMARY, plural, reviewPath, SECONDARY } from "./look";
 import { CopyField, call, PeoplePicker, type PickedPerson, useOrigin } from "./parts";
-import { draftError, draftInput, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
+import { draftError, draftInput, draftIsEmpty, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
 
 /**
  * Setting up a feedback project in three steps: the prototype (its name and the links reviewers open), the people and
@@ -108,7 +108,6 @@ export function FeedbackWizard({
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<FeedbackProjectView | null>(null);
   const [draft, setDraft] = useState<GenerationDraft>(EMPTY_DRAFT);
-  const [generate, setGenerate] = useState(false);
   const [generation, setGeneration] = useState<{ id: string } | { error: string } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -196,6 +195,7 @@ export function FeedbackWizard({
   }
 
   async function create(): Promise<void> {
+    const generate = !draftIsEmpty(draft);
     const problem = generate ? draftError(draft) : null;
     if (problem !== null) {
       setError(problem);
@@ -405,11 +405,10 @@ export function FeedbackWizard({
               Scenarios are the user stories reviewers try, each with the steps that set its case up. The Assistant can write them from Jira epics and stories,
               push them to the project and try each one.
             </p>
+            <p className="text-pretty text-[13px] text-asst-body">
+              Fill in epic keys or stories and the Assistant writes the scenarios once the project is created; leave both empty to skip.
+            </p>
             <ScenarioGenerationFields draft={draft} onChange={setDraft} disabled={busy} />
-            <div className="flex items-start gap-2 text-[13px]">
-              <input id={`${ids}-generate`} type="checkbox" checked={generate} onChange={(event) => setGenerate(event.target.checked)} className="mt-0.5" />
-              <label htmlFor={`${ids}-generate`}>Generate scenarios after creating</label>
-            </div>
           </fieldset>
           <Problem error={error} />
           <div className="flex gap-2">
