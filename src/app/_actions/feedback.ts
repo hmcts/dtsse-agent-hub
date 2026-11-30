@@ -451,8 +451,8 @@ export async function generateFeedbackScenarios(input: {
   linkLabel?: unknown;
   sources?: unknown;
   groupId?: unknown;
-}): Promise<ActionResult<{ id: string; omitted: number }>> {
-  return await runAction<{ id: string; omitted: number }>("generate feedback scenarios", async () => {
+}): Promise<ActionResult<{ id: string }>> {
+  return await runAction<{ id: string }>("generate feedback scenarios", async () => {
     if (!feedbackEnabled()) {
       return OFF;
     }
@@ -461,7 +461,7 @@ export async function generateFeedbackScenarios(input: {
     if (!result.ok) {
       return result;
     }
-    const { projectId, request, inputs, omitted } = result.prepared;
+    const { projectId, request, inputs } = result.prepared;
     // Recorded before the first message is sent, so the pod's first command already has its grant.
     const started = await startConversation({
       ...request,
@@ -471,7 +471,7 @@ export async function generateFeedbackScenarios(input: {
       return started;
     }
     revalidatePath(PAGES, "layout");
-    return { ok: true, id: started.id, omitted };
+    return { ok: true, id: started.id };
   });
 }
 

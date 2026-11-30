@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/agent-api/http";
+import { MAX_BODY } from "@/messages/limits";
 
 const store = {
   createProject: vi.fn(),
@@ -366,7 +367,7 @@ describe("generateFeedbackScenarios", () => {
   it("should start a conversation from the epics and stories, record it, and answer its id", async () => {
     const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-10", 4], stories: "Rule: start", sources: ["a.feature"] });
 
-    expect(result).toEqual({ ok: true, id: "conv-1", omitted: 0 });
+    expect(result).toEqual({ ok: true, id: "conv-1" });
     const [[request]] = startConversation.mock.calls as [[{ title: string; body: string }]];
     expect(request.title).toMatch(/^Write scenarios: Claims, /);
     expect(request.body).toContain("Jira epics: HDPI-10");
@@ -497,62 +498,40 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     });
   });
 
-  it("should give the assistant only the epic's stories with no set-up, and scope the request to the epic", async () => {
+  it("should name only the epic's stories with no set-up, and scope the request to the epic", async () => {
     scenarioStore.listScenarioGroups.mockResolvedValue([
       group([
-        story({ id: "a", title: "Bare", jiraKey: "HDPI-2", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] }),
-        story({ id: "b", title: "Done", recipe: { steps: [], start: "/" } })
+        story({ id: "a", title: "Bare", jiraKey: "HDPI-2", story: "As a clerk secret text", background: "Given a landlord" }),
+        story({ id: "b", title: "No key" }),
+        story({ id: "c", title: "Done", jiraKey: "HDPI-3", recipe: { steps: [], start: "/" } })
       ])
     ]);
 
     const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
 
-    expect(result).toEqual({ ok: true, id: "conv-1", omitted: 0 });
+    expect(result).toEqual({ ok: true, id: "conv-1" });
     const [[request]] = startConversation.mock.calls as [[{ body: string }]];
     expect(request.body).toContain('under the epic "Assess risk", Jira key HDPI-9');
-    expect(request.body).toContain("### Bare (HDPI-2)");
-    expect(request.body).toContain("#### AC1\nGiven x");
-    expect(request.body).not.toContain("### Done");
-    expect(request.body).toContain("Link: Version 1");
+    expect(request.body).toContain("- HDPI-2\n- No key");
+    expect(request.body).not.toContain("HDPI-3");
+    expect(request.body).not.toContain("secret text");
+    expect(request.body).not.toContain("Given a landlord");
     expect(request.body).toContain('Leave out "story", "background", "acceptanceCriteria" and "linkLabel"');
     expect(generation.recordGeneration).toHaveBeenCalledWith({}, "alice-oid", "p1", "conv-1", { jiraKeys: ["HDPI-9"], sources: [], linkLabel: null });
   });
 
-  it("should count the stories that did not fit in one message, and start with those that did", async () => {
-    const big = (n: number) => story({ id: `s${n}`, title: `Story ${n}`, story: "x".repeat(7000) });
-    scenarioStore.listScenarioGroups.mockResolvedValue([group([big(1), big(2), big(3), big(4)])]);
+  it("should name every story of a large epic in one request that fits the message limit", async () => {
+    const stories = Array.from({ length: 40 }, (_, n) => story({ id: `s${n}`, title: `Story ${n}`, jiraKey: `HDPI-${n + 100}`, story: "x".repeat(7000) }));
+    scenarioStore.listScenarioGroups.mockResolvedValue([group(stories)]);
 
     const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
 
-    expect(result).toEqual({ ok: true, id: "conv-1", omitted: 2 });
-  });
-
-  it("should include a story's background in what the assistant is given", async () => {
-    scenarioStore.listScenarioGroups.mockResolvedValue([group([story({ id: "a", title: "Bare", background: "Given a signed-in landlord" })])]);
-
-    await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
-
+    expect(result).toEqual({ ok: true, id: "conv-1" });
     const [[request]] = startConversation.mock.calls as [[{ body: string }]];
-    expect(request.body).toContain("Background:\nGiven a signed-in landlord");
-  });
-
-  it("should leave out a story too long to include whole rather than cut it, and refuse when none fits", async () => {
-    const whole = story({ id: "a", title: "Fits", story: "x".repeat(100) });
-    const huge = story({ id: "b", title: "Huge", story: "y".repeat(20_000) });
-    scenarioStore.listScenarioGroups.mockResolvedValue([group([huge, whole])]);
-
-    const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
-
-    expect(result).toEqual({ ok: true, id: "conv-1", omitted: 1 });
-    const [[request]] = startConversation.mock.calls as [[{ body: string }]];
-    expect(request.body).toContain("### Fits");
-    expect(request.body).not.toContain("### Huge");
-    expect(request.body).not.toContain("yyyy");
-
-    startConversation.mockClear();
-    scenarioStore.listScenarioGroups.mockResolvedValue([group([huge])]);
-    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" })).toMatchObject({ ok: false });
-    expect(startConversation).not.toHaveBeenCalled();
+    for (let n = 0; n < 40; n += 1) {
+      expect(request.body).toContain(`- HDPI-${n + 100}`);
+    }
+    expect(request.body.length).toBeLessThanOrEqual(MAX_BODY);
   });
 
   it("should refuse an epic the project does not have, and one whose stories all have a set-up", async () => {

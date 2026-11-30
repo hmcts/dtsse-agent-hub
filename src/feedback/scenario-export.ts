@@ -1,5 +1,10 @@
 import type { ScenarioGroupView } from "./scenario-store.ts";
 
+/** Whether a scenario can name its link: the link is live and no other live link has its label. */
+export function nameableLink(scenario: { linkId: string; linkLabel: string }, liveLinks: readonly { id: string; label: string }[]): boolean {
+  return liveLinks.some((link) => link.id === scenario.linkId) && liveLinks.filter((link) => link.label === scenario.linkLabel).length === 1;
+}
+
 /**
  * A project's scenarios as the import takes them, so a file written out can be edited and put back unchanged in
  * everything it did not touch. Empty optional fields, and the recipe of a story with no set-up yet, are left out. A scenario names its link only when that link is
@@ -7,8 +12,6 @@ import type { ScenarioGroupView } from "./scenario-store.ts";
  * leaves it out to mean the first live link.
  */
 export function scenarioImportJson(groups: readonly ScenarioGroupView[], liveLinks: readonly { id: string; label: string }[]) {
-  const nameable = (scenario: { linkId: string; linkLabel: string }) =>
-    liveLinks.some((link) => link.id === scenario.linkId) && liveLinks.filter((link) => link.label === scenario.linkLabel).length === 1;
   return {
     groups: groups.map((group) => ({
       title: group.title,
@@ -16,7 +19,7 @@ export function scenarioImportJson(groups: readonly ScenarioGroupView[], liveLin
       scenarios: group.scenarios.map((scenario) => ({
         title: scenario.title,
         ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }),
-        ...(nameable(scenario) ? { linkLabel: scenario.linkLabel } : {}),
+        ...(nameableLink(scenario, liveLinks) ? { linkLabel: scenario.linkLabel } : {}),
         story: scenario.story,
         ...(scenario.background === "" ? {} : { background: scenario.background }),
         ...(scenario.acceptanceCriteria.length === 0 ? {} : { acceptanceCriteria: scenario.acceptanceCriteria }),

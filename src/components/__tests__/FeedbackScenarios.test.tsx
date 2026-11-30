@@ -30,7 +30,7 @@ function actions(): Mocked {
       .mockResolvedValue({ ok: true, result: { status: "passed", stepsCompleted: 2, stepCount: 2, durationMs: 4321, error: null, startPath: "/begin" } }),
     setSecret: vi.fn().mockResolvedValue({ ok: true, names: ["PASSWORD", "TOKEN"] }),
     clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] }),
-    generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9", omitted: 0 }),
+    generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9" }),
     addEpic: vi.fn().mockResolvedValue({ ok: true, id: "g2", imported: null }),
     importStories: vi.fn().mockResolvedValue({ ok: true, added: 3, skipped: 1, left: 0, truncated: false }),
     renameEpic: vi.fn().mockResolvedValue({ ok: true }),
@@ -437,18 +437,6 @@ describe("ScenariosView epics and stories", () => {
 
     await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
-  });
-
-  it("should say how many stories were left out, and wait for a click before going to the conversation", async () => {
-    const a = actions();
-    a.generate.mockResolvedValueOnce({ ok: true, id: "conv-9", omitted: 7 });
-    render(<ScenariosView data={withBare()} actions={a} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
-
-    expect((await screen.findByRole("status")).textContent).toBe("7 stories did not fit in this message and were left out. Run it again after this one.");
-    expect(push).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "Open the conversation" }).getAttribute("href")).toBe("/assistant/conv-9");
   });
 
   it("should say how many stories did not fit when an import leaves some out", async () => {

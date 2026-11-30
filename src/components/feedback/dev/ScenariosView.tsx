@@ -35,7 +35,7 @@ export interface ScenarioActions extends ScenarioFormActions {
     linkLabel?: unknown;
     sources?: unknown;
     groupId?: unknown;
-  }) => Promise<ActionResult<{ id: string; omitted: number }>>;
+  }) => Promise<ActionResult<{ id: string }>>;
 }
 
 const EXAMPLE = `{
@@ -161,7 +161,6 @@ function Epic({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<"import" | "generate" | "other" | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [opened, setOpened] = useState<string | null>(null);
   const unsetUp = group.scenarios.filter((scenario) => scenario.recipe === null).length;
 
   async function run<T extends object>(
@@ -187,20 +186,12 @@ function Epic({
     setBusy("generate");
     setMessage(null);
     const result = await call(() => actions.generate({ projectId, jiraKeys: [], stories: "", groupId: group.id }));
-    if (result.ok && result.omitted === 0) {
+    if (result.ok) {
       router.push(`/assistant/${result.id}`);
       return;
     }
     setBusy(null);
-    if (result.ok) {
-      setOpened(result.id);
-      setMessage({
-        ok: true,
-        text: `${plural(result.omitted, "story", "stories")} did not fit in this message and were left out. Run it again after this one.`
-      });
-    } else {
-      setMessage({ ok: false, text: result.error });
-    }
+    setMessage({ ok: false, text: result.error });
   }
 
   return (
@@ -274,11 +265,6 @@ function Epic({
           <Message id={`${ids}-message`} ok={message.ok}>
             {message.text}
           </Message>
-        )}
-        {opened === null ? null : (
-          <Link href={`/assistant/${opened}`} className={LINK}>
-            Open the conversation
-          </Link>
         )}
         {group.scenarios.length === 0 ? (
           <p className="text-[13px] text-asst-muted">No stories yet.</p>
