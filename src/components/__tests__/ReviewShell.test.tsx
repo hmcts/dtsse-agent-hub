@@ -839,5 +839,64 @@ describe("ReviewShell's refusals and dialogs", () => {
       expect(screen.getByRole("region", { name: /Start a claim/ })).toBeTruthy();
       expect(screen.getByText("Sign in")).toBeTruthy();
     });
+
+    it("should disable Restart scenario and Start, and name the scenario, while one is being set up", async () => {
+      groups = [{ ...GROUPS[0], scenarios: [SCENARIO, { ...SCENARIO, id: "s2", title: "Add a defendant" }] }];
+      runAnswers = [{ status: "ready" }, { status: "running", steps: ["Sign in"] }];
+      shell();
+      await settle();
+      await startScenario();
+      await settle(1000);
+      fireEvent.click(screen.getByRole("button", { name: "Restart scenario" }));
+      await settle(1000);
+
+      expect((screen.getByRole("button", { name: "Restart scenario" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText("Setting up: Start a claim…")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: /Add a defendant/ }));
+      expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText(/Setting up “Start a claim”/)).toBeTruthy();
+    });
+
+    it("should leave the frame alone and offer to open a scenario that became ready after its panel was closed", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "ready" }];
+      shell();
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await settle(1000);
+
+      expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+      expect(screen.queryByText("Scenario: Start a claim")).toBeNull();
+      expect(screen.getByText("Scenario ready — Start a claim")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+      expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/_scenario/r1`);
+      expect(screen.queryByText("Scenario ready — Start a claim")).toBeNull();
+      expect(screen.getByText("Start a claim", { selector: "span.font-semibold" })).toBeTruthy();
+    });
+
+    it("should keep a comment started before the switch untagged, and tag only the ones made after it", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "ready" }];
+      shell();
+      await settle();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await settle(1000);
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Before" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save comment" })));
+
+      expect(calls.find((call) => call.url.endsWith("/threads") && call.method === "POST")?.body).not.toHaveProperty("scenario_id");
+    });
   });
 });

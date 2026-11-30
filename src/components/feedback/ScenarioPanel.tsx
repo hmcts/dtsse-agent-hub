@@ -35,6 +35,7 @@ export function ScenarioPanel({
 
   const here = state.phase !== "idle" && state.scenario.id === scenario.id ? state : { phase: "idle" as const };
   const running = here.phase === "running";
+  const elsewhere = state.phase === "running" && !running ? state.scenario : null;
 
   return (
     <section
@@ -86,6 +87,9 @@ export function ScenarioPanel({
           </p>
         ) : null}
         <div aria-live="polite" className="flex flex-col gap-1">
+          {elsewhere === null ? null : (
+            <p className="text-[13px] text-asst-muted">Setting up “{elsewhere.title}”. Wait for it to finish before starting another.</p>
+          )}
           {here.phase === "running" ? (
             <>
               <p className="text-[13px] text-asst-muted">
@@ -103,7 +107,7 @@ export function ScenarioPanel({
           <button
             type="button"
             onClick={onStart}
-            disabled={running}
+            disabled={state.phase === "running"}
             className="rounded-lg bg-asst-accent px-4 py-1.5 text-sm font-semibold text-asst-ink hover:bg-asst-accent-hover disabled:cursor-not-allowed disabled:bg-asst-field disabled:text-asst-faint"
           >
             {here.phase === "failed" ? "Try again" : running ? "Setting up…" : "Start"}

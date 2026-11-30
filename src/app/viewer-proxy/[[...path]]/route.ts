@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { errorResponse } from "@/agent-api/http";
-import { consumeScenarioRun } from "@/feedback/reviewer-run-store";
+import { consumeScenarioRun, readScenarioRun } from "@/feedback/reviewer-run-store";
 import { feedbackEnabled, feedbackSignInOrigins } from "@/feedback/settings";
 import { findLink } from "@/feedback/store";
 import { cachedPublicAddresses, pinnedFetch } from "@/feedback/targets";
@@ -47,6 +47,7 @@ async function handle(request: NextRequest): Promise<Response> {
           publicAddresses,
           fetch: feedbackFetch,
           readWidget: () => readWidget(),
+          readScenarioRun: (run) => readScenarioRun(prisma, { ...run, sessionSecret: settings.secret }),
           consumeScenarioRun: (run) => consumeScenarioRun(prisma, { ...run, sessionSecret: settings.secret }),
           signInOrigins: feedbackSignInOrigins()
         }

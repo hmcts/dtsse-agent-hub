@@ -11,7 +11,7 @@ import type { ScenarioRecipe } from "./schemas.ts";
  */
 
 /** A little over the runner's own cap on a run, so its timeout is the one a person sees. */
-const RUN_REQUEST_MS = 130_000;
+export const RUN_REQUEST_MS = 130_000;
 
 /** Far more than a prototype sets; a longer list is a runner gone wrong. */
 const MAX_COOKIES = 200;

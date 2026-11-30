@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HttpError } from "../../src/agent-api/http.ts";
+import { MAX_RUNS_PER_WINDOW } from "../../src/feedback/limits.ts";
 import { startRecording } from "../../src/feedback/recording-store.ts";
 import {
   consumeScenarioRun,
@@ -7,7 +8,9 @@ import {
   getScenarioRun,
   listReviewerScenarios,
   RUN_COOKIES_SECONDS,
-  STALE_RUN_MS,
+  readScenarioRun,
+  STALE_QUEUED_MS,
+  STALE_RUNNING_MS,
   startScenarioRun
 } from "../../src/feedback/reviewer-run-store.ts";
 import { changeScenarioSecret } from "../../src/feedback/scenario-run-store.ts";
@@ -206,9 +209,9 @@ describe("starting a run", () => {
     expect(await status(startScenarioRun(prisma, CAROL.oid, token, b))).toBeUndefined();
   });
 
-  it("should fail a run that has gone longer than two minutes and let the reviewer start another", async () => {
+  it("should fail a run that has been queued too long and let the reviewer start another", async () => {
     const { token, a, b } = await setUp();
-    const stale = await startScenarioRun(prisma, CAROL.oid, token, a, new Date(Date.now() - STALE_RUN_MS - 1000));
+    const stale = await startScenarioRun(prisma, CAROL.oid, token, a, new Date(Date.now() - STALE_QUEUED_MS - 1000));
 
     const next = await startScenarioRun(prisma, CAROL.oid, token, b);
 
@@ -217,6 +220,32 @@ describe("starting a run", () => {
       status: "failed",
       error: "the run did not finish"
     });
+  });
+
+  it("should keep a run that has been queued long but began running recently, and fail one running past the runner's request", async () => {
+    const { token, a, b } = await setUp();
+    const first = await startScenarioRun(prisma, CAROL.oid, token, a, new Date(Date.now() - STALE_QUEUED_MS - 1000));
+    await prisma.feedbackScenarioRun.update({ where: { id: first.id }, data: { status: "running", runningAt: new Date() } });
+
+    expect(await status(startScenarioRun(prisma, CAROL.oid, token, b))).toBe(409);
+
+    await prisma.feedbackScenarioRun.update({ where: { id: first.id }, data: { runningAt: new Date(Date.now() - STALE_RUNNING_MS - 1000) } });
+    expect(await status(startScenarioRun(prisma, CAROL.oid, token, b))).toBeUndefined();
+    expect(await prisma.feedbackScenarioRun.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+      status: "failed",
+      error: "the run did not finish"
+    });
+  });
+
+  it("should refuse a reviewer's run past the limit for the window with the 429 threads and recordings give", async () => {
+    const { token, a } = await setUp();
+    for (let index = 0; index < MAX_RUNS_PER_WINDOW; index += 1) {
+      const run = await startScenarioRun(prisma, CAROL.oid, token, a);
+      await prisma.feedbackScenarioRun.update({ where: { id: run.id }, data: { status: "failed" } });
+    }
+
+    expect(await status(startScenarioRun(prisma, CAROL.oid, token, a))).toBe(429);
+    expect(await status(startScenarioRun(prisma, BOB.oid, token, a))).toBeUndefined();
   });
 
   it("should refuse while the session secret is not set", async () => {
@@ -322,7 +351,7 @@ describe("reading a run", () => {
 
   it("should read a run that went stale as failed, and keep it failed", async () => {
     const { token, a } = await setUp();
-    const started = await startScenarioRun(prisma, CAROL.oid, token, a, new Date(Date.now() - STALE_RUN_MS - 1000));
+    const started = await startScenarioRun(prisma, CAROL.oid, token, a, new Date(Date.now() - STALE_QUEUED_MS - 1000));
 
     expect(await getScenarioRun(prisma, CAROL.oid, token, started.id)).toMatchObject({ status: "failed", error: "the run did not finish" });
     expect((await prisma.feedbackScenarioRun.findUniqueOrThrow({ where: { id: started.id } })).status).toBe("failed");
@@ -346,6 +375,16 @@ describe("handing the cookies over", () => {
     expect(first).toEqual({ startPath: "/begin?x=1", cookies: [COOKIE], signInCookies: {} });
     expect(second).toBeUndefined();
     expect(await prisma.feedbackScenarioRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: "consumed", cookies: null });
+  });
+
+  it("should let the run be read without taking it, until it is consumed", async () => {
+    const { token, runId } = await ready();
+    const request = { token, runId, oid: CAROL.oid, sessionSecret: SECRET };
+
+    expect(await readScenarioRun(prisma, request)).toEqual({ startPath: "/begin?x=1", cookies: [COOKIE], signInCookies: {} });
+    expect(await readScenarioRun(prisma, { ...request, oid: BOB.oid })).toBeUndefined();
+    expect(await consumeScenarioRun(prisma, request)).toBeDefined();
+    expect(await readScenarioRun(prisma, request)).toBeUndefined();
   });
 
   it("should give one winner when two requests race for the same run", async () => {

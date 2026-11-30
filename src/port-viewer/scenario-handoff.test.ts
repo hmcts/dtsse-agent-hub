@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunnerCookie } from "../feedback/scenario-runner-client.ts";
-import { handoffCookies, setCookieValue } from "./scenario-handoff.ts";
+import { prototypeHandoffCookies, setCookieValue, signInHandoffCookies } from "./scenario-handoff.ts";
 
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde";
 const PREFIX = `/f/${TOKEN}`;
@@ -15,17 +15,12 @@ function cookie(overrides: Partial<RunnerCookie> = {}): RunnerCookie {
   return { name: "session", value: "abc", domain: "claims.herokuapp.com", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax", ...overrides };
 }
 
-function input(overrides: Partial<Parameters<typeof handoffCookies>[0]> = {}): Parameters<typeof handoffCookies>[0] {
-  return {
-    token: TOKEN,
-    requestCookie: null,
-    target: { hostname: "claims.herokuapp.com" },
-    signInOrigins: [SIGN_IN],
-    cookies: [],
-    signInCookies: {},
-    now: NOW,
-    ...overrides
-  };
+function prototype(overrides: Partial<Parameters<typeof prototypeHandoffCookies>[0]> = {}): Parameters<typeof prototypeHandoffCookies>[0] {
+  return { token: TOKEN, requestCookie: null, target: { hostname: "claims.herokuapp.com" }, cookies: [], now: NOW, ...overrides };
+}
+
+function signIn(overrides: Partial<Parameters<typeof signInHandoffCookies>[0]> = {}): Parameters<typeof signInHandoffCookies>[0] {
+  return { token: TOKEN, host: "idam.platform.hmcts.net", requestCookie: null, signInOrigins: [SIGN_IN], signInCookies: {}, now: NOW, ...overrides };
 }
 
 describe("setCookieValue", () => {
@@ -64,51 +59,30 @@ describe("setCookieValue", () => {
   });
 });
 
-describe("handoffCookies", () => {
+describe("prototypeHandoffCookies", () => {
   it("should set a prototype cookie under the link's prefix as the viewer sets the prototype's own", () => {
-    expect(handoffCookies(input({ cookies: [cookie()] }))).toEqual([`session=abc; Path=${PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+    expect(prototypeHandoffCookies(prototype({ cookies: [cookie()] }))).toEqual([`session=abc; Path=${PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
   });
 
   it("should keep a cookie's own path under the link's prefix and drop its domain", () => {
-    const [set] = handoffCookies(input({ cookies: [cookie({ path: "/account", domain: ".herokuapp.com" })] }));
+    const [set] = prototypeHandoffCookies(prototype({ cookies: [cookie({ path: "/account", domain: ".herokuapp.com" })] }));
 
     expect(set).toContain(`Path=${PREFIX}/account`);
     expect(set).not.toMatch(/domain/i);
   });
 
-  it("should set a sign-in service's cookie under its own prefix with the name the viewer keeps those under", () => {
-    const set = handoffCookies(input({ signInCookies: { [SIGN_IN]: [cookie({ name: "idam", domain: "idam.platform.hmcts.net" })] } }));
-
-    expect(set).toEqual([`ahv-si-idam=abc; Path=${SIGN_IN_PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
-  });
-
-  it("should keep a sign-in service's __Host- cookie, which its prefix no longer makes one", () => {
-    const [set] = handoffCookies(input({ signInCookies: { [SIGN_IN]: [cookie({ name: "__Host-idam", domain: "idam.platform.hmcts.net" })] } }));
-
-    expect(set).toBe(`ahv-si-__Host-idam=abc; Path=${SIGN_IN_PREFIX}/; HttpOnly; Secure; SameSite=Lax`);
-  });
-
   it("should refuse a prototype's __Host- cookie, as the viewer does for any link", () => {
-    expect(handoffCookies(input({ cookies: [cookie({ name: "__Host-csrf" })] }))).toEqual([]);
+    expect(prototypeHandoffCookies(prototype({ cookies: [cookie({ name: "__Host-csrf" })] }))).toEqual([]);
   });
 
   it("should refuse a cookie named like the viewer's own", () => {
-    expect(
-      handoffCookies(
-        input({ cookies: [cookie({ name: "ahv-f-x" })], signInCookies: { [SIGN_IN]: [cookie({ name: "ahv-grant", domain: "idam.platform.hmcts.net" })] } })
-      )
-    ).toEqual([]);
+    expect(prototypeHandoffCookies(prototype({ cookies: [cookie({ name: "ahv-f-x" })] }))).toEqual([]);
   });
 
   it("should refuse a cookie whose domain does not cover the host it is set for", () => {
-    const set = handoffCookies(
-      input({
-        cookies: [
-          cookie({ domain: "other.example" }),
-          cookie({ name: "wide", domain: ".example.com", path: "/" }),
-          cookie({ name: "ok", domain: ".herokuapp.com" })
-        ],
-        signInCookies: { [SIGN_IN]: [cookie({ domain: "claims.herokuapp.com" })] }
+    const set = prototypeHandoffCookies(
+      prototype({
+        cookies: [cookie({ domain: "other.example" }), cookie({ name: "wide", domain: ".example.com" }), cookie({ name: "ok", domain: ".herokuapp.com" })]
       })
     );
 
@@ -117,58 +91,93 @@ describe("handoffCookies", () => {
   });
 
   it("should refuse a domain that only ends in the host's name", () => {
-    expect(handoffCookies(input({ cookies: [cookie({ domain: "herokuapp.com.evil.example" }), cookie({ domain: "" }), cookie({ domain: "." })] }))).toEqual([]);
+    expect(
+      prototypeHandoffCookies(prototype({ cookies: [cookie({ domain: "herokuapp.com.evil.example" }), cookie({ domain: "" }), cookie({ domain: "." })] }))
+    ).toEqual([]);
+  });
+
+  it("should expire what the browser sends at the link's prefix, but not the viewer's own cookies", () => {
+    const set = prototypeHandoffCookies(prototype({ requestCookie: `session=old; theme=dark; ahv-f-${TOKEN}=sealed; ahv-last=f/${TOKEN}; ahv-grant=g` }));
+
+    expect(set).toEqual([`session=; Path=${PREFIX}/; ${EPOCH}`, `theme=; Path=${PREFIX}/; ${EPOCH}`]);
+  });
+
+  it("should leave the cookies the viewer never forwards for a link", () => {
+    expect(prototypeHandoffCookies(prototype({ requestCookie: "__Host-a=1; __SECURE-b=2; __host-c=3" }))).toEqual([]);
+  });
+
+  it("should expire each name once, and skip a name that could not be written back", () => {
+    const set = prototypeHandoffCookies(prototype({ requestCookie: "a=1; a=2; =3; b c=4; d" }));
+
+    expect(set).toEqual([`a=; Path=${PREFIX}/; ${EPOCH}`, `d=; Path=${PREFIX}/; ${EPOCH}`]);
+  });
+
+  it("should put the expiries before the cookies the run sets, so one of the same name is the one left", () => {
+    const set = prototypeHandoffCookies(prototype({ requestCookie: "session=old", cookies: [cookie({ value: "new" })] }));
+
+    expect(set).toEqual([`session=; Path=${PREFIX}/; ${EPOCH}`, `session=new; Path=${PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+  });
+
+  it("should not touch a sign-in cookie, which the browser does not send at the link's prefix", () => {
+    expect(prototypeHandoffCookies(prototype({ requestCookie: "ahv-si-idam=old" }))).toEqual([]);
+  });
+});
+
+describe("signInHandoffCookies", () => {
+  const IDAM = { [SIGN_IN]: [cookie({ name: "idam", domain: "idam.platform.hmcts.net" })] };
+
+  it("should set a sign-in service's cookie under its own prefix with the name the viewer keeps those under", () => {
+    expect(signInHandoffCookies(signIn({ signInCookies: IDAM }))).toEqual([`ahv-si-idam=abc; Path=${SIGN_IN_PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+  });
+
+  it("should keep a sign-in service's __Host- cookie, which its prefix no longer makes one", () => {
+    const [set] = signInHandoffCookies(signIn({ signInCookies: { [SIGN_IN]: [cookie({ name: "__Host-idam", domain: "idam.platform.hmcts.net" })] } }));
+
+    expect(set).toBe(`ahv-si-__Host-idam=abc; Path=${SIGN_IN_PREFIX}/; HttpOnly; Secure; SameSite=Lax`);
+  });
+
+  it("should expire the sign-in cookies the browser sends at the service's prefix, and nothing else it sends", () => {
+    const set = signInHandoffCookies(signIn({ requestCookie: `ahv-si-idam=old; ahv-si-other=x; session=new; ahv-grant=g` }));
+
+    expect(set).toEqual([`ahv-si-idam=; Path=${SIGN_IN_PREFIX}/; ${EPOCH}`, `ahv-si-other=; Path=${SIGN_IN_PREFIX}/; ${EPOCH}`]);
+  });
+
+  it("should expire at the prefix of a service with a port", () => {
+    const set = signInHandoffCookies(signIn({ host: "other.platform.hmcts.net:8443", requestCookie: "ahv-si-a=1" }));
+
+    expect(set).toEqual([`ahv-si-a=; Path=${signInSegment("other.platform.hmcts.net:8443")}/; ${EPOCH}`]);
+  });
+
+  it("should put the expiries before the cookies the run sets, so one of the same name is the one left", () => {
+    const set = signInHandoffCookies(signIn({ requestCookie: "ahv-si-idam=old", signInCookies: IDAM }));
+
+    expect(set).toEqual([`ahv-si-idam=; Path=${SIGN_IN_PREFIX}/; ${EPOCH}`, `ahv-si-idam=abc; Path=${SIGN_IN_PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+  });
+
+  it("should set only the cookies of the service the hop is under", () => {
+    const other = "https://other.platform.hmcts.net";
+    const set = signInHandoffCookies(
+      signIn({ signInOrigins: [SIGN_IN, other], signInCookies: { ...IDAM, [other]: [cookie({ name: "o", domain: "other.platform.hmcts.net" })] } })
+    );
+
+    expect(set).toHaveLength(1);
+    expect(set[0]).toMatch(/^ahv-si-idam=/);
   });
 
   it("should set only the sign-in services the hub serves under every link, and nothing for an address that is not one", () => {
-    const set = handoffCookies(
-      input({
-        signInCookies: {
-          "https://evil.example": [cookie({ domain: "evil.example" })],
-          "not a url": [cookie()],
-          [SIGN_IN]: [cookie({ domain: "idam.platform.hmcts.net" })]
-        }
-      })
+    const set = signInHandoffCookies(
+      signIn({ signInCookies: { "https://evil.example": [cookie({ domain: "evil.example" })], "not a url": [cookie()], ...IDAM } })
     );
 
     expect(set).toHaveLength(1);
     expect(set[0]).toContain(SIGN_IN_PREFIX);
   });
 
-  it("should expire what the browser sent at the link's prefix, but not the viewer's own cookies", () => {
-    const set = handoffCookies(input({ requestCookie: `session=old; theme=dark; ahv-f-${TOKEN}=sealed; ahv-last=f/${TOKEN}; ahv-grant=g` }));
-
-    expect(set).toEqual([`session=; Path=${PREFIX}/; ${EPOCH}`, `theme=; Path=${PREFIX}/; ${EPOCH}`]);
+  it("should refuse a cookie whose domain does not cover the service", () => {
+    expect(signInHandoffCookies(signIn({ signInCookies: { [SIGN_IN]: [cookie({ domain: "claims.herokuapp.com" })] } }))).toEqual([]);
   });
 
-  it("should expire an old sign-in cookie at each sign-in service's prefix", () => {
-    const set = handoffCookies(
-      input({ requestCookie: "ahv-si-idam=old", signInOrigins: [SIGN_IN, "https://other.platform.hmcts.net:8443", SIGN_IN, "not a url"] })
-    );
-
-    expect(set).toEqual([
-      `ahv-si-idam=; Path=${signInSegment("idam.platform.hmcts.net")}/; ${EPOCH}`,
-      `ahv-si-idam=; Path=${signInSegment("other.platform.hmcts.net:8443")}/; ${EPOCH}`
-    ]);
-  });
-
-  it("should leave the cookies the viewer never forwards for a link", () => {
-    expect(handoffCookies(input({ requestCookie: "__Host-a=1; __SECURE-b=2; __host-c=3" }))).toEqual([]);
-  });
-
-  it("should expire each name once, and skip a name that could not be written back", () => {
-    const set = handoffCookies(input({ requestCookie: "a=1; a=2; =3; b c=4; d" }));
-
-    expect(set).toEqual([`a=; Path=${PREFIX}/; ${EPOCH}`, `d=; Path=${PREFIX}/; ${EPOCH}`]);
-  });
-
-  it("should put the expiries before the cookies the run sets, so one of the same name is the one left", () => {
-    const set = handoffCookies(input({ requestCookie: "session=old", cookies: [cookie({ value: "new" })] }));
-
-    expect(set).toEqual([`session=; Path=${PREFIX}/; ${EPOCH}`, `session=new; Path=${PREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
-  });
-
-  it("should set nothing for a run that ended with no cookies, from a browser that sent none", () => {
-    expect(handoffCookies(input())).toEqual([]);
+  it("should set nothing for a run with no cookies, from a browser that sent none", () => {
+    expect(signInHandoffCookies(signIn())).toEqual([]);
   });
 });

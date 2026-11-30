@@ -13,7 +13,7 @@ export function ScenarioNav({
 }: {
   groups: readonly ReviewerScenarioGroup[];
   activeId: string | null;
-  onChoose: (scenario: ReviewerScenario, opener: HTMLElement) => void;
+  onChoose: (scenario: ReviewerScenario) => void;
 }) {
   return (
     <nav
@@ -33,7 +33,7 @@ export function ScenarioNav({
                 <button
                   type="button"
                   aria-current={scenario.id === activeId ? "true" : undefined}
-                  onClick={(event) => onChoose(scenario, event.currentTarget)}
+                  onClick={() => onChoose(scenario)}
                   className={`w-full rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-asst-field ${scenario.id === activeId ? "bg-asst-active font-semibold" : ""}`}
                 >
                   {scenario.title}
