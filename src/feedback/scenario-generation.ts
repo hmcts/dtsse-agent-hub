@@ -4,6 +4,7 @@ import { DEFAULT_PRODUCT } from "../assistant/products.ts";
 import { MAX_BODY } from "../messages/limits.ts";
 import { ukLongDate } from "../web/format.ts";
 import { jiraKey } from "./jira-key.ts";
+import { MAX_SCENARIO_TITLE, MAX_SCENARIOS_PER_GROUP } from "./limits.ts";
 
 /**
  * Writing a project's scenarios with the Assistant: the team gives it Jira epics and pasted stories, and starts a
@@ -27,8 +28,15 @@ const jiraKeys = boundedArray(jiraKey, MAX_JIRA_KEYS, {
   message: `at most ${MAX_JIRA_KEYS} Jira keys`
 }).default([]);
 
-/** The epic whose stories without a set-up a generation fills in; they are among the stories given. */
-const epicScope = z.strictObject({ title: z.string().trim().min(1).max(MAX_SOURCE_NAME), jiraKey: jiraKey.optional() });
+/** A story with no set-up yet, named by its Jira key or else its title, and the link it is tried on. */
+const setUpStory = z.strictObject({ title: z.string().min(1).max(MAX_SCENARIO_TITLE), jiraKey: jiraKey.optional(), linkLabel: z.string().optional() });
+
+/** The epic whose stories without a set-up a generation fills in: the pod reads their text from the project. */
+const epicScope = z.strictObject({
+  title: z.string().trim().min(1).max(MAX_SOURCE_NAME),
+  jiraKey: jiraKey.optional(),
+  stories: boundedArray(setUpStory, MAX_SCENARIOS_PER_GROUP, { message: `at most ${MAX_SCENARIOS_PER_GROUP} stories` }).default([])
+});
 
 /** What the team gives a generation. At least one of the epics and the stories is needed. */
 export const generateScenariosBody = z
@@ -42,13 +50,23 @@ export const generateScenariosBody = z
     sources: boundedArray(z.string().trim().min(1).max(MAX_SOURCE_NAME), MAX_SOURCES, { message: `at most ${MAX_SOURCES} file names` }).default([]),
     epic: epicScope.optional()
   })
-  .refine((body) => body.jiraKeys.length > 0 || body.stories.trim() !== "", { message: "give at least one Jira epic key or some stories", path: ["stories"] })
+  .refine((body) => body.jiraKeys.length > 0 || body.stories.trim() !== "" || body.epic !== undefined, {
+    message: "give at least one Jira epic key or some stories",
+    path: ["stories"]
+  })
   .transform((body) => ({
     jiraKeys: [...new Set(body.jiraKeys)],
     stories: body.stories.trim(),
     linkLabel: body.linkLabel ?? null,
     sources: body.sources,
-    epic: body.epic === undefined ? null : { title: body.epic.title, jiraKey: body.epic.jiraKey ?? null }
+    epic:
+      body.epic === undefined
+        ? null
+        : {
+            title: body.epic.title,
+            jiraKey: body.epic.jiraKey ?? null,
+            stories: body.epic.stories.map((story) => ({ title: story.title, jiraKey: story.jiraKey ?? null, linkLabel: story.linkLabel ?? null }))
+          }
   }));
 
 export type GenerateScenariosInput = z.output<typeof generateScenariosBody>;
@@ -119,17 +137,31 @@ function linksSection(links: readonly GenerationLink[], linkLabel: string | null
   return `The prototype's links (\`{{target}}\` in a recipe is the link's origin):\n${lines}${which}`;
 }
 
-function epicSection(epic: NonNullable<GenerateScenariosInput["epic"]>, stories: string): string {
+type EpicScope = NonNullable<GenerateScenariosInput["epic"]>;
+
+function storyLine(story: EpicScope["stories"][number], withLink: boolean): string {
+  const link = withLink && story.linkLabel !== null ? ` (link: ${story.linkLabel})` : "";
+  return `- ${story.jiraKey ?? story.title}${link}`;
+}
+
+/**
+ * The epic's request names its stories rather than quoting them: the project holds their text and the pod reads it with
+ * `get`. Only the first `shown` are listed; when that is not all of them, the Assistant is told to find the rest itself.
+ */
+function epicSection(epic: EpicScope, projectId: string, withLink: boolean, shown: number): string {
   const key = epic.jiraKey === null ? "" : `, Jira key ${epic.jiraKey}`;
   const identity = epic.jiraKey === null ? "" : `, "jiraKey": ${JSON.stringify(epic.jiraKey)}`;
-  return `The project already has these stories under the epic "${epic.title}"${key}, with no set-up yet. Do not add or remove stories: write the recipe for each one that is here, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as given so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. Each story's Background is the state its recipe sets up, and its Link is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n<stories>\n${stories}\n</stories>`;
+  const listed = epic.stories.slice(0, shown).map((story) => storyLine(story, withLink));
+  const all = shown >= epic.stories.length;
+  const rest = "Run `get` and do every story in that epic that has no `recipe`, whether or not it is listed here.";
+  const stories = all
+    ? `These stories have no set-up yet:\n${listed.join("\n")}`
+    : `${listed.length === 0 ? "" : `These stories have no set-up yet (the list is not complete):\n${listed.join("\n")}\n\n`}${rest}`;
+  return `Write the set-ups for the stories under the epic "${epic.title}"${key} in project ${projectId} that have none yet. The project already holds each story's text: run \`scripts/agent-hub feedback scenarios get ${projectId}\`, and for each story below read its "story", "background" and "acceptanceCriteria" from the group ${JSON.stringify(epic.title)} in that output. A scenario without a "recipe" there has no set-up, and \`has_set_up\` says the same in the output's \`scenarios\` index. Do not add or remove stories: write the recipe for each one, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as \`get\` gives them so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. A story's Background is the state its recipe sets up, and its "linkLabel" is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n${stories}`;
 }
 
 function sourcesSection(input: GenerateScenariosInput): string {
   const parts: string[] = [];
-  if (input.epic !== null) {
-    return epicSection(input.epic, input.stories);
-  }
   if (input.jiraKeys.length > 0) {
     parts.push(
       `Jira epics: ${input.jiraKeys.join(", ")}. Read each epic and the stories under it with \`TWG_AGENT_DEFAULTS=1 twg\`. Write one group per epic, titled after the epic and carrying its key as "jiraKey", and one scenario per story under it, carrying the story's key.`
@@ -158,14 +190,14 @@ const RULES = [
   "- End by telling me, in plain language, which stories you could not script and why (a page needs a sign-in the hub does not allow, a step needs data you cannot create, the story is not in the prototype), and which scenarios still fail."
 ].join("\n");
 
-function body(input: GenerationRequestInput): string {
+function body(input: GenerationRequestInput, shown: number): string {
   const { projectId, projectName, links, signInOrigins, secretNames } = input;
   return [
     `I'm writing the test scenarios for the prototype "${projectName}", which I share with reviewers through the agent hub's feedback projects. Its project id is ${projectId}.`,
     "",
     "Please write them from the stories below, push them to the project with the agent-hub CLI, and try every one.",
     "",
-    sourcesSection(input.input),
+    input.input.epic === null ? sourcesSection(input.input) : epicSection(input.input.epic, projectId, links.length > 1, shown),
     "",
     linksSection(links, input.input.linkLabel),
     "",
@@ -182,11 +214,26 @@ function body(input: GenerationRequestInput): string {
 
 /**
  * What `startConversation` is sent to write scenarios for a project: the default product, since a project is not one of
- * the Assistant's products, and a title naming the project and the day. Refused with `error` when the instructions and
- * stories together would not fit the message limit.
+ * the Assistant's products, and a title naming the project and the day. An epic's stories are listed as many as fit the
+ * message limit, and the Assistant is sent to `get` for any that do not; refused with `error` when the instructions
+ * alone would not fit.
  */
 export function generationRequest(input: GenerationRequestInput): { product: string; title: string; body: string } | { error: string } {
-  const text = body(input);
+  const stories = input.input.epic?.stories ?? [];
+  let shown = stories.length;
+  let text = body(input, shown);
+  if (text.length > MAX_BODY && input.input.epic !== null) {
+    let room = MAX_BODY - body(input, 0).length;
+    shown = 0;
+    for (const story of stories) {
+      room -= storyLine(story, input.links.length > 1).length + 1;
+      if (room < 0) {
+        break;
+      }
+      shown += 1;
+    }
+    text = body(input, shown);
+  }
   if (text.length > MAX_BODY) {
     return { error: "the stories and the project's links and secrets are too long for one message; generate from fewer stories at a time" };
   }

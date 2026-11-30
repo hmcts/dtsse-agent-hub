@@ -6,9 +6,9 @@ import type { ActionResult } from "../web/action.ts";
 import { text } from "../web/action.ts";
 import { jiraLookupFor } from "./jira-lookup-store.ts";
 import { jiraKeyFrom, readEpic, readIssue, storyFromJira } from "./jira-source.ts";
-import { generateScenariosBody, generationRequest, inputsOf, MAX_STORIES } from "./scenario-generation.ts";
+import { generateScenariosBody, generationRequest, inputsOf } from "./scenario-generation.ts";
 import { listScenarioSecretNames } from "./scenario-run-store.ts";
-import { addScenarioGroup, addScenarios, listScenarioGroups, type ScenarioView, scenarioGroupDetails } from "./scenario-store.ts";
+import { addScenarioGroup, addScenarios, listScenarioGroups, scenarioGroupDetails } from "./scenario-store.ts";
 import { addScenarioBody, addScenarioGroupBody, issueLines, updateScenarioBody } from "./schemas.ts";
 import { feedbackSignInOrigins } from "./settings.ts";
 import { getProject } from "./store.ts";
@@ -47,50 +47,24 @@ export function parseLines<S extends z.ZodType>(schema: S, value: unknown): z.ou
   return result.data;
 }
 
-/** One story as the Assistant is given it: heading, link, background, text and acceptance criteria. */
-function storyBlock(story: ScenarioView): string {
-  const key = story.jiraKey === null ? "" : ` (${story.jiraKey})`;
-  const background = story.background === "" ? [] : [`Background:\n${story.background}`];
-  const criteria = story.acceptanceCriteria.map((criterion) => `#### ${criterion.title}\n${criterion.gherkin}`);
-  return [`### ${story.title}${key}`, `Link: ${story.linkLabel}`, ...background, story.story, ...criteria].join("\n\n");
-}
-
-/**
- * The stories of one epic that have no set-up, as the text a generation is given and the epic it is scoped to. A story
- * is included whole or not at all: those that fit in `MAX_STORIES` are included, and the rest counted as `omitted` for
- * the team to generate next.
- */
+/** The epic a generation is scoped to, with the stories that have no set-up, which the Assistant reads from the project. */
 async function storiesWithoutSetUp(
   db: PrismaClient,
   viewerOid: string,
   projectId: string,
   groupId: string
-): Promise<{ stories: string; omitted: number; epic: { title: string; jiraKey?: string } } | { error: string }> {
+): Promise<{ epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel: string }[] } } | { error: string }> {
   const group = (await listScenarioGroups(db, viewerOid, projectId)).find((candidate) => candidate.id === groupId);
   if (group === undefined) {
     return { error: "that epic is not in this project" };
   }
-  const blocks = group.scenarios.filter((scenario) => scenario.recipe === null).map(storyBlock);
-  if (blocks.length === 0) {
+  const stories = group.scenarios
+    .filter((scenario) => scenario.recipe === null)
+    .map((scenario) => ({ title: scenario.title, ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }), linkLabel: scenario.linkLabel }));
+  if (stories.length === 0) {
     return { error: "every story in that epic already has a set-up" };
   }
-  const included: string[] = [];
-  let length = 0;
-  for (const block of blocks) {
-    const next = length + block.length + (included.length === 0 ? 0 : 2);
-    if (next <= MAX_STORIES) {
-      included.push(block);
-      length = next;
-    }
-  }
-  if (included.length === 0) {
-    return { error: "every story in that epic without a set-up is too long to include; shorten one, then generate again" };
-  }
-  return {
-    stories: included.join("\n\n"),
-    omitted: blocks.length - included.length,
-    epic: { title: group.title, ...(group.jiraKey === null ? {} : { jiraKey: group.jiraKey }) }
-  };
+  return { epic: { title: group.title, ...(group.jiraKey === null ? {} : { jiraKey: group.jiraKey }), stories } };
 }
 
 export interface StoriesAdded {
@@ -237,12 +211,12 @@ export function scenarioPatchFrom(patch: unknown): z.output<typeof updateScenari
 /** What a generation form gives, or the stories of the epic it is scoped to, as the fields `generateScenariosBody` takes. */
 function generationFields(
   input: { jiraKeys: unknown; stories: unknown; linkLabel?: unknown; sources?: unknown },
-  scoped: { stories: string; epic: { title: string; jiraKey?: string } } | null
+  scoped: { epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel: string }[] } } | null
 ): Record<string, unknown> {
   const pasted = typeof input.stories === "string" ? input.stories : "";
   return {
     jiraKeys: strings(input.jiraKeys),
-    stories: scoped === null ? pasted : scoped.stories,
+    stories: scoped === null ? pasted : "",
     ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
     sources: strings(input.sources),
     ...(scoped === null ? {} : { epic: scoped.epic })
@@ -253,12 +227,11 @@ export interface PreparedGeneration {
   projectId: string;
   request: { product: string; title: string; body: string };
   inputs: ReturnType<typeof inputsOf>;
-  omitted: number;
 }
 
 /**
  * Checks a generation form against the project and writes the message the Assistant is given, or says why it cannot be
- * done: scoped to an epic, its stories with no set-up are the stories given.
+ * done: scoped to an epic, the stories with no set-up are named and the Assistant reads them from the project.
  */
 export async function prepareGeneration(
   db: PrismaClient,
@@ -295,5 +268,5 @@ export async function prepareGeneration(
   if ("error" in request) {
     return { ok: false, error: request.error };
   }
-  return { ok: true, prepared: { projectId: project.id, request, inputs: inputsOf(body), omitted: scoped?.omitted ?? 0 } };
+  return { ok: true, prepared: { projectId: project.id, request, inputs: inputsOf(body) } };
 }

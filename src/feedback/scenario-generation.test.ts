@@ -162,25 +162,79 @@ describe("generationRequest", () => {
     expect("error" in made).toBe(false);
   });
 
-  it("should scope the request to an epic's stories and say a push fills the existing ones in, when given an epic", () => {
-    const body = bodyOf({ input: input({ stories: "### A story (HDPI-2)\n\nAs a landlord", epic: { title: "Claims", jiraKey: "HDPI-1" } }) });
+  it("should name an epic's stories and send the assistant to get their text, when given an epic", () => {
+    const body = bodyOf({
+      input: input({
+        epic: {
+          title: "Claims",
+          jiraKey: "HDPI-1",
+          stories: [
+            { title: "A story", jiraKey: "HDPI-2", linkLabel: "Version 1" },
+            { title: "No key", jiraKey: null, linkLabel: "Version 1" }
+          ]
+        }
+      })
+    });
 
     expect(body).toContain('under the epic "Claims", Jira key HDPI-1');
+    expect(body).toContain("feedback scenarios get p1");
+    expect(body).toContain("has_set_up");
     expect(body).toContain("Do not add or remove stories");
-    expect(body).toContain("### A story (HDPI-2)");
+    expect(body).toContain("- HDPI-2\n- No key");
+    expect(body).not.toContain("(link:");
     expect(body).not.toContain("Stories I have pasted");
     expect(body).toContain("nothing is deleted");
   });
 
+  it("should give each story's link when the project has several links", () => {
+    const body = bodyOf({
+      links: [
+        { label: "A", origin: "https://a.example.com" },
+        { label: "B", origin: "https://b.example.com" }
+      ],
+      input: input({ epic: { title: "Claims", jiraKey: null, stories: [{ title: "S", jiraKey: "HDPI-2", linkLabel: "B" }] } })
+    });
+
+    expect(body).toContain("- HDPI-2 (link: B)");
+  });
+
+  it("should name every story of a large epic in one request within the message limit", () => {
+    const stories = Array.from({ length: 40 }, (_, i) => ({ title: `Story ${i} ${"long ".repeat(400)}`, jiraKey: `HDPI-${i + 100}`, linkLabel: "Version 1" }));
+    const made = request({ input: input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories } }) });
+
+    expect("error" in made).toBe(false);
+    const body = "body" in made ? made.body : "";
+    for (let i = 0; i < 40; i += 1) {
+      expect(body).toContain(`- HDPI-${i + 100}\n`.replace(/\n$/, ""));
+    }
+    expect(body).not.toContain("long long");
+    expect(body.length).toBeLessThanOrEqual(MAX_BODY);
+  });
+
+  it("should list as many stories as fit and send the assistant to get the rest, when even the names would not fit", () => {
+    const stories = Array.from({ length: 100 }, (_, i) => ({ title: `${i} ${"t".repeat(190)}`, jiraKey: null, linkLabel: "Version 1" }));
+    const made = request({
+      secretNames: Array.from({ length: 300 }, (_, i) => `SECRET_${i}_${"x".repeat(60)}`),
+      input: input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories } })
+    });
+
+    expect("error" in made).toBe(false);
+    const body = "body" in made ? made.body : "";
+    expect(body.length).toBeLessThanOrEqual(MAX_BODY);
+    expect(body).toContain("- 0 ttt");
+    expect(body).not.toContain("- 99 ttt");
+    expect(body).toContain("do every story in that epic that has no `recipe`, whether or not it is listed here");
+  });
+
   it("should list the epic's key with the keys a generation was started from", () => {
-    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: "HDPI-1" } })).jiraKeys).toEqual(["HDPI-1"]);
-    expect(inputsOf(input({ jiraKeys: ["HDPI-1"], epic: { title: "Claims", jiraKey: "HDPI-1" } })).jiraKeys).toEqual(["HDPI-1"]);
-    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: null } })).jiraKeys).toEqual([]);
+    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories: [] } })).jiraKeys).toEqual(["HDPI-1"]);
+    expect(inputsOf(input({ jiraKeys: ["HDPI-1"], epic: { title: "Claims", jiraKey: "HDPI-1", stories: [] } })).jiraKeys).toEqual(["HDPI-1"]);
+    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: null, stories: [] } })).jiraKeys).toEqual([]);
   });
 
   it("should take an epic without a key in the request body", () => {
-    const parsed = generateScenariosBody.parse({ stories: "s", epic: { title: "Claims" } });
+    const parsed = generateScenariosBody.parse({ epic: { title: "Claims", stories: [{ title: "S" }] } });
 
-    expect(parsed.epic).toEqual({ title: "Claims", jiraKey: null });
+    expect(parsed.epic).toEqual({ title: "Claims", jiraKey: null, stories: [{ title: "S", jiraKey: null, linkLabel: null }] });
   });
 });
