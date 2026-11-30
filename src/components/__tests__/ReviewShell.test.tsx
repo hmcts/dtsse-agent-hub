@@ -249,6 +249,60 @@ describe("ReviewShell", () => {
     expect(screen.queryByText("Reviewer")).toBeNull();
   });
 
+  describe("leaving the page", () => {
+    const leave = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it("should not ask before leaving when nothing is at risk", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      expect(leave()).toBe(false);
+    });
+
+    it("should ask before leaving when a comment has text and stop asking when it is emptied", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      expect(leave()).toBe(false);
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Where is the fee?" } });
+      expect(leave()).toBe(true);
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "  " } });
+      expect(leave()).toBe(false);
+    });
+
+    it("should ask before leaving while recording and stop the recording when the page is hidden", async () => {
+      const completes: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init: RequestInit = {}) => {
+          const method = init.method ?? "GET";
+          if (url.endsWith("/complete")) {
+            completes.push(url);
+          }
+          return answer(url, method, typeof init.body === "string" ? JSON.parse(init.body) : init.body);
+        })
+      );
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.click(screen.getByRole("button", { name: "Record" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+      await settle();
+      await settle();
+      expect(leave()).toBe(true);
+
+      window.dispatchEvent(new Event("pagehide"));
+      await settle(1000);
+      await settle(10_000);
+      expect(posted.filter((message) => message.type === "record-stop")).toHaveLength(1);
+      expect(completes).toHaveLength(1);
+      expect(leave()).toBe(false);
+    });
+  });
+
   it("should keep the frame where it is when the page renders again with a fresh ticket", () => {
     const props = {
       token: TOKEN,

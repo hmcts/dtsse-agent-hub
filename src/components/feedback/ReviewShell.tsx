@@ -23,10 +23,10 @@ import { button, Icon, Key, Spinner } from "./shellLook";
 import { useScenarioRun } from "./useScenarioRun";
 
 /**
- * The review page around a framed prototype: a bar with Add comment and Record centred, the scenarios and comments toggles at its edges and the reviewer's initials, the scenarios down
- * the left, the frame inset in the middle under a strip naming its page and scenario, and the page's comment threads
- * down the right. Both sides collapse so the prototype can have the width. It never reloads, so the microphone runs on
- * across the frame's page loads.
+ * The review page around a framed prototype: a bar with Add comment and Record centred, the scenarios and comments
+ * toggles at its edges and the reviewer's initials, the scenarios down the left, the frame inset in the middle under a
+ * strip naming its page and scenario, and the page's comment threads down the right. Both sides collapse so the
+ * prototype can have the width. It never reloads, so the microphone runs on across the frame's page loads.
  *
  * It talks to the widget in the frame only by `postMessage`, and takes a message only from the frame's own window at
  * the viewer's origin. It is the only thing that calls the hub's feedback routes; the widget calls nothing.
@@ -303,6 +303,33 @@ export function ReviewShell(props: ReviewShellProps) {
     return () => clearInterval(timer);
   }, [recording, stopRecording]);
 
+  const recordingRunning = recording !== null;
+  const unsavedComment = draft !== null && draftBody.trim() !== "";
+
+  // With no Finish button, closing the tab is how a recording or a half-written comment is lost, so the browser is
+  // asked to confirm only while there is something to lose.
+  useEffect(() => {
+    if (!recordingRunning && !unsavedComment) {
+      return;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [recordingRunning, unsavedComment]);
+
+  // Best effort: a page being left may not finish the uploads, but the recording is closed off as far as it can be.
+  useEffect(() => {
+    if (!recordingRunning) {
+      return;
+    }
+    const onPageHide = () => void stopRecording();
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [recordingRunning, stopRecording]);
+
   // A page's widget runs before the frame's `load`, so its `hello` has usually arrived already: the flag is cleared
   // and the widget asked again, and only a page that does not answer is the one without a widget.
   const onFrameLoad = () => {
@@ -478,8 +505,9 @@ export function ReviewShell(props: ReviewShellProps) {
         {announcement}
       </p>
       <header className="grid min-h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-asst-line bg-asst-panel px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-        {/* Below xl the secondary labels become screen-reader text, keeping every name; below sm the Add comment and
-            Record group drops to a row of its own, still centred. */}
+        {/* Below xl the Scenarios, Stop recording and open-comments labels become screen-reader text, and the viewer's
+            name does so below 2xl, keeping every name; below sm the Add comment and Record group drops to a row of its
+            own, still centred. */}
         <div className="flex min-w-0 items-center justify-start gap-2 col-start-1 row-start-1">
           {hasScenarios ? (
             <button
@@ -509,6 +537,7 @@ export function ReviewShell(props: ReviewShellProps) {
             disabled={!canComment && !picking}
             aria-keyshortcuts="Alt+C"
             aria-pressed={picking}
+            title={picking ? undefined : "Add comment (Alt+C)"}
             className={button(picking ? "secondary" : "primary")}
           >
             {picking ? null : <Icon name="comment" />}
@@ -547,11 +576,16 @@ export function ReviewShell(props: ReviewShellProps) {
             <span className="tabular-nums">{openCount}</span>{" "}
             <span className="sr-only xl:not-sr-only">{openCount === 1 ? "open comment" : "open comments"}</span>
           </button>
-          <div className="flex shrink-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName}`}>
-            <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-asst-active text-[11px] font-semibold text-asst-body">
+          <div className="flex min-w-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName}`}>
+            <span
+              aria-hidden="true"
+              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-asst-active text-[11px] font-semibold text-asst-body"
+            >
               {initials(viewerName)}
             </span>
-            <span className="sr-only max-w-[160px] truncate text-xs text-asst-muted 2xl:not-sr-only">{viewerName}</span>
+            <span className="sr-only max-w-[160px] truncate text-xs text-asst-muted 2xl:not-sr-only 2xl:block 2xl:overflow-hidden 2xl:whitespace-nowrap">
+              {viewerName}
+            </span>
           </div>
         </div>
       </header>
