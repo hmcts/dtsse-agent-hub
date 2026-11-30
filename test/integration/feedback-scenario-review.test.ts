@@ -151,7 +151,7 @@ describe("the scenarios a reviewer is shown", () => {
     const groups = await listReviewerScenarios(prisma, CAROL.oid, token);
     const bare = groups.flatMap((group) => group.scenarios).find((scenario) => scenario.title === "No recipe");
 
-    expect(unsetUp).toEqual({ added: 1, skipped: 0 });
+    expect(unsetUp).toEqual({ added: 1, skipped: 0, left: 0 });
     expect(bare?.hasSetUp).toBe(false);
     expect(groups.find((group) => group.id === groupId)?.scenarios).toEqual([]);
     expect(await status(startScenarioRun(prisma, CAROL.oid, token, bare?.id as string))).toBe(409);
