@@ -161,7 +161,7 @@ describe("ThreadCard", () => {
 
   it("should say which Jira issues the thread went into, and nothing when it went into none", () => {
     const { rerender } = render(<ThreadCard thread={thread({ jiraKeys: ["PCS-1", "PCS-2"] })} people={PEOPLE} onReply={vi.fn()} onStatus={vi.fn()} />);
-    expect(screen.getByText("· In Jira PCS-1, PCS-2")).toBeTruthy();
+    expect(screen.getByText("In Jira PCS-1, PCS-2")).toBeTruthy();
 
     rerender(<ThreadCard thread={thread()} people={PEOPLE} onReply={vi.fn()} onStatus={vi.fn()} />);
     expect(screen.queryByText(/In Jira/)).toBeNull();

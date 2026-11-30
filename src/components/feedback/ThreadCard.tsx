@@ -4,11 +4,13 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Timestamp } from "@/components/time/Timestamp";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { MentionInput, type MentionPerson } from "./MentionInput";
+import { button, Chip, Icon } from "./shellLook";
 
 /**
  * One comment thread, as a card in the review shell's panel and the team's comments view: who raised it and when,
- * the Jira issues it went into, every comment with the people it names picked out, a reply box and Resolve or Reopen. Focusing the card (choosing
- * its heading, or any focus inside it) tells the page, which points at the thread's element.
+ * its status, scenario and the Jira issues it went into, every comment with the people it names picked out, a reply box
+ * and Resolve or Reopen. Focusing the card (choosing its heading, or any focus inside it) tells the page, which points
+ * at the thread's element.
  */
 
 function escapeRegExp(value: string): string {
@@ -53,6 +55,8 @@ export function CommentBody({ body, mentions, people }: { body: string; mentions
 
 export const STATUS_WORDS: Record<FeedbackThreadView["status"], string> = { open: "Open", resolved: "Resolved", detached: "Not found on the page" };
 
+const STATUS_TONE = { open: "accent", resolved: "neutral", detached: "warn" } as const;
+
 export function ThreadCard({
   thread,
   people,
@@ -61,7 +65,8 @@ export function ThreadCard({
   focused = false,
   onFocus,
   number,
-  missing = false
+  missing = false,
+  where
 }: {
   thread: FeedbackThreadView;
   people: readonly MentionPerson[];
@@ -74,6 +79,8 @@ export function ThreadCard({
   number?: number;
   /** The widget could not find the thread's element on the page as it is now. */
   missing?: boolean;
+  /** The element the thread is on, in words, where nothing beside the card already shows it. */
+  where?: string;
 }) {
   const card = useRef<HTMLElement>(null);
   const [reply, setReply] = useState("");
@@ -117,40 +124,71 @@ export function ThreadCard({
       ref={card}
       aria-labelledby={headingId}
       onFocusCapture={onFocus}
-      className={`flex flex-col gap-2 rounded-xl border bg-asst-raised p-3 ${focused ? "border-asst-accent ring-2 ring-asst-accent-line" : "border-asst-line"} ${resolved ? "opacity-80" : ""}`}
+      className={`flex flex-col gap-3 rounded-xl border bg-asst-raised p-3 transition-colors ${focused ? "border-asst-accent ring-2 ring-asst-accent-line" : "border-asst-line hover:border-asst-strong"}`}
     >
-      <header className="flex items-start gap-2">
+      <header className="flex items-start gap-2.5">
         {number === undefined ? null : (
           <span
             aria-hidden="true"
-            className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${resolved ? "bg-asst-strong text-asst-text" : "bg-asst-accent text-asst-ink"}`}
+            className={`mt-px flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${resolved ? "bg-asst-active text-asst-muted" : "bg-asst-accent text-asst-ink"}`}
           >
             {number}
           </span>
         )}
-        <div className="min-w-0 flex-1">
-          <h3 id={headingId} className="text-sm font-semibold text-asst-text">
-            {/* Safari does not focus a button it clicks, so the click calls onFocus as well as the focus that reaches the card. */}
-            <button type="button" onClick={onFocus} className="block w-full truncate text-left hover:underline">
-              {number === undefined ? "" : `Comment ${number}: `}
-              {thread.author.name}
-            </button>
-          </h3>
-          <p className="text-xs text-asst-faint">
-            {first === undefined ? null : <Timestamp iso={first.createdAt} />}
-            <span> · {STATUS_WORDS[thread.status]}</span>
-            {resolved && thread.resolvedBy !== null ? <span> by {thread.resolvedBy.name}</span> : null}
-            {thread.scenario === null ? null : <span> · Scenario: {thread.scenario.title}</span>}
-            {thread.jiraKeys.length === 0 ? null : <span> · In Jira {thread.jiraKeys.join(", ")}</span>}
-          </p>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex items-baseline gap-2">
+            <h3 id={headingId} className="min-w-0 flex-1 text-sm font-semibold text-asst-text">
+              {/* Safari does not focus a button it clicks, so the click calls onFocus as well as the focus that reaches the card. */}
+              <button
+                type="button"
+                onClick={onFocus}
+                className="block w-full truncate rounded text-left hover:underline focus-visible:outline-2 focus-visible:outline-asst-accent"
+              >
+                {number === undefined ? null : (
+                  <>
+                    <span className="sr-only">{`Comment ${number}:`}</span>{" "}
+                  </>
+                )}
+                {thread.author.name}
+              </button>
+            </h3>
+            {first === undefined ? null : <Timestamp iso={first.createdAt} className="shrink-0 text-[11px] text-asst-faint" />}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip tone={STATUS_TONE[thread.status]}>
+              {resolved ? <Icon name="check" className="size-3" /> : null}
+              {STATUS_WORDS[thread.status]}
+              {resolved && thread.resolvedBy !== null ? <span className="font-normal"> by {thread.resolvedBy.name}</span> : null}
+            </Chip>
+            {thread.scenario === null ? null : (
+              <Chip>
+                <Icon name="flag" className="size-3" />
+                <span className="truncate">
+                  <span className="sr-only">Scenario: </span>
+                  {thread.scenario.title}
+                </span>
+              </Chip>
+            )}
+            {thread.jiraKeys.length === 0 ? null : (
+              <Chip>
+                <span>In Jira {thread.jiraKeys.join(", ")}</span>
+              </Chip>
+            )}
+          </div>
+          {where === undefined ? null : <p className="truncate text-xs text-asst-muted">On {where}</p>}
         </div>
       </header>
-      {missing && thread.status !== "detached" ? <p className="text-xs text-asst-warn">This comment's element is not on the page as it is now.</p> : null}
-      <ol className="flex flex-col gap-2">
+      {missing && thread.status !== "detached" ? (
+        <p className="flex items-center gap-1.5 text-xs text-asst-warn">
+          <Icon name="warning" className="size-3.5" />
+          This comment's element is not on the page as it is now.
+        </p>
+      ) : null}
+      <ol className="flex flex-col gap-2.5">
         {thread.comments.map((comment, index) => (
-          <li key={comment.id} className={index === 0 ? "" : "border-l-2 border-asst-line pl-2"}>
+          <li key={comment.id} className={index === 0 ? "" : "ml-1 border-l-2 border-asst-line pl-3"}>
             {index === 0 ? null : (
-              <p className="text-xs text-asst-faint">
+              <p className="mb-0.5 text-xs text-asst-faint">
                 <span className="font-semibold text-asst-muted">{comment.author.name}</span> · <Timestamp iso={comment.createdAt} />
               </p>
             )}
@@ -158,38 +196,31 @@ export function ThreadCard({
           </li>
         ))}
       </ol>
-      <MentionInput
-        value={reply}
-        onChange={setReply}
-        people={people}
-        label={`Reply to ${thread.author.name}`}
-        placeholder="Reply…"
-        rows={2}
-        disabled={pending}
-        onSubmit={sendReply}
-      />
-      {error === null ? null : (
-        <p role="alert" className="text-[13px] text-asst-error">
-          {error}
-        </p>
-      )}
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
+      <div className="flex flex-col gap-2 border-t border-asst-line pt-3">
+        <MentionInput
+          value={reply}
+          onChange={setReply}
+          people={people}
+          label={`Reply to ${thread.author.name}`}
+          placeholder="Reply…"
+          rows={1}
           disabled={pending}
-          onClick={() => void run(() => onStatus(resolved ? "open" : "resolved"))}
-          className="rounded-lg border border-asst-strong px-3 py-1 text-sm hover:bg-asst-field disabled:opacity-60"
-        >
-          {resolved ? "Reopen" : "Resolve"}
-        </button>
-        <button
-          type="button"
-          disabled={pending || reply.trim() === ""}
-          onClick={sendReply}
-          className="rounded-lg bg-asst-accent px-3 py-1 text-sm font-semibold text-asst-ink hover:bg-asst-accent-hover disabled:cursor-not-allowed disabled:bg-asst-field disabled:text-asst-faint"
-        >
-          Reply
-        </button>
+          onSubmit={sendReply}
+        />
+        {error === null ? null : (
+          <p role="alert" className="text-[13px] text-asst-error">
+            {error}
+          </p>
+        )}
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={pending} onClick={() => void run(() => onStatus(resolved ? "open" : "resolved"))} className={button("quiet", "sm")}>
+            {resolved ? null : <Icon name="check" className="size-3.5" />}
+            {resolved ? "Reopen" : "Resolve"}
+          </button>
+          <button type="button" disabled={pending || reply.trim() === ""} onClick={sendReply} className={`${button("primary", "sm")} ml-auto`}>
+            Reply
+          </button>
+        </div>
       </div>
     </article>
   );

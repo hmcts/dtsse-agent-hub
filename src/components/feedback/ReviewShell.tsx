@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { describeElement } from "@/feedback/anchor-words";
 import { MAX_RECORDING_MS } from "@/feedback/limits";
 import {
   isWidgetMessage,
@@ -14,17 +13,19 @@ import {
 } from "@/feedback/protocol";
 import type { ReviewerScenario, ReviewerScenarioGroup } from "@/feedback/reviewer-run-store";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
-import { MentionInput } from "./MentionInput";
+import { CommentsRail } from "./CommentsRail";
 import { type RecordingSession, startRecordingSession } from "./recording";
 import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, withRetries } from "./reviewClient";
 import { ScenarioNav } from "./ScenarioNav";
 import { ScenarioPanel } from "./ScenarioPanel";
-import { ThreadCard } from "./ThreadCard";
+import { button, Chip, Icon, Spinner } from "./shellLook";
 import { useScenarioRun } from "./useScenarioRun";
 
 /**
- * The review page around a framed prototype: a bar with the reviewer's name, Add comment and Record, the frame, and a
- * panel of the page's comment threads. It never reloads, so the microphone runs on across the frame's page loads.
+ * The review page around a framed prototype: a bar with Add comment, Record and the reviewer's name, the scenarios down
+ * the left, the frame inset in the middle under a strip naming its page and scenario, and the page's comment threads
+ * down the right. Both sides collapse so the prototype can have the width. It never reloads, so the microphone runs on
+ * across the frame's page loads.
  *
  * It talks to the widget in the frame only by `postMessage`, and takes a message only from the frame's own window at
  * the viewer's origin. It is the only thing that calls the hub's feedback routes; the widget calls nothing.
@@ -505,7 +506,7 @@ export function ReviewShell(props: ReviewShellProps) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-asst-bg text-asst-text">
+    <div className="flex min-h-0 flex-1 flex-col bg-asst-bg font-plex text-asst-text">
       <p aria-live="polite" role="status" className="sr-only">
         {announcement}
       </p>
@@ -513,73 +514,43 @@ export function ReviewShell(props: ReviewShellProps) {
         <button
           type="button"
           onClick={() => setBarHidden(false)}
-          className="fixed right-2 top-2 z-30 rounded-full border border-asst-strong bg-asst-raised px-3 py-1 text-xs shadow-lg hover:bg-asst-field"
+          className="fixed right-3 top-3 z-30 inline-flex items-center gap-2 rounded-full border border-asst-strong bg-asst-raised px-3.5 py-1.5 text-xs font-medium text-asst-text shadow-lg hover:bg-asst-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-asst-accent"
         >
+          {recording === null ? null : <span aria-hidden="true" className="size-2 rounded-full bg-asst-error" />}
           Show feedback bar{recording === null ? "" : ` (recording ${clock(elapsed)})`}
         </button>
       ) : (
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-asst-line bg-asst-panel px-3">
-          <h1 className="min-w-0 truncate text-sm font-semibold" title={`${projectName} – ${linkLabel}`}>
-            {projectName} <span className="font-normal text-asst-muted">– {linkLabel}</span>
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-asst-line bg-asst-panel px-3">
+          {hasScenarios ? (
+            <button
+              type="button"
+              onClick={() => setNavOpen((open) => !open)}
+              aria-expanded={navOpen}
+              aria-controls="review-scenarios"
+              className={button("quiet")}
+            >
+              <Icon name="railLeft" />
+              Scenarios
+            </button>
+          ) : null}
+          <h1 className="flex min-w-0 flex-1 items-baseline gap-2 px-1 text-sm" title={`${projectName} – ${linkLabel}`}>
+            <span className="min-w-0 shrink truncate font-semibold">{projectName}</span>
+            <span aria-hidden="true" className="text-asst-faint">
+              /
+            </span>
+            <span className="sr-only"> – </span>
+            <span className="min-w-0 truncate text-asst-muted">{linkLabel}</span>
           </h1>
-          <span className="hidden text-xs text-asst-muted sm:inline">
-            {viewerName}
-            <span className="ml-1.5 rounded-full border border-asst-strong px-1.5 py-0.5 text-[11px]">{access === "team" ? "Team" : "Reviewer"}</span>
-          </span>
-          {active === null ? null : (
-            <span className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="truncate" title={active.title}>
-                Scenario: <span className="font-semibold">{active.title}</span>
-              </span>
-              <button
-                type="button"
-                onClick={restartScenario}
-                disabled={settingUp !== null}
-                className="shrink-0 rounded-lg border border-asst-strong px-2.5 py-0.5 text-[13px] hover:bg-asst-field disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Restart scenario
-              </button>
-            </span>
-          )}
-          {settingUp === null ? null : (
-            <span className="min-w-0 truncate text-sm text-asst-muted" title={settingUp.title}>
-              Setting up: {settingUp.title}…
-            </span>
-          )}
-          {readyRun === null ? null : (
-            <span className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="truncate" title={readyRun.scenario.title}>
-                Scenario ready — {readyRun.scenario.title}
-              </span>
-              <button
-                type="button"
-                onClick={() => switchTo(readyRun.scenario, readyRun.runId)}
-                className="shrink-0 rounded-lg bg-asst-accent px-2.5 py-0.5 text-[13px] font-semibold text-asst-ink hover:bg-asst-accent-hover"
-              >
-                Open
-              </button>
-            </span>
-          )}
-          <div className="ml-auto flex items-center gap-2">
-            {hasScenarios ? (
-              <button
-                type="button"
-                onClick={() => setNavOpen((open) => !open)}
-                aria-expanded={navOpen}
-                aria-controls="review-scenarios"
-                className="rounded-lg border border-asst-strong px-3 py-1 text-sm hover:bg-asst-field"
-              >
-                Scenarios
-              </button>
-            ) : null}
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={togglePicking}
               disabled={!canComment && !picking}
               aria-keyshortcuts="Alt+C"
               aria-pressed={picking}
-              className={`rounded-lg px-3 py-1 text-sm font-semibold disabled:opacity-50 ${picking ? "border border-asst-strong hover:bg-asst-field" : "bg-asst-accent text-asst-ink hover:bg-asst-accent-hover"}`}
+              className={button(picking ? "secondary" : "primary")}
             >
+              {picking ? null : <Icon name="comment" />}
               {picking ? "Cancel" : "Add comment"}
             </button>
             <button
@@ -588,163 +559,205 @@ export function ReviewShell(props: ReviewShellProps) {
               onClick={onRecord}
               disabled={recordBusy}
               aria-pressed={recording !== null}
-              className="flex items-center gap-1.5 rounded-lg border border-asst-strong px-3 py-1 text-sm hover:bg-asst-field disabled:opacity-50"
+              className={button(recording === null ? "secondary" : "recording")}
             >
               {recording === null ? (
-                "Record"
+                <>
+                  <span aria-hidden="true" className="size-2.5 rounded-full border-2 border-asst-error" />
+                  Record
+                </>
               ) : (
                 <>
-                  <span aria-hidden="true" className="size-2 rounded-full bg-asst-error" />
+                  <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-asst-error" />
                   Stop recording <span className="tabular-nums">{clock(elapsed)}</span>
                 </>
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => setPanelOpen((open) => !open)}
-              aria-expanded={panelOpen}
-              aria-controls="review-comments"
-              className="rounded-lg border border-asst-strong px-3 py-1 text-sm hover:bg-asst-field"
-            >
-              {openCount === 1 ? "1 open comment" : `${openCount} open comments`}
-            </button>
-            <button
-              type="button"
-              onClick={() => void finish()}
-              disabled={recordBusy || saving}
-              className="rounded-lg border border-asst-strong px-3 py-1 text-sm font-semibold hover:bg-asst-field disabled:opacity-50"
-            >
-              Finish
-            </button>
-            <details className="relative">
-              <summary className="cursor-pointer list-none rounded-lg px-2 py-1 text-sm text-asst-muted hover:bg-asst-field">Help</summary>
-              <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-72 rounded-xl border border-asst-strong bg-asst-raised p-3 text-sm shadow-2xl">
-                <p className="font-semibold">Keyboard shortcuts</p>
-                <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
-                  <dt>
-                    <kbd>Alt</kbd>+<kbd>C</kbd>
-                  </dt>
-                  <dd>Add a comment, or cancel choosing</dd>
-                  <dt>
-                    <kbd>Tab</kbd>
-                  </dt>
-                  <dd>While choosing, move to the next element</dd>
-                  <dt>
-                    <kbd>Enter</kbd>
-                  </dt>
-                  <dd>While choosing, comment on the element</dd>
-                  <dt>
-                    <kbd>Esc</kbd>
-                  </dt>
-                  <dd>Stop choosing</dd>
-                </dl>
-              </div>
-            </details>
-            <button type="button" onClick={() => setBarHidden(true)} className="rounded-lg px-2 py-1 text-sm text-asst-muted hover:bg-asst-field">
-              Hide
-            </button>
+          </div>
+          <Divider />
+          <button
+            type="button"
+            onClick={() => setPanelOpen((open) => !open)}
+            aria-expanded={panelOpen}
+            aria-controls="review-comments"
+            className={button("quiet")}
+          >
+            <Icon name="railRight" />
+            <span className="tabular-nums">{openCount}</span>
+            {openCount === 1 ? " open comment" : " open comments"}
+          </button>
+          <button type="button" onClick={() => void finish()} disabled={recordBusy || saving} className={button("secondary")}>
+            Finish
+          </button>
+          <Divider />
+          <details className="relative">
+            <summary className={`${button("quiet")} list-none [&::-webkit-details-marker]:hidden`}>
+              <Icon name="help" />
+              Help
+            </summary>
+            <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-80 rounded-xl border border-asst-strong bg-asst-raised p-4 text-sm shadow-2xl">
+              <p className="font-semibold">Keyboard shortcuts</p>
+              <dl className="mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-2 text-[13px] text-asst-body">
+                <dt>
+                  <Key>Alt</Key>+<Key>C</Key>
+                </dt>
+                <dd>Add a comment, or cancel choosing</dd>
+                <dt>
+                  <Key>Tab</Key>
+                </dt>
+                <dd>While choosing, move to the next element</dd>
+                <dt>
+                  <Key>Enter</Key>
+                </dt>
+                <dd>While choosing, comment on the element</dd>
+                <dt>
+                  <Key>Esc</Key>
+                </dt>
+                <dd>Stop choosing</dd>
+              </dl>
+            </div>
+          </details>
+          <button type="button" onClick={() => setBarHidden(true)} title="Hide this bar to see the prototype alone" className={button("quiet")}>
+            <Icon name="chevronUp" />
+            Hide
+          </button>
+          <Divider />
+          <div className="flex shrink-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName}`}>
+            <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-asst-active text-[11px] font-semibold text-asst-body">
+              {initialsOf(viewerName)}
+            </span>
+            <span className="sr-only max-w-[160px] truncate text-xs text-asst-muted 2xl:not-sr-only">{viewerName}</span>
+            <Chip>{access === "team" ? "Team" : "Reviewer"}</Chip>
           </div>
         </header>
       )}
+      {recording === null || barHidden ? null : (
+        <div className="flex h-8 shrink-0 items-center gap-2 border-b border-asst-error/40 bg-asst-error/10 px-4 text-[13px]">
+          <span aria-hidden="true" className="size-2 rounded-full bg-asst-error" />
+          <span className="font-semibold">Recording</span>
+          <span className="truncate text-asst-muted">Your voice and what you do on the prototype are being recorded. Choose Stop recording to finish.</span>
+        </div>
+      )}
       {notice === null ? null : (
-        <div role="alert" className="flex items-center gap-2 border-b border-asst-line bg-asst-raised px-3 py-1.5 text-[13px] text-asst-warn">
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-asst-warn/40 bg-asst-warn/10 px-4 py-1.5 text-[13px] text-asst-text">
+          <Icon name="warning" className="size-4 text-asst-warn" />
           <span className="flex-1">{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="rounded px-1.5 text-asst-muted hover:bg-asst-field">
+          <button type="button" onClick={() => setNotice(null)} className={button("quiet", "sm")}>
             Dismiss
           </button>
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        {hasScenarios && navOpen ? <ScenarioNav groups={groups} activeId={active?.id ?? null} onChoose={chooseScenario} /> : null}
-        <div className="relative min-w-0 flex-1">
-          <iframe
-            ref={frame}
-            title={linkLabel}
-            src={frameSrc}
-            onLoad={onFrameLoad}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
-            className="h-full w-full border-0 bg-white"
+        {hasScenarios && navOpen ? (
+          <ScenarioNav
+            groups={groups}
+            activeId={active?.id ?? null}
+            onChoose={chooseScenario}
+            settingUpId={settingUp?.id ?? null}
+            readyId={readyRun?.scenario.id ?? null}
           />
-          {panelFor === null ? null : (
-            <ScenarioPanel key={panelFor.id} scenario={panelFor} state={scenarioRun.state} onStart={() => scenarioRun.start(panelFor)} onClose={closePanel} />
-          )}
-          {unavailable ? (
-            <p role="status" className="absolute bottom-3 left-3 right-3 rounded-lg border border-asst-strong bg-asst-raised px-3 py-2 text-sm shadow-lg">
-              Feedback is unavailable on this page. You can still use the prototype; comments work again on pages that support them.
-            </p>
-          ) : null}
-        </div>
-        {panelOpen ? (
-          <aside
-            id="review-comments"
-            aria-label="Comments on this page"
-            className="flex w-[360px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-asst-line bg-asst-panel p-3"
+        ) : null}
+        <main aria-label="Prototype" className="flex min-w-0 flex-1 flex-col bg-asst-rail p-2">
+          <div
+            className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border shadow-sm ${picking ? "border-asst-accent ring-1 ring-asst-accent" : "border-asst-line"}`}
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">Comments on this page</h2>
-              <label className="flex items-center gap-1.5 text-xs text-asst-muted">
-                <input type="checkbox" checked={showResolved} onChange={(event) => setShowResolved(event.target.checked)} />
-                Show resolved
-              </label>
+            <div
+              className={`flex h-9 shrink-0 items-center gap-3 border-b px-3 text-xs ${picking ? "border-asst-accent-line bg-asst-accent/10" : "border-asst-line bg-asst-panel"}`}
+            >
+              {picking ? (
+                <span className="flex min-w-0 items-center gap-2">
+                  <Icon name="pointer" className="size-3.5 text-asst-accent" />
+                  <span className="shrink-0 font-semibold text-asst-text">Choose what to comment on</span>
+                  <span className="truncate text-asst-muted">
+                    Click it, or <Key>Tab</Key> to it and press <Key>Enter</Key>. <Key>Esc</Key> stops choosing.
+                  </span>
+                </span>
+              ) : (
+                <>
+                  <span className="shrink-0 font-medium text-asst-muted">Prototype</span>
+                  <span className="min-w-0 truncate font-plex-mono text-asst-faint" title={path ?? undefined}>
+                    {path ?? (unavailable ? "" : "Loading…")}
+                  </span>
+                </>
+              )}
+              <div className="ml-auto flex min-w-0 items-center gap-3">
+                {settingUp === null ? null : (
+                  <span className="flex min-w-0 items-center gap-1.5 text-asst-muted">
+                    <Spinner className="size-3 text-asst-accent" />
+                    <span className="truncate" title={settingUp.title}>
+                      Setting up: {settingUp.title}…
+                    </span>
+                  </span>
+                )}
+                {readyRun === null ? null : (
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-asst-text" title={readyRun.scenario.title}>
+                      Scenario ready — {readyRun.scenario.title}
+                    </span>
+                    <button type="button" onClick={() => switchTo(readyRun.scenario, readyRun.runId)} className={button("primary", "sm")}>
+                      Open
+                    </button>
+                  </span>
+                )}
+                {active === null ? null : (
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon name="flag" className="size-3.5 text-asst-accent" />
+                    <span className="truncate text-asst-muted" title={active.title}>
+                      Scenario: <span className="font-semibold text-asst-text">{active.title}</span>
+                    </span>
+                    <button type="button" onClick={restartScenario} disabled={settingUp !== null} className={button("secondary", "sm")}>
+                      Restart scenario
+                    </button>
+                  </span>
+                )}
+              </div>
             </div>
-            {draft === null ? null : (
-              <form
-                method="post"
-                aria-label="New comment"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void saveDraft();
-                }}
-                className="flex flex-col gap-2 rounded-xl border border-asst-accent-line bg-asst-raised p-3"
-              >
-                <p className="text-xs text-asst-muted">
-                  Commenting on <span className="font-semibold text-asst-text">{describeElement(draft.anchor)}</span>
-                </p>
-                <MentionInput
-                  value={draftBody}
-                  onChange={setDraftBody}
-                  people={people}
-                  label="Your comment"
-                  placeholder="What do you think? Type @ to name someone."
-                  autoFocus
-                  disabled={saving}
-                  onSubmit={() => void saveDraft()}
-                />
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setDraft(null)} className="rounded-lg border border-asst-strong px-3 py-1 text-sm hover:bg-asst-field">
-                    Discard
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving || draftBody.trim() === ""}
-                    className="rounded-lg bg-asst-accent px-3 py-1 text-sm font-semibold text-asst-ink hover:bg-asst-accent-hover disabled:cursor-not-allowed disabled:bg-asst-field disabled:text-asst-faint"
-                  >
-                    {saving ? "Saving…" : "Save comment"}
-                  </button>
-                </div>
-              </form>
-            )}
-            {visible.length === 0 && draft === null ? (
-              <p className="text-[13px] text-asst-muted">
-                {canComment ? "No comments on this page yet. Choose Add comment to leave one." : "Waiting for the page…"}
+            {unavailable ? (
+              <p role="status" className="flex shrink-0 items-center gap-2 border-b border-asst-warn/40 bg-asst-warn/10 px-3 py-1.5 text-[13px] text-asst-text">
+                <Icon name="warning" className="size-4 text-asst-warn" />
+                Feedback is unavailable on this page. You can still use the prototype; comments work again on pages that support them.
               </p>
-            ) : (
-              <ol className="flex flex-col gap-3">
-                {visible.map(({ thread, number }) => (
-                  <li key={thread.id}>
-                    <ThreadCard
-                      thread={thread}
-                      people={people}
-                      number={number}
-                      focused={focused === thread.id}
-                      missing={missing.includes(thread.id)}
-                      {...threadActions(thread)}
-                    />
-                  </li>
-                ))}
-              </ol>
-            )}
-          </aside>
+            ) : null}
+            <div className="relative min-h-0 flex-1 bg-white">
+              <iframe
+                ref={frame}
+                title={linkLabel}
+                src={frameSrc}
+                onLoad={onFrameLoad}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
+                className="absolute inset-0 h-full w-full border-0 bg-white"
+              />
+              {panelFor === null ? null : (
+                <ScenarioPanel
+                  key={panelFor.id}
+                  scenario={panelFor}
+                  state={scenarioRun.state}
+                  onStart={() => scenarioRun.start(panelFor)}
+                  onClose={closePanel}
+                />
+              )}
+            </div>
+          </div>
+        </main>
+        {panelOpen ? (
+          <CommentsRail
+            path={path}
+            draftAnchor={draft?.anchor ?? null}
+            draftBody={draftBody}
+            onDraftBody={setDraftBody}
+            onSave={() => void saveDraft()}
+            onDiscard={() => setDraft(null)}
+            saving={saving}
+            people={people}
+            visible={visible}
+            openCount={openCount}
+            showResolved={showResolved}
+            onShowResolved={setShowResolved}
+            canComment={canComment}
+            focused={focused}
+            missing={missing}
+            actionsFor={threadActions}
+          />
         ) : null}
       </div>
       {finished ? <FinishedDialog onBack={() => setFinished(false)} /> : null}
@@ -762,6 +775,26 @@ export function ReviewShell(props: ReviewShellProps) {
   );
 }
 
+function Divider() {
+  return <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-asst-line" />;
+}
+
+function Key({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <kbd className="rounded border border-asst-strong bg-asst-field px-1 font-sans text-[11px] text-asst-text">{children}</kbd>;
+}
+
+function initialsOf(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .slice(0, 2)
+    .map((word) => word.charAt(0).toLocaleUpperCase("en-GB"))
+    .join("");
+}
+
+const DIALOG_BACKDROP = "fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5";
+const DIALOG = "flex w-full max-w-md flex-col gap-3 rounded-2xl border border-asst-strong bg-asst-raised p-6 font-plex text-asst-text shadow-2xl";
+
 /** What a reviewer sees once they finish: that their comments are kept, and the way back if they have more to say. */
 function FinishedDialog({ onBack }: { onBack: () => void }) {
   const back = useRef<HTMLButtonElement>(null);
@@ -771,19 +804,14 @@ function FinishedDialog({ onBack }: { onBack: () => void }) {
   }, []);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="finished-title"
-        className="flex w-full max-w-md flex-col gap-3 rounded-2xl border border-asst-strong bg-asst-raised p-5 shadow-2xl"
-      >
-        <h2 id="finished-title" className="text-base font-semibold">
+    <div className={DIALOG_BACKDROP}>
+      <div role="dialog" aria-modal="true" aria-labelledby="finished-title" className={DIALOG}>
+        <h2 id="finished-title" className="text-lg font-semibold">
           Thank you, your comments are saved
         </h2>
         <p className="text-sm text-asst-body">The project's team can read them now. You can close this tab.</p>
-        <div className="flex justify-end">
-          <button ref={back} type="button" onClick={onBack} className="rounded-lg border border-asst-strong px-3 py-1.5 text-sm hover:bg-asst-field">
+        <div className="mt-2 flex justify-end">
+          <button ref={back} type="button" onClick={onBack} className={button("secondary")}>
             Back to the prototype
           </button>
         </div>
@@ -822,7 +850,7 @@ function ConsentDialog({ retentionDays, onAccept, onCancel }: { retentionDays: n
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5">
+    <div className={DIALOG_BACKDROP}>
       <div
         ref={dialog}
         role="dialog"
@@ -830,9 +858,9 @@ function ConsentDialog({ retentionDays, onAccept, onCancel }: { retentionDays: n
         aria-labelledby="consent-title"
         aria-describedby="consent-body"
         onKeyDown={onKeyDown}
-        className="flex w-full max-w-md flex-col gap-3 rounded-2xl border border-asst-strong bg-asst-raised p-5 shadow-2xl"
+        className={DIALOG}
       >
-        <h2 id="consent-title" className="text-base font-semibold">
+        <h2 id="consent-title" className="text-lg font-semibold">
           Record your review?
         </h2>
         <div id="consent-body" className="flex flex-col gap-2 text-sm text-asst-body">
@@ -844,15 +872,11 @@ function ConsentDialog({ retentionDays, onAccept, onCancel }: { retentionDays: n
           </p>
           <p>You can stop at any time.</p>
         </div>
-        <div className="flex justify-end gap-2">
-          <button ref={first} type="button" onClick={onCancel} className="rounded-lg border border-asst-strong px-3 py-1.5 text-sm hover:bg-asst-field">
+        <div className="mt-2 flex justify-end gap-2">
+          <button ref={first} type="button" onClick={onCancel} className={button("secondary")}>
             Not now
           </button>
-          <button
-            type="button"
-            onClick={onAccept}
-            className="rounded-lg bg-asst-accent px-3 py-1.5 text-sm font-semibold text-asst-ink hover:bg-asst-accent-hover"
-          >
+          <button type="button" onClick={onAccept} className={button("primary")}>
             Start recording
           </button>
         </div>
