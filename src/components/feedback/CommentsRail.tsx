@@ -4,7 +4,7 @@ import { describeElement } from "@/feedback/anchor-words";
 import type { WidgetAnchor } from "@/feedback/protocol";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { MentionInput, type MentionPerson } from "./MentionInput";
-import { button, Icon, Key } from "./shellLook";
+import { button, Icon, Key, RAIL } from "./shellLook";
 import { ThreadCard } from "./ThreadCard";
 
 export interface ThreadActions {
@@ -56,7 +56,7 @@ export function CommentsRail({
   actionsFor: (thread: FeedbackThreadView) => ThreadActions;
 }) {
   return (
-    <aside id="review-comments" aria-label="Comments on this page" className="flex w-[360px] shrink-0 flex-col border-l border-asst-line bg-asst-panel">
+    <aside id="review-comments" aria-label="Comments on this page" className={`${RAIL} flex flex-col border-l border-asst-line bg-asst-panel`}>
       <div className="flex items-start gap-2 border-b border-asst-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold text-asst-text">Comments on this page</h2>

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReviewerScenario, ReviewerScenarioGroup } from "@/feedback/reviewer-run-store";
-import { Icon, Spinner } from "./shellLook";
+import { Icon, RAIL, Spinner } from "./shellLook";
 
 /**
  * The scenarios written for the link, down the review page's left side: each group a native disclosure, each story a
@@ -22,7 +22,7 @@ export function ScenarioNav({
   readyId?: string | null;
 }) {
   return (
-    <nav id="review-scenarios" aria-label="Scenarios" className="flex w-[272px] shrink-0 flex-col overflow-y-auto border-r border-asst-line bg-asst-panel">
+    <nav id="review-scenarios" aria-label="Scenarios" className={`${RAIL} flex flex-col overflow-y-auto border-r border-asst-line bg-asst-panel`}>
       <h2 className="px-4 pb-2 pt-3 text-xs font-semibold uppercase tracking-wide text-asst-muted">Scenarios</h2>
       <div className="flex flex-col gap-1 px-2 pb-3">
         {groups.map((group) => (

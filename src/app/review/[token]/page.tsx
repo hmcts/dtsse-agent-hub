@@ -46,7 +46,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ReviewPage({ params, searchParams }: Props) {
   const { token } = await params;
   const { viewer, opened } = await reviewable(token);
-  const { link, access } = opened;
+  const { link } = opened;
   const frameSrc = await feedbackTicketUrl(viewer, token, reviewLanding(link.targetUrl, (await searchParams).path));
   if (frameSrc === undefined) {
     notFound();
@@ -56,12 +56,10 @@ export default async function ReviewPage({ params, searchParams }: Props) {
     <div className="asst-theme flex min-h-0 flex-1 flex-col" data-theme={theme}>
       <ReviewShell
         token={token}
-        projectId={link.project.id}
         frameSrc={frameSrc}
         projectName={link.project.name}
         linkLabel={link.label}
         viewerName={viewer.name}
-        access={access}
         maskInputs={link.project.maskInputs}
         retentionDays={link.project.retentionDays}
       />

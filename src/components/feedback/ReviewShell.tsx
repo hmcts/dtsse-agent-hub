@@ -19,11 +19,11 @@ import { type RecordingSession, startRecordingSession } from "./recording";
 import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, withRetries } from "./reviewClient";
 import { ScenarioNav } from "./ScenarioNav";
 import { ScenarioPanel } from "./ScenarioPanel";
-import { Badge, button, Icon, Key, Spinner } from "./shellLook";
+import { button, Icon, Key, Spinner } from "./shellLook";
 import { useScenarioRun } from "./useScenarioRun";
 
 /**
- * The review page around a framed prototype: a bar with Add comment, Record and the reviewer's name, the scenarios down
+ * The review page around a framed prototype: a bar with Add comment and Record centred, the scenarios and comments toggles at its edges and the reviewer's initials, the scenarios down
  * the left, the frame inset in the middle under a strip naming its page and scenario, and the page's comment threads
  * down the right. Both sides collapse so the prototype can have the width. It never reloads, so the microphone runs on
  * across the frame's page loads.
@@ -34,25 +34,15 @@ import { useScenarioRun } from "./useScenarioRun";
 
 export interface ReviewShellProps {
   token: string;
-  /** The project the link is of, whose comments page Finish takes the team to. */
-  projectId: string;
   /** The frame's first `src`: the viewer's `/_auth?ticket=…`, which lands on the page under the link's prefix. */
   frameSrc: string;
   projectName: string;
   linkLabel: string;
   viewerName: string;
-  access: "team" | "reviewer";
   maskInputs: boolean;
   retentionDays: number;
   /** For tests, which replace the hub's routes. */
   api?: ReviewApi;
-  /** For tests: where Finish sends the team; the browser's own navigation otherwise. */
-  go?: (href: string) => void;
-}
-
-/** Where Finish takes the project's team: its comments, where everyone's are read and refined. */
-export function commentsPath(projectId: string): string {
-  return `/assistant/feedback/${projectId}?tab=comments`;
 }
 
 export const POLL_MS = 15_000;
@@ -84,7 +74,7 @@ function messageOf(error: unknown): string {
 }
 
 export function ReviewShell(props: ReviewShellProps) {
-  const { token, projectId, projectName, linkLabel, viewerName, access, maskInputs, retentionDays } = props;
+  const { token, projectName, linkLabel, viewerName, maskInputs, retentionDays } = props;
   const api = useMemo(() => props.api ?? reviewApi(token), [props.api, token]);
   // The first ticket until a scenario is set up: the page mints a fresh one each time it renders, as a refresh does,
   // and a new `src` would reload the prototype at the link's landing page, losing the reviewer's place and the page
@@ -103,12 +93,10 @@ export function ReviewShell(props: ReviewShellProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftBody, setDraftBody] = useState("");
   const [saving, setSaving] = useState(false);
-  const [finished, setFinished] = useState(false);
   const [focused, setFocused] = useState<string | null>(null);
   const [missing, setMissing] = useState<readonly string[]>([]);
   const [showResolved, setShowResolved] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
-  const [barHidden, setBarHidden] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
   const [consented, setConsented] = useState(false);
   const [recording, setRecording] = useState<Recording | null>(null);
@@ -212,28 +200,6 @@ export function ReviewShell(props: ReviewShellProps) {
       setRecordBusy(false);
     }
   }, [send]);
-
-  /**
-   * Ends the review: a comment still being written has to be saved or discarded first, a recording is stopped and
-   * saved, and then the team goes to the project's comments while a reviewer, who cannot open them, is told theirs are
-   * saved. Every comment was saved as it was made, so there is nothing else to send.
-   */
-  const finish = async () => {
-    if (draft !== null && draftBody.trim() !== "") {
-      setPanelOpen(true);
-      setNotice("Save or discard the comment you are writing before you finish.");
-      return;
-    }
-    setDraft(null);
-    if (recordingRef.current !== null) {
-      await stopRecording();
-    }
-    if (access === "team") {
-      (props.go ?? ((href: string) => window.location.assign(href)))(commentsPath(projectId));
-      return;
-    }
-    setFinished(true);
-  };
 
   const onWidget = useCallback(
     (message: WidgetMessage) => {
@@ -490,8 +456,6 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(scenario);
   };
 
-  const accessWord = access === "team" ? "Team" : "Reviewer";
-
   const settingUp = scenarioRun.state.phase === "running" ? scenarioRun.state.scenario : null;
 
   const restartScenario = () => {
@@ -513,19 +477,10 @@ export function ReviewShell(props: ReviewShellProps) {
       <p aria-live="polite" role="status" className="sr-only">
         {announcement}
       </p>
-      {barHidden ? (
-        <button
-          type="button"
-          onClick={() => setBarHidden(false)}
-          className="fixed right-3 top-3 z-30 inline-flex items-center gap-2 rounded-full border border-asst-strong bg-asst-raised px-3.5 py-1.5 text-xs font-medium text-asst-text shadow-lg hover:bg-asst-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-asst-accent"
-        >
-          {recording === null ? null : <span aria-hidden="true" className="size-2 rounded-full bg-asst-error" />}
-          Show feedback bar{recording === null ? "" : ` (recording ${clock(elapsed)})`}
-        </button>
-      ) : (
-        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-asst-line bg-asst-panel px-3 py-2">
-          {/* Below each breakpoint the secondary labels become screen-reader text, keeping every name, and at the narrowest
-              the controls wrap onto a second row rather than being cut off. */}
+      <header className="grid min-h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b border-asst-line bg-asst-panel px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        {/* Below xl the secondary labels become screen-reader text, keeping every name; below sm the Add comment and
+            Record group drops to a row of its own, still centred. */}
+        <div className="flex min-w-0 items-center justify-start gap-2 col-start-1 row-start-1">
           {hasScenarios ? (
             <button
               type="button"
@@ -538,7 +493,7 @@ export function ReviewShell(props: ReviewShellProps) {
               <span className="sr-only xl:not-sr-only">Scenarios</span>
             </button>
           ) : null}
-          <h1 className="flex min-w-24 flex-1 items-baseline gap-2 px-1 text-sm" title={`${projectName} – ${linkLabel}`}>
+          <h1 className="flex min-w-0 items-baseline gap-2 px-1 text-sm" title={`${projectName} – ${linkLabel}`}>
             <span className="min-w-0 shrink truncate font-semibold">{projectName}</span>
             <span aria-hidden="true" className="shrink-0 text-asst-faint">
               /
@@ -546,40 +501,41 @@ export function ReviewShell(props: ReviewShellProps) {
             <span className="sr-only"> – </span>
             <span className="min-w-0 truncate text-asst-muted">{linkLabel}</span>
           </h1>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={togglePicking}
-              disabled={!canComment && !picking}
-              aria-keyshortcuts="Alt+C"
-              aria-pressed={picking}
-              className={button(picking ? "secondary" : "primary")}
-            >
-              {picking ? null : <Icon name="comment" />}
-              {picking ? "Cancel" : "Add comment"}
-            </button>
-            <button
-              ref={recordButton}
-              type="button"
-              onClick={onRecord}
-              disabled={recordBusy}
-              aria-pressed={recording !== null}
-              className={button(recording === null ? "secondary" : "recording")}
-            >
-              {recording === null ? (
-                <>
-                  <span aria-hidden="true" className="size-2.5 rounded-full border-2 border-asst-error" />
-                  Record
-                </>
-              ) : (
-                <>
-                  <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-asst-error" />
-                  <span className="sr-only xl:not-sr-only">Stop recording</span> <span className="tabular-nums">{clock(elapsed)}</span>
-                </>
-              )}
-            </button>
-          </div>
-          <Divider />
+        </div>
+        <div className="col-span-2 col-start-1 row-start-2 flex items-center justify-center gap-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1">
+          <button
+            type="button"
+            onClick={togglePicking}
+            disabled={!canComment && !picking}
+            aria-keyshortcuts="Alt+C"
+            aria-pressed={picking}
+            className={button(picking ? "secondary" : "primary")}
+          >
+            {picking ? null : <Icon name="comment" />}
+            {picking ? "Cancel" : "Add comment"}
+          </button>
+          <button
+            ref={recordButton}
+            type="button"
+            onClick={onRecord}
+            disabled={recordBusy}
+            aria-pressed={recording !== null}
+            className={button(recording === null ? "secondary" : "recording")}
+          >
+            {recording === null ? (
+              <>
+                <span aria-hidden="true" className="size-2.5 rounded-full border-2 border-asst-error" />
+                Record
+              </>
+            ) : (
+              <>
+                <span aria-hidden="true" className="size-2.5 rounded-[2px] bg-asst-error" />
+                <span className="sr-only xl:not-sr-only">Stop recording</span> <span className="tabular-nums">{clock(elapsed)}</span>
+              </>
+            )}
+          </button>
+        </div>
+        <div className="flex min-w-0 items-center justify-end gap-2 col-start-2 row-start-1 sm:col-start-3">
           <button
             type="button"
             onClick={() => setPanelOpen((open) => !open)}
@@ -591,54 +547,15 @@ export function ReviewShell(props: ReviewShellProps) {
             <span className="tabular-nums">{openCount}</span>{" "}
             <span className="sr-only xl:not-sr-only">{openCount === 1 ? "open comment" : "open comments"}</span>
           </button>
-          <button type="button" onClick={() => void finish()} disabled={recordBusy || saving} className={button("secondary")}>
-            Finish
-          </button>
-          <Divider />
-          <details className="relative">
-            <summary className={`${button("quiet")} list-none [&::-webkit-details-marker]:hidden`}>
-              <Icon name="help" />
-              <span className="sr-only xl:not-sr-only">Help</span>
-            </summary>
-            <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-80 rounded-xl border border-asst-strong bg-asst-raised p-4 text-sm shadow-2xl">
-              <p className="font-semibold">Keyboard shortcuts</p>
-              <dl className="mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-2 text-[13px] text-asst-body">
-                <dt>
-                  <Key>Alt</Key>+<Key>C</Key>
-                </dt>
-                <dd>Add a comment, or cancel choosing</dd>
-                <dt>
-                  <Key>Tab</Key>
-                </dt>
-                <dd>While choosing, move to the next element</dd>
-                <dt>
-                  <Key>Enter</Key>
-                </dt>
-                <dd>While choosing, comment on the element</dd>
-                <dt>
-                  <Key>Esc</Key>
-                </dt>
-                <dd>Stop choosing</dd>
-              </dl>
-            </div>
-          </details>
-          <button type="button" onClick={() => setBarHidden(true)} title="Hide this bar to see the prototype alone" className={button("quiet")}>
-            <Icon name="chevronUp" />
-            <span className="sr-only xl:not-sr-only">Hide</span>
-          </button>
-          <Divider />
-          <div className="flex shrink-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName} (${accessWord})`}>
+          <div className="flex shrink-0 items-center gap-2 pl-0.5" title={`Signed in as ${viewerName}`}>
             <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full bg-asst-active text-[11px] font-semibold text-asst-body">
               {initials(viewerName)}
             </span>
             <span className="sr-only max-w-[160px] truncate text-xs text-asst-muted 2xl:not-sr-only">{viewerName}</span>
-            <span className="sr-only lg:not-sr-only">
-              <Badge status="neutral">{accessWord}</Badge>
-            </span>
           </div>
-        </header>
-      )}
-      {recording === null || barHidden ? null : (
+        </div>
+      </header>
+      {recording === null ? null : (
         <div className="flex h-8 shrink-0 items-center gap-2 border-b border-asst-error/40 bg-asst-error/10 px-4 text-[13px]">
           <span aria-hidden="true" className="size-2 rounded-full bg-asst-error" />
           <span className="font-semibold">Recording</span>
@@ -771,7 +688,6 @@ export function ReviewShell(props: ReviewShellProps) {
           />
         ) : null}
       </div>
-      {finished ? <FinishedDialog onBack={() => setFinished(false)} /> : null}
       {consentOpen ? (
         <ConsentDialog
           retentionDays={retentionDays}
@@ -786,37 +702,8 @@ export function ReviewShell(props: ReviewShellProps) {
   );
 }
 
-function Divider() {
-  return <span aria-hidden="true" className="mx-1 hidden h-5 w-px shrink-0 bg-asst-line lg:block" />;
-}
-
 const DIALOG_BACKDROP = "fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5";
 const DIALOG = "flex w-full max-w-md flex-col gap-3 rounded-2xl border border-asst-strong bg-asst-raised p-6 font-plex text-asst-text shadow-2xl";
-
-/** What a reviewer sees once they finish: that their comments are kept, and the way back if they have more to say. */
-function FinishedDialog({ onBack }: { onBack: () => void }) {
-  const back = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    back.current?.focus();
-  }, []);
-
-  return (
-    <div className={DIALOG_BACKDROP}>
-      <div role="dialog" aria-modal="true" aria-labelledby="finished-title" className={DIALOG}>
-        <h2 id="finished-title" className="text-lg font-semibold">
-          Thank you, your comments are saved
-        </h2>
-        <p className="text-sm text-asst-body">The project's team can read them now. You can close this tab.</p>
-        <div className="mt-2 flex justify-end">
-          <button ref={back} type="button" onClick={onBack} className={button("secondary")}>
-            Back to the prototype
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 function ConsentDialog({ retentionDays, onAccept, onCancel }: { retentionDays: number; onAccept: () => void; onCancel: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);

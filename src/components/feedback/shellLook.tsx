@@ -26,6 +26,9 @@ const SIZES = {
   lg: "rounded-[10px] px-3.5 py-2 text-[13px]"
 } as const;
 
+/** One width for the scenarios and comments rails, so the prototype is framed evenly. */
+export const RAIL = "w-[320px] shrink-0";
+
 export function button(kind: Kind, size: keyof typeof SIZES = "md"): string {
   return `${BASE} ${SIZES[size]} ${KINDS[kind]}`;
 }
@@ -73,8 +76,6 @@ const PATHS = {
   railLeft: "M2.5 3h11v10h-11zM6 3v10",
   railRight: "M2.5 3h11v10h-11zM10 3v10",
   external: "M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4",
-  help: "M6 6.2a2 2 0 113 1.7c-.6.4-1 .8-1 1.6M8 11.5v.01M8 14.5a6.5 6.5 0 110-13 6.5 6.5 0 010 13z",
-  chevronUp: "M4 10l4-4 4 4",
   warning: "M8 2l6.5 11.5h-13zM8 6.5v3M8 11.5v.01",
   pointer: "M3 2.5l9.5 4-4 1.5-1.5 4z",
   flag: "M3.5 14V2.5M3.5 3h8l-1.5 2.5L11.5 8h-8"
