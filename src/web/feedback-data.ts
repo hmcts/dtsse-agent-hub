@@ -4,6 +4,7 @@ import { type FeedbackMentionView, listMentions } from "../feedback/mention-stor
 import type { MentionablePerson } from "../feedback/mentions.ts";
 import { projectsLastActive } from "../feedback/nav-store.ts";
 import { type FeedbackRecordingDetail, type FeedbackRecordingView, getRecording, listRecordings, recordingPages } from "../feedback/recording-store.ts";
+import { listScenarioSecretNames } from "../feedback/scenario-run-store.ts";
 import { listScenarioGroups, type ScenarioGroupView } from "../feedback/scenario-store.ts";
 import { type FeedbackProjectSummary, type FeedbackProjectView, getProject, listProjects, mentionablePeople } from "../feedback/store.ts";
 import { type FeedbackThreadView, listThreads } from "../feedback/thread-store.ts";
@@ -109,12 +110,18 @@ export async function feedbackRecordingPage(viewer: Identity, projectId: string,
 export interface FeedbackScenariosPageData {
   project: FeedbackProjectView;
   groups: ScenarioGroupView[];
+  /** The names of the recipe secrets set, never their values. */
+  secretNames: string[];
 }
 
 export async function feedbackScenariosPage(viewer: Identity, projectId: string): Promise<FeedbackScenariosPageData | undefined> {
   return await orMissing(async () => {
     const project = await getProject(prisma, viewer.oid, projectId);
-    return { project, groups: await listScenarioGroups(prisma, viewer.oid, project.id) };
+    return {
+      project,
+      groups: await listScenarioGroups(prisma, viewer.oid, project.id),
+      secretNames: await listScenarioSecretNames(prisma, viewer.oid, project.id)
+    };
   });
 }
 

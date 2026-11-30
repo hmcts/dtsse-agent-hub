@@ -9,7 +9,10 @@ import { markProjectSeen, pinProject } from "@/feedback/nav-store";
 import { type ProbeOutcome, probeTarget } from "@/feedback/probe";
 import { checkTheme, isRefineMode, MAX_THEME, refinementRequest } from "@/feedback/refinement";
 import { recordRefinement, refinableThreads, setThreadsTheme } from "@/feedback/refinement-store";
+import { changeScenarioSecret, recordScenarioTest, scenarioForTest } from "@/feedback/scenario-run-store";
+import { scenarioSecretBody, scenarioSecretNameBody } from "@/feedback/scenario-secrets";
 import { deleteScenario, moveScenario, replaceScenarios, updateScenario } from "@/feedback/scenario-store";
+import { type ScenarioTestResult, testScenario } from "@/feedback/scenario-test";
 import {
   createFeedbackProjectBody,
   type FeedbackLinkInput,
@@ -394,5 +397,51 @@ export async function moveFeedbackScenario(input: { scenarioId: unknown; directi
     await moveScenario(prisma, viewer.oid, text(input.scenarioId), input.direction);
     revalidatePath(PAGES, "layout");
     return { ok: true };
+  });
+}
+
+/**
+ * Runs a scenario's recipe on the runner against its link's prototype, as the team's check that it still works, and
+ * keeps how it went. What it signs in is discarded. The runner being unavailable is an error to show, not a result.
+ */
+export async function testFeedbackScenario(input: { scenarioId: unknown }): Promise<ActionResult<{ result: ScenarioTestResult }>> {
+  return await runAction<{ result: ScenarioTestResult }>("test feedback scenario", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const scenarioId = text(input.scenarioId);
+    const { projectId, ...scenario } = await scenarioForTest(prisma, viewer.oid, scenarioId);
+    const result = await testScenario(scenario);
+    await recordScenarioTest(prisma, projectId, scenarioId, result);
+    revalidatePath(PAGES, "layout");
+    return { ok: true, result };
+  });
+}
+
+/** Stores a named secret the project's recipes read as `{{secret:<name>}}`; its value is never shown again. */
+export async function setFeedbackScenarioSecret(input: { projectId: unknown; name: unknown; value: unknown }): Promise<ActionResult<{ names: string[] }>> {
+  return await runAction<{ names: string[] }>("set feedback scenario secret", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const body = parseLines(scenarioSecretBody, { name: input.name, value: input.value });
+    const names = await changeScenarioSecret(prisma, viewer.oid, text(input.projectId), body.name, body.value);
+    revalidatePath(PAGES, "layout");
+    return { ok: true, names };
+  });
+}
+
+export async function clearFeedbackScenarioSecret(input: { projectId: unknown; name: unknown }): Promise<ActionResult<{ names: string[] }>> {
+  return await runAction<{ names: string[] }>("clear feedback scenario secret", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const body = parseLines(scenarioSecretNameBody, { name: input.name });
+    const names = await changeScenarioSecret(prisma, viewer.oid, text(input.projectId), body.name, null);
+    revalidatePath(PAGES, "layout");
+    return { ok: true, names };
   });
 }

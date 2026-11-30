@@ -27,7 +27,8 @@ const STATUS_STYLE: Record<string, string> = {
   detached: "border-asst-warn text-asst-warn",
   recording: "border-asst-warn text-asst-warn",
   ready: "border-asst-line text-asst-muted",
-  failed: "border-asst-error text-asst-error"
+  failed: "border-asst-error text-asst-error",
+  passed: "border-asst-ok text-asst-ok"
 };
 
 export function Badge({ status, children }: Readonly<{ status: string; children?: React.ReactNode }>) {

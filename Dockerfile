@@ -17,6 +17,7 @@ COPY --chown=hmcts:hmcts .yarn ./.yarn
 # client's package.json comes in even though the server does not consume it: manifest only, never its src/, bin/ or dist/.
 COPY --chown=hmcts:hmcts packages/agent-hub/package.json ./packages/agent-hub/
 COPY --chown=hmcts:hmcts packages/bulk-scan-spec/package.json ./packages/bulk-scan-spec/
+COPY --chown=hmcts:hmcts packages/scenario-runner/package.json ./packages/scenario-runner/
 
 RUN yarn install --immutable
 
@@ -51,6 +52,7 @@ COPY --chown=hmcts:hmcts package.json yarn.lock .yarnrc.yml ./
 COPY --chown=hmcts:hmcts .yarn ./.yarn
 COPY --chown=hmcts:hmcts packages/agent-hub/package.json ./packages/agent-hub/
 COPY --chown=hmcts:hmcts packages/bulk-scan-spec/package.json ./packages/bulk-scan-spec/
+COPY --chown=hmcts:hmcts packages/scenario-runner/package.json ./packages/scenario-runner/
 RUN yarn workspaces focus --production 2>/dev/null || yarn install --immutable
 
 COPY --from=build --chown=hmcts:hmcts /app/.next/standalone ./

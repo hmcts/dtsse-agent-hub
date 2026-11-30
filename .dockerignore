@@ -8,6 +8,10 @@
 !packages/agent-hub/package.json
 !packages/bulk-scan-spec/package.json
 !packages/bulk-scan-spec/src/
+!packages/scenario-runner/package.json
+!packages/scenario-runner/tsconfig.json
+!packages/scenario-runner/tsconfig.build.json
+!packages/scenario-runner/src/
 !tsconfig.json
 !tsconfig.cli.json
 !next.config.mjs
