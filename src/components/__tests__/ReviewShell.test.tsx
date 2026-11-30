@@ -3,7 +3,7 @@
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { commentsPath, POLL_MS, ReviewShell } from "@/components/feedback/ReviewShell";
+import { POLL_MS, ReviewShell } from "@/components/feedback/ReviewShell";
 import { AUDIO_SLICE_MS } from "@/components/feedback/recording";
 import { MAX_RECORDING_MS } from "@/feedback/limits";
 import { type ShellMessage, type WidgetMessageBody, widgetMessage } from "@/feedback/protocol";
@@ -187,19 +187,16 @@ function snapshotPuts(): Call[] {
   return calls.filter((call) => call.url === "https://blob.example/snapshot?sas");
 }
 
-function shell(more: { access?: "team" | "reviewer"; go?: (href: string) => void } = {}) {
+function shell() {
   render(
     <ReviewShell
       token={TOKEN}
-      projectId="p1"
       frameSrc={FRAME_SRC}
       projectName="Claims prototype"
       linkLabel="Version 1"
       viewerName="Ann Reviewer"
-      access={more.access ?? "reviewer"}
       maskInputs={true}
       retentionDays={30}
-      go={more.go}
     />
   );
   posted = [];
@@ -239,6 +236,30 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function startRecording({ hangOnComplete = false }: { hangOnComplete?: boolean } = {}): Promise<string[]> {
+  const completes: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (url.endsWith("/complete")) {
+        completes.push(url);
+        if (hangOnComplete) {
+          return await new Promise<Response>(() => undefined);
+        }
+      }
+      return answer(url, method, typeof init.body === "string" ? JSON.parse(init.body) : init.body);
+    })
+  );
+  shell();
+  await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+  fireEvent.click(screen.getByRole("button", { name: "Record" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+  await settle();
+  await settle();
+  return completes;
+}
+
 describe("ReviewShell", () => {
   it("should frame the prototype sandboxed and without top navigation", () => {
     shell();
@@ -248,17 +269,54 @@ describe("ReviewShell", () => {
     expect(frame().getAttribute("title")).toBe("Version 1");
     expect(frame().getAttribute("src")).toBe(FRAME_SRC);
     expect(frame().hasAttribute("allow")).toBe(false);
-    expect(screen.getByText("Reviewer")).toBeTruthy();
+    expect(screen.getByTitle("Signed in as Ann Reviewer")).toBeTruthy();
+    expect(screen.queryByText("Reviewer")).toBeNull();
+  });
+
+  describe("leaving the page", () => {
+    const leave = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it("should not ask before leaving when nothing is at risk", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      expect(leave()).toBe(false);
+    });
+
+    it("should ask before leaving when a comment has text and stop asking when it is emptied", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      expect(leave()).toBe(false);
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Where is the fee?" } });
+      expect(leave()).toBe(true);
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "  " } });
+      expect(leave()).toBe(false);
+    });
+
+    it("should ask before leaving while recording and stop the recording when the page is hidden", async () => {
+      const completes = await startRecording();
+      expect(leave()).toBe(true);
+
+      window.dispatchEvent(new Event("pagehide"));
+      await settle(1000);
+      await settle(10_000);
+      expect(posted.filter((message) => message.type === "record-stop")).toHaveLength(1);
+      expect(completes).toHaveLength(1);
+      expect(leave()).toBe(false);
+    });
   });
 
   it("should keep the frame where it is when the page renders again with a fresh ticket", () => {
     const props = {
       token: TOKEN,
-      projectId: "p1",
       projectName: "Claims prototype",
       linkLabel: "Version 1",
       viewerName: "Ann Reviewer",
-      access: "reviewer" as const,
       maskInputs: true,
       retentionDays: 30
     };
@@ -306,45 +364,6 @@ describe("ReviewShell", () => {
     expect(screen.getByRole("heading", { name: "Comment 2: Ann Reviewer" })).toBeTruthy();
   });
 
-  it("should take the team to the project's comments when they finish", async () => {
-    const go = vi.fn();
-    shell({ access: "team", go });
-    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finish" })));
-
-    expect(go).toHaveBeenCalledWith("/assistant/feedback/p1?tab=comments");
-    expect(commentsPath("p2")).toBe("/assistant/feedback/p2?tab=comments");
-  });
-
-  it("should tell a reviewer their comments are saved when they finish, and let them go back", async () => {
-    const go = vi.fn();
-    shell({ go });
-    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finish" })));
-
-    expect(go).not.toHaveBeenCalled();
-    const dialog = screen.getByRole("dialog", { name: "Thank you, your comments are saved" });
-    expect(dialog.textContent).toContain("You can close this tab.");
-    fireEvent.click(screen.getByRole("button", { name: "Back to the prototype" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("should ask for the comment being written to be saved or discarded before finishing", async () => {
-    const go = vi.fn();
-    shell({ access: "team", go });
-    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
-    await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
-    fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Half a thought" } });
-
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Finish" })));
-
-    expect(go).not.toHaveBeenCalled();
-    expect(screen.getByText("Save or discard the comment you are writing before you finish.")).toBeTruthy();
-  });
-
   it("should cancel picking from the bar and when the widget cancels", async () => {
     shell();
     await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
@@ -367,25 +386,6 @@ describe("ReviewShell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(getUserMedia).not.toHaveBeenCalled();
-  });
-
-  it("should stop and save a recording before taking the team to the comments", async () => {
-    vi.setSystemTime(new Date("2026-11-13T10:00:00.000Z"));
-    const go = vi.fn();
-    shell({ access: "team", go });
-    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-    fireEvent.click(screen.getByRole("button", { name: "Record" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
-    await settle();
-    await settle();
-
-    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
-    await settle(500);
-    await untilReal(() => go.mock.calls.length > 0);
-
-    expect(posted.some((message) => message.type === "record-stop")).toBe(true);
-    expect(calls.some((call) => call.url.endsWith("/complete"))).toBe(true);
-    expect(go).toHaveBeenCalledWith("/assistant/feedback/p1?tab=comments");
   });
 
   it("should record, upload each chunk and complete the recording", async () => {
@@ -434,24 +434,7 @@ describe("ReviewShell", () => {
 
   it("should stop once at the time limit when finishing the recording takes longer than a tick", async () => {
     vi.setSystemTime(new Date("2026-11-13T10:00:00.000Z"));
-    const completes: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init: RequestInit = {}) => {
-        const method = init.method ?? "GET";
-        if (url.endsWith("/complete")) {
-          completes.push(url);
-          return await new Promise<Response>(() => undefined);
-        }
-        return answer(url, method, typeof init.body === "string" ? JSON.parse(init.body) : init.body);
-      })
-    );
-    shell();
-    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-    fireEvent.click(screen.getByRole("button", { name: "Record" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
-    await settle();
-    await settle();
+    const completes = await startRecording({ hangOnComplete: true });
 
     vi.setSystemTime(Date.now() + MAX_RECORDING_MS);
     await settle(1000);
@@ -576,14 +559,6 @@ describe("ReviewShell", () => {
     await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
     await fromWidget({ type: "detached", ids: ["t1"] });
     expect(screen.getByText(/not on the page as it is now/)).toBeTruthy();
-  });
-
-  it("should collapse the bar to a handle and back", () => {
-    shell();
-    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
-    expect(screen.queryByRole("button", { name: "Add comment" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show feedback bar" }));
-    expect(screen.getByRole("button", { name: "Add comment" })).toBeTruthy();
   });
 });
 
