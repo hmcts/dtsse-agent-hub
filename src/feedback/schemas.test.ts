@@ -249,6 +249,12 @@ describe("completeFeedbackRecordingBody", () => {
 });
 
 describe("scenarioRecipe", () => {
+  it.each(["target", "uuid", "now"])("should refuse a var or capture named after the built-in %s", (name) => {
+    const steps = [{ label: "Go", http: { method: "GET", url: "/" } }];
+    expect(scenarioRecipe.safeParse({ vars: { [name]: "x" }, steps, start: "/" }).success).toBe(false);
+    expect(scenarioRecipe.safeParse({ steps: [{ ...steps[0], capture: { [name]: { json: "a" } } }], start: "/" }).success).toBe(false);
+  });
+
   const recipe = {
     vars: { user: "{{uuid}}" },
     steps: [
@@ -328,9 +334,7 @@ describe("scenarioImportBody", () => {
     expect(parsed.groups[0]).toEqual({
       title: "Epic",
       jiraKey: null,
-      scenarios: [
-        { title: "Start a claim", jiraKey: null, linkLabel: null, story: "As a landlord", background: "", acceptanceCriteria: [], recipe, startPath: "/begin" }
-      ]
+      scenarios: [{ title: "Start a claim", jiraKey: null, linkLabel: null, story: "As a landlord", background: "", acceptanceCriteria: [], recipe }]
     });
   });
 
@@ -346,7 +350,6 @@ describe("scenarioImportBody", () => {
               jiraKey: "HDPI-2",
               linkLabel: "V2",
               background: "Given x",
-              startPath: "/other",
               acceptanceCriteria: [{ title: "AC1", gherkin: "Given a" }]
             }
           ]
@@ -357,7 +360,6 @@ describe("scenarioImportBody", () => {
     expect(parsed.groups[0]?.scenarios[0]).toMatchObject({
       jiraKey: "HDPI-2",
       linkLabel: "V2",
-      startPath: "/other",
       acceptanceCriteria: [{ title: "AC1", gherkin: "Given a" }]
     });
   });

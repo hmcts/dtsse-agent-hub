@@ -27,7 +27,7 @@ import {
   MAX_TARGET_URL,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
-import { checkRecipeTemplates, VAR_NAME } from "./scenario-recipe.ts";
+import { checkRecipeTemplates, isBuiltin, VAR_NAME } from "./scenario-recipe.ts";
 import { allowPrivateTargets } from "./targets.ts";
 
 /**
@@ -181,7 +181,11 @@ export type FeedbackUploadInput = z.output<typeof feedbackUploadBody>;
 
 export const completeFeedbackRecordingBody = z.strictObject({ duration_ms: offsetMs }).transform((body) => ({ durationMs: body.duration_ms }));
 
-const varName = z.string().max(60).regex(VAR_NAME, "must start with a letter and hold only letters, digits and _");
+const varName = z
+  .string()
+  .max(60)
+  .regex(VAR_NAME, "must start with a letter and hold only letters, digits and _")
+  .refine((name) => !isBuiltin(name), "is a built-in name and cannot be declared or captured");
 const selector = z.string().trim().min(1).max(500);
 const templated = z.string().max(4000);
 
@@ -273,8 +277,7 @@ const importedScenario = z
     story: markdown.min(1),
     background: markdown.optional(),
     acceptanceCriteria: acceptanceCriteria.optional(),
-    recipe: scenarioRecipe,
-    startPath: pagePath.optional()
+    recipe: scenarioRecipe
   })
   .transform((scenario) => ({
     title: scenario.title,
@@ -283,8 +286,7 @@ const importedScenario = z
     story: scenario.story,
     background: scenario.background ?? "",
     acceptanceCriteria: scenario.acceptanceCriteria ?? [],
-    recipe: scenario.recipe,
-    startPath: scenario.startPath ?? scenario.recipe.start
+    recipe: scenario.recipe
   }));
 
 const importedGroup = z.strictObject({
@@ -317,7 +319,6 @@ export const updateScenarioBody = z
     story: markdown.min(1).optional(),
     background: markdown.optional(),
     acceptanceCriteria: acceptanceCriteria.optional(),
-    startPath: pagePath.optional(),
     recipe: scenarioRecipe.optional()
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), "nothing to change");

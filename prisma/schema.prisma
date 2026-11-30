@@ -1456,8 +1456,6 @@ model FeedbackScenario {
   acceptanceCriteria Json      @map("acceptance_criteria")
   /// The declarative set-up, checked by src/feedback/schemas.ts.
   recipe             Json
-  /// Where the reviewer lands once set up, root-relative to the link's target.
-  startPath          String    @map("start_path")
   position           Int
   lastRunStatus      String?   @map("last_run_status")
   lastRunAt          DateTime? @map("last_run_at") @db.Timestamptz(6)

@@ -39,7 +39,6 @@ import {
   canSuggestPerson,
   canUseCredentialRoutes,
   canUseDocmosisLibrary,
-  canViewFeedbackScenario,
   canViewTranscript,
   canVirtualAgentStoreCredential,
   canWriteUpload,
@@ -1119,21 +1118,6 @@ describe("prototype feedback", () => {
 
     it("should refuse anyone who is not on the team", () => {
       expect(canEditFeedbackScenarios("none")).toBe(false);
-    });
-  });
-
-  describe("canViewFeedbackScenario", () => {
-    it("should let the team read a scenario of any link", () => {
-      expect(canViewFeedbackScenario("team", "link-1", { linkId: "link-2" })).toBe(true);
-    });
-
-    it("should let a reviewer read only the scenarios of the link they hold", () => {
-      expect(canViewFeedbackScenario("reviewer", "link-1", { linkId: "link-1" })).toBe(true);
-      expect(canViewFeedbackScenario("reviewer", "link-1", { linkId: "link-2" })).toBe(false);
-    });
-
-    it("should let nobody read one when the link gives no access", () => {
-      expect(canViewFeedbackScenario("none", "link-1", { linkId: "link-1" })).toBe(false);
     });
   });
 

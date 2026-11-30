@@ -119,14 +119,13 @@ describe("ScenariosView", () => {
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Renamed" } });
     fireEvent.change(screen.getByLabelText("Story"), { target: { value: "New story" } });
     fireEvent.change(screen.getByLabelText("Background"), { target: { value: "Given x" } });
-    fireEvent.change(screen.getByLabelText("Start path"), { target: { value: "/other" } });
     fireEvent.change(screen.getByLabelText("Recipe (JSON)"), { target: { value: "{}" } });
     fireEvent.click(screen.getByRole("button", { name: "Save scenario" }));
 
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(a.update).toHaveBeenCalledWith({
       scenarioId: "s1",
-      patch: { title: "Renamed", story: "New story", background: "Given x", startPath: "/other", recipe: "{}" }
+      patch: { title: "Renamed", story: "New story", background: "Given x", recipe: "{}" }
     });
     expect(screen.queryByRole("button", { name: "Save scenario" })).toBeNull();
   });

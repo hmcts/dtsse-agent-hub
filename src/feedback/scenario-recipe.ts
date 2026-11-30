@@ -61,7 +61,7 @@ function* stringsIn(value: unknown, path: string): Generator<[string, string]> {
   }
 }
 
-/** Every `{{name}}` the recipe uses, in the order it would be read: the vars, then each step's request or actions, then the start path. */
+/** Every `{{name}}` the recipe uses, in the order it would be read: the vars, then each step's request, actions and capture sources, then the start path. */
 export function templateNames(recipe: RecipeShape): TemplateUse[] {
   const uses: TemplateUse[] = [];
   const collect = (value: unknown, path: string, step: number | null) => {
@@ -75,6 +75,7 @@ export function templateNames(recipe: RecipeShape): TemplateUse[] {
   for (const [index, step] of recipe.steps.entries()) {
     collect(step.http, `steps.${index}.http`, index);
     collect(step.browser, `steps.${index}.browser`, index);
+    collect(step.capture, `steps.${index}.capture`, index);
   }
   collect(recipe.start, "start", null);
   return uses;
