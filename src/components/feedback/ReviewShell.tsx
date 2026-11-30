@@ -62,6 +62,8 @@ interface Draft {
   title: string;
   anchor: WidgetAnchor;
   snapshot: RecordedEvent[];
+  /** The scenario on show when the comment was started, so one carried over a switch keeps what it was written about. */
+  scenarioId: string | null;
 }
 
 interface Recording {
@@ -116,6 +118,7 @@ export function ReviewShell(props: ReviewShellProps) {
   const [navOpen, setNavOpen] = useState(true);
   const [panelFor, setPanelFor] = useState<ReviewerScenario | null>(null);
   const [active, setActive] = useState<ReviewerScenario | null>(null);
+  const [readyRun, setReadyRun] = useState<{ scenario: ReviewerScenario; runId: string } | null>(null);
 
   const recordingRef = useRef<Recording | null>(null);
   recordingRef.current = recording;
@@ -124,13 +127,25 @@ export function ReviewShell(props: ReviewShellProps) {
   pathRef.current = path;
   const activeRef = useRef<ReviewerScenario | null>(null);
   activeRef.current = active;
+  const panelForRef = useRef<ReviewerScenario | null>(null);
+  panelForRef.current = panelFor;
 
-  const scenarioRun = useScenarioRun(api, (scenario, runId) => {
+  const switchTo = (scenario: ReviewerScenario, runId: string) => {
     setActive(scenario);
     setPanelFor(null);
+    setReadyRun(null);
     setPath(null);
     setFrameSrc(scenarioHandoffUrl(frameOrigin, token, runId));
     setAnnouncement(`Scenario ready: ${scenario.title}`);
+  };
+
+  const scenarioRun = useScenarioRun(api, (scenario, runId) => {
+    if (panelForRef.current?.id === scenario.id) {
+      switchTo(scenario, runId);
+    } else {
+      setReadyRun({ scenario, runId });
+      setAnnouncement(`Scenario ready: ${scenario.title}`);
+    }
   });
 
   const send = useCallback(
@@ -257,7 +272,13 @@ export function ReviewShell(props: ReviewShellProps) {
           break;
         case "picked":
           setPicking(false);
-          setDraft({ path: message.path, title: message.title ?? "", anchor: message.anchor, snapshot: message.snapshot });
+          setDraft({
+            path: message.path,
+            title: message.title ?? "",
+            anchor: message.anchor,
+            snapshot: message.snapshot,
+            scenarioId: activeRef.current?.id ?? null
+          });
           setDraftBody("");
           setPanelOpen(true);
           break;
@@ -370,7 +391,7 @@ export function ReviewShell(props: ReviewShellProps) {
         anchor: draft.anchor,
         body,
         snapshot: draft.snapshot.length > 0,
-        ...(activeRef.current === null ? {} : { scenarioId: activeRef.current.id }),
+        ...(draft.scenarioId === null ? {} : { scenarioId: draft.scenarioId }),
         ...(current === null ? {} : { recording: { id: current.session.recordingId, offsetMs: current.session.elapsed() } })
       });
       setDraft(null);
@@ -467,8 +488,10 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(scenario);
   };
 
+  const settingUp = scenarioRun.state.phase === "running" ? scenarioRun.state.scenario : null;
+
   const restartScenario = () => {
-    if (active !== null) {
+    if (active !== null && settingUp === null) {
       setPanelFor(active);
       scenarioRun.start(active);
     }
@@ -511,9 +534,29 @@ export function ReviewShell(props: ReviewShellProps) {
               <button
                 type="button"
                 onClick={restartScenario}
-                className="shrink-0 rounded-lg border border-asst-strong px-2.5 py-0.5 text-[13px] hover:bg-asst-field"
+                disabled={settingUp !== null}
+                className="shrink-0 rounded-lg border border-asst-strong px-2.5 py-0.5 text-[13px] hover:bg-asst-field disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Restart scenario
+              </button>
+            </span>
+          )}
+          {settingUp === null ? null : (
+            <span className="min-w-0 truncate text-sm text-asst-muted" title={settingUp.title}>
+              Setting up: {settingUp.title}…
+            </span>
+          )}
+          {readyRun === null ? null : (
+            <span className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="truncate" title={readyRun.scenario.title}>
+                Scenario ready — {readyRun.scenario.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => switchTo(readyRun.scenario, readyRun.runId)}
+                className="shrink-0 rounded-lg bg-asst-accent px-2.5 py-0.5 text-[13px] font-semibold text-asst-ink hover:bg-asst-accent-hover"
+              >
+                Open
               </button>
             </span>
           )}
@@ -623,7 +666,7 @@ export function ReviewShell(props: ReviewShellProps) {
             className="h-full w-full border-0 bg-white"
           />
           {panelFor === null ? null : (
-            <ScenarioPanel scenario={panelFor} state={scenarioRun.state} onStart={() => scenarioRun.start(panelFor)} onClose={closePanel} />
+            <ScenarioPanel key={panelFor.id} scenario={panelFor} state={scenarioRun.state} onStart={() => scenarioRun.start(panelFor)} onClose={closePanel} />
           )}
           {unavailable ? (
             <p role="status" className="absolute bottom-3 left-3 right-3 rounded-lg border border-asst-strong bg-asst-raised px-3 py-2 text-sm shadow-lg">

@@ -1511,6 +1511,7 @@ model FeedbackScenarioRun {
   cookies     String?
   error       String?
   startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  runningAt   DateTime? @map("running_at") @db.Timestamptz(6)
   finishedAt  DateTime? @map("finished_at") @db.Timestamptz(6)
 
   scenario FeedbackScenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)

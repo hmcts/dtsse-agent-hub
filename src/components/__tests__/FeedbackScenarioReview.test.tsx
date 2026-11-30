@@ -46,13 +46,13 @@ describe("ScenarioNav", () => {
     expect(screen.getByRole("button", { name: /Start a claim/ }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("should hand the chosen scenario and its button on", () => {
+  it("should hand the chosen scenario on", () => {
     const onChoose = vi.fn();
     render(<ScenarioNav groups={GROUPS} activeId={null} onChoose={onChoose} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Add a defendant" }));
 
-    expect(onChoose).toHaveBeenCalledExactlyOnceWith(ADD, screen.getByRole("button", { name: "Add a defendant" }));
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(ADD);
   });
 });
 

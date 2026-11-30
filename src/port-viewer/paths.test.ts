@@ -12,6 +12,8 @@ import {
   portOf,
   refererTarget,
   reviewPath,
+  scenarioClearOf,
+  scenarioClearPath,
   scenarioHandoffPath,
   scenarioRunOf,
   signInPathOf,
@@ -229,6 +231,22 @@ describe("scenarioHandoffPath and scenarioRunOf", () => {
     "should read no run from %s, which is the prototype's",
     (rest) => {
       expect(scenarioRunOf(rest)).toBeUndefined();
+    }
+  );
+});
+
+describe("scenarioClearPath and scenarioClearOf", () => {
+  const TOKEN = "a".repeat(43);
+
+  it("should name a run's hop under a sign-in service's prefix, and read the run back from it", () => {
+    expect(scenarioClearPath(TOKEN, "idam.example:8443", ID)).toBe(`/f/${TOKEN}/_sign-in/idam.example:8443/_scenario-clear/${ID}`);
+    expect(scenarioClearOf(`/_scenario-clear/${ID}`)).toBe(ID);
+  });
+
+  it.each(["/_scenario-clear/", "/_scenario-clear/not-a-uuid", `/_scenario-clear/${ID.toUpperCase()}`, `/_scenario-clear/${ID}/more`, `/_scenario/${ID}`, "/"])(
+    "should read no run from %s, which is the sign-in service's",
+    (rest) => {
+      expect(scenarioClearOf(rest)).toBeUndefined();
     }
   );
 });

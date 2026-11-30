@@ -120,11 +120,26 @@ export function scenarioHandoffPath(token: string, runId: string): string {
   return `${feedbackPrefix(token)}/${SCENARIO_SEGMENT}/${runId}`;
 }
 
+function runIdOf(candidate: string | undefined): string | undefined {
+  return candidate !== undefined && isUuid(candidate) && candidate === candidate.toLowerCase() ? candidate : undefined;
+}
+
 /** The run a path under a feedback link's prefix hands over, or `undefined` for any other. */
 export function scenarioRunOf(rest: string): string | undefined {
-  const match = /^\/_scenario\/([^/]+)$/.exec(rest);
-  const runId = match?.[1];
-  return runId !== undefined && isUuid(runId) && runId === runId.toLowerCase() ? runId : undefined;
+  return runIdOf(/^\/_scenario\/([^/]+)$/.exec(rest)?.[1]);
+}
+
+/**
+ * The hop of a scenario hand-off under one sign-in service's prefix, `<host>` with its port when it has one: the
+ * only request the browser sends that service's `ahv-si-` cookies on.
+ */
+export function scenarioClearPath(token: string, host: string, runId: string): string {
+  return `${signInPrefix(token, host)}/_scenario-clear/${runId}`;
+}
+
+/** The run a path under a sign-in service's prefix (its `rest`) hops for, or `undefined` for any other. */
+export function scenarioClearOf(rest: string): string | undefined {
+  return runIdOf(/^\/_scenario-clear\/([^/]+)$/.exec(rest)?.[1]);
 }
 
 /**

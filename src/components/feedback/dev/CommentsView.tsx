@@ -73,7 +73,7 @@ export function CommentsView({
     }
     return [...seen].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   }, [threads]);
-  const scenarios = scenariosOf(threads);
+  const scenarios = useMemo(() => scenariosOf(threads), [threads]);
   const narrowed = filterThreads(threads, { ...filter, pagePath: null });
   const pages = pagesOf(narrowed);
   const page = pages.find((p) => keyOf(p) === pageKey) ?? pages[0];

@@ -5,8 +5,9 @@ import { feedbackPrefix, SIGN_IN_COOKIE_PREFIX, signInPrefix, VIEWER_COOKIE_PREF
 /**
  * The cookies that put a reviewer's browser where a scenario run left the prototype: every cookie the run ended with,
  * set the way the viewer sets what the prototype itself sends, and every cookie of an earlier scenario gone first. A
- * scenario's cookies are the browser's on the viewer's one host, under the link's prefix, so one scenario's session
- * must not survive into the next.
+ * scenario's cookies are the browser's on the viewer's one host, so one scenario's session must not survive into the
+ * next. The prototype's are under the link's prefix and each sign-in service's under its own, and a browser sends a
+ * cookie only to a path inside the one it was set for, so each is handled by a request to its own path.
  */
 
 const EXPIRED = "Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
@@ -59,41 +60,32 @@ export function setCookieValue(cookie: RunnerCookie, nowSeconds: number): string
   return parts.join("; ");
 }
 
-export interface HandoffInput {
+export interface PrototypeHandoffInput {
   token: string;
   /** The `Cookie` header the browser sent with the hand-off request. */
   requestCookie: string | null;
   target: { hostname: string };
-  /** `FEEDBACK_SIGN_IN_ORIGINS`: the only sign-in services whose cookies are set. */
-  signInOrigins: readonly string[];
   cookies: readonly RunnerCookie[];
-  signInCookies: Readonly<Record<string, readonly RunnerCookie[]>>;
   now: Date;
 }
 
 /**
- * The `Set-Cookie` values of the hand-off, expiries first so that a cookie the run sets again is the one left.
+ * The `Set-Cookie` values of the hand-off request at the link's prefix, expiries first so that a cookie the run sets
+ * again is the one left.
  *
  * Everything the browser sent is expired but the viewer's own `ahv-` cookies, which are the hub's. The prototype's
  * are expired at the link's prefix, where `rewriteSetCookie` puts those without a path of their own; one set on a
- * deeper path is not reached, since the browser does not say where a cookie was set. A sign-in service's, kept under
- * `SIGN_IN_COOKIE_PREFIX`, are expired at each served service's own prefix. Cookies named `__Host-` or `__Secure-` are
- * left, as the viewer never forwards or sets them for a link.
+ * deeper path is not reached, since the browser does not say where a cookie was set. Cookies named `__Host-` or
+ * `__Secure-` are left, as the viewer never forwards or sets them for a link.
  */
-export function handoffCookies(input: HandoffInput): string[] {
-  const { token, signInOrigins, now } = input;
-  const nowSeconds = now.getTime() / 1000;
-  const prefix = feedbackPrefix(token);
-  const signInHosts = [...new Set(signInOrigins.filter((origin) => URL.canParse(origin)).map((origin) => new URL(origin).host))];
+export function prototypeHandoffCookies(input: PrototypeHandoffInput): string[] {
+  const nowSeconds = input.now.getTime() / 1000;
+  const prefix = feedbackPrefix(input.token);
 
   const expired: string[] = [];
   for (const name of cookieNames(input.requestCookie)) {
     const lower = name.toLowerCase();
-    if (name.startsWith(SIGN_IN_COOKIE_PREFIX)) {
-      for (const host of signInHosts) {
-        expired.push(`${name}=; Path=${signInPrefix(token, host)}/; ${EXPIRED}`);
-      }
-    } else if (!name.startsWith(VIEWER_COOKIE_PREFIX) && !lower.startsWith("__host-") && !lower.startsWith("__secure-")) {
+    if (!name.startsWith(VIEWER_COOKIE_PREFIX) && !lower.startsWith("__host-") && !lower.startsWith("__secure-")) {
       expired.push(`${name}=; Path=${prefix}/; ${EXPIRED}`);
     }
   }
@@ -106,15 +98,44 @@ export function handoffCookies(input: HandoffInput): string[] {
       set.push(rewritten);
     }
   }
+  return [...expired, ...set];
+}
+
+export interface SignInHandoffInput {
+  token: string;
+  /** The sign-in service the request was made under, `host:port` when it has a port. */
+  host: string;
+  /** The `Cookie` header the browser sent with the hop. */
+  requestCookie: string | null;
+  /** `FEEDBACK_SIGN_IN_ORIGINS`: the only sign-in services whose cookies are set. */
+  signInOrigins: readonly string[];
+  signInCookies: Readonly<Record<string, readonly RunnerCookie[]>>;
+  now: Date;
+}
+
+/**
+ * The `Set-Cookie` values of the hop under one sign-in service's prefix: the `SIGN_IN_COOKIE_PREFIX` cookies the
+ * browser sent there expired, then the run's cookies for that service set under the same prefix. Only this service's
+ * cookies reach the hop, so only its own are touched.
+ */
+export function signInHandoffCookies(input: SignInHandoffInput): string[] {
+  const { token, host, signInOrigins } = input;
+  const nowSeconds = input.now.getTime() / 1000;
+  const prefix = signInPrefix(token, host);
+
+  const expired = cookieNames(input.requestCookie)
+    .filter((name) => name.startsWith(SIGN_IN_COOKIE_PREFIX))
+    .map((name) => `${name}=; Path=${prefix}/; ${EXPIRED}`);
+
+  const set: string[] = [];
   for (const [origin, cookies] of Object.entries(input.signInCookies)) {
-    if (!URL.canParse(origin) || !signInOrigins.includes(new URL(origin).origin)) {
+    if (!URL.canParse(origin) || !signInOrigins.includes(new URL(origin).origin) || new URL(origin).host !== host) {
       continue;
     }
-    const { host, hostname } = new URL(origin);
+    const { hostname } = new URL(origin);
     for (const cookie of cookies) {
       const value = coversHost(cookie.domain, hostname) ? setCookieValue(cookie, nowSeconds) : undefined;
-      const rewritten =
-        value === undefined ? undefined : rewriteSetCookie(value, signInPrefix(token, host), { feedback: true, namePrefix: SIGN_IN_COOKIE_PREFIX });
+      const rewritten = value === undefined ? undefined : rewriteSetCookie(value, prefix, { feedback: true, namePrefix: SIGN_IN_COOKIE_PREFIX });
       if (rewritten !== undefined) {
         set.push(rewritten);
       }

@@ -2,12 +2,13 @@ import { HttpError } from "../agent-api/http.ts";
 import { isUuid } from "../agents/ids.ts";
 import { open, seal } from "../auth/sealed.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
+import { FEEDBACK_RATE_WINDOW_MS, MAX_RUNS_PER_WINDOW } from "./limits.ts";
 import { projectSecrets, requiredSessionSecret } from "./scenario-run-store.ts";
-import type { RunnerCookie, RunOutcome } from "./scenario-runner-client.ts";
+import { RUN_REQUEST_MS, type RunnerCookie, type RunOutcome } from "./scenario-runner-client.ts";
 import type { AcceptanceCriterion } from "./scenario-store.ts";
 import { runRecipe, type TestableScenario } from "./scenario-test.ts";
 import type { ScenarioRecipe } from "./schemas.ts";
-import { openFeedbackLink } from "./store.ts";
+import { openFeedbackLink, underLimit } from "./store.ts";
 
 /**
  * A reviewer working through a scenario: the stories written for their link, and the runs that set each one up. A run
@@ -17,8 +18,24 @@ import { openFeedbackLink } from "./store.ts";
 
 export type ScenarioRunStatus = "queued" | "running" | "ready" | "failed" | "consumed";
 
-/** A run still queued or running this long after it began is one whose pod went away, and no longer holds its reviewer's place. */
-export const STALE_RUN_MS = 2 * 60_000;
+/** A run still queued this long after it was made never began, since the pod that made it went away. */
+export const STALE_QUEUED_MS = 60_000;
+
+/** A run still running this long after it began outlived the request to the runner, so the pod that held it went away. */
+export const STALE_RUNNING_MS = RUN_REQUEST_MS + 50_000;
+
+/** A run that is stale holds no place for its reviewer. */
+function staleRunWhere(now: Date): Prisma.FeedbackScenarioRunWhereInput {
+  return {
+    OR: [
+      { status: "queued", startedAt: { lt: new Date(now.getTime() - STALE_QUEUED_MS) } },
+      { status: "running", runningAt: { lt: new Date(now.getTime() - STALE_RUNNING_MS) } },
+      { status: "running", runningAt: null, startedAt: { lt: new Date(now.getTime() - STALE_RUNNING_MS) } }
+    ]
+  };
+}
+
+const UNFINISHED = ["queued", "running"];
 
 /** How long a finished run's cookies may wait to be handed over. */
 export const RUN_COOKIES_SECONDS = 10 * 60;
@@ -118,8 +135,8 @@ export async function listReviewerScenarios(db: Database, viewerOid: string, tok
 }
 
 /**
- * Makes the run of one of the link's scenarios for the viewer, refusing a second while one is running. A run that has
- * been going longer than `STALE_RUN_MS` is marked failed instead, so a pod that died mid-run does not lock its
+ * Makes the run of one of the link's scenarios for the viewer, refusing a second while one is running, and a reviewer more than `MAX_RUNS_PER_WINDOW` in the rate window. A run that has
+ * been queued longer than `STALE_QUEUED_MS` or running longer than `STALE_RUNNING_MS` is marked failed instead, so a pod that died mid-run does not lock its
  * reviewer out. One writer per reviewer at a time, so two tabs cannot both pass the check.
  */
 export async function startScenarioRun(
@@ -141,13 +158,19 @@ export async function startScenarioRun(
   const id = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('feedback_scenario_run'), hashtext(${viewerOid}))`;
     await tx.feedbackScenarioRun.updateMany({
-      where: { reviewerOid: viewerOid, status: { in: ["queued", "running"] }, startedAt: { lt: new Date(now.getTime() - STALE_RUN_MS) } },
+      where: { reviewerOid: viewerOid, ...staleRunWhere(now) },
       data: { status: "failed", error: STALE_ERROR, finishedAt: now }
     });
-    const active = await tx.feedbackScenarioRun.count({ where: { reviewerOid: viewerOid, status: { in: ["queued", "running"] } } });
+    const active = await tx.feedbackScenarioRun.count({ where: { reviewerOid: viewerOid, status: { in: UNFINISHED } } });
     if (active > 0) {
       throw new HttpError(409, "you already have a scenario being set up; wait for it to finish");
     }
+    await underLimit(
+      tx.feedbackScenarioRun.count({
+        where: { linkId: link.id, reviewerOid: viewerOid, startedAt: { gte: new Date(now.getTime() - FEEDBACK_RATE_WINDOW_MS) } }
+      }),
+      MAX_RUNS_PER_WINDOW
+    );
     const created = await tx.feedbackScenarioRun.create({
       data: { scenarioId, linkId: link.id, reviewerOid: viewerOid, status: "queued", progress: json(progress), startedAt: now },
       select: { id: true }
@@ -164,16 +187,23 @@ export interface ExecuteOverrides {
 
 /**
  * Runs a started run's recipe, recording each step as it begins and how it ended. Never throws: whatever stops the run
- * is the run's error, which the page polling it shows. Only a run still running is changed, so one the stale check
- * already failed stays failed.
+ * is the run's error, which the page polling it shows. Only a run still queued or running is changed, so one the stale
+ * check already failed stays failed.
  */
 export async function executeScenarioRun(prisma: PrismaClient, run: StartedRun, overrides: Partial<ExecuteOverrides> = {}): Promise<void> {
   const { run: execute = runRecipe, now = () => new Date() } = overrides;
   const progress: Progress = { stepCount: run.scenario.recipe.steps.length, labels: [] };
-  const where = { id: run.id, status: "running" } as const;
-  let writing: Promise<unknown> = prisma.feedbackScenarioRun
-    .updateMany({ where: { id: run.id, status: "queued" }, data: { status: "running" } })
-    .catch(() => undefined);
+  const where = { id: run.id, status: { in: UNFINISHED } };
+  try {
+    const { count } = await prisma.feedbackScenarioRun.updateMany({ where: { id: run.id, status: "queued" }, data: { status: "running", runningAt: now() } });
+    if (count === 0) {
+      return;
+    }
+  } catch {
+    await prisma.feedbackScenarioRun.updateMany({ where, data: { status: "failed", error: UNEXPECTED_ERROR, finishedAt: now() } }).catch(() => undefined);
+    return;
+  }
+  let writing: Promise<unknown> = Promise.resolve();
   const onProgress = ({ index, label }: { index: number; label: string }) => {
     progress.labels = [...progress.labels.slice(0, index), label];
     const snapshot = json(progress);
@@ -206,16 +236,19 @@ export async function getScenarioRun(prisma: PrismaClient, viewerOid: string, to
   const row = isUuid(runId)
     ? await prisma.feedbackScenarioRun.findFirst({
         where: { id: runId, linkId: link.id, reviewerOid: viewerOid },
-        select: { id: true, scenarioId: true, status: true, progress: true, error: true, startedAt: true }
+        select: { id: true, scenarioId: true, status: true, progress: true, error: true, startedAt: true, runningAt: true }
       })
     : null;
   if (row === null) {
     throw new HttpError(404, NO_RUN);
   }
   let { status, error } = row;
-  if ((status === "queued" || status === "running") && row.startedAt.getTime() < now.getTime() - STALE_RUN_MS) {
+  const stale =
+    (status === "queued" && row.startedAt.getTime() < now.getTime() - STALE_QUEUED_MS) ||
+    (status === "running" && (row.runningAt ?? row.startedAt).getTime() < now.getTime() - STALE_RUNNING_MS);
+  if (stale) {
     await prisma.feedbackScenarioRun.updateMany({
-      where: { id: row.id, status: { in: ["queued", "running"] } },
+      where: { id: row.id, status: { in: UNFINISHED } },
       data: { status: "failed", error: STALE_ERROR, finishedAt: now }
     });
     status = "failed";
@@ -232,16 +265,9 @@ export async function getScenarioRun(prisma: PrismaClient, viewerOid: string, to
   };
 }
 
-/**
- * Takes the cookies of the oid's own ready run on the link a token names, once: the first call marks the run consumed
- * and clears what it held, and any later call, a run that expired, or one of someone else's or another link's, gets
- * nothing.
- */
-export async function consumeScenarioRun(
-  prisma: PrismaClient,
-  request: { token: string; runId: string; oid: string; sessionSecret: string },
-  now: Date = new Date()
-): Promise<RunCookies | undefined> {
+type RunRequest = { token: string; runId: string; oid: string; sessionSecret: string };
+
+async function findReadyRun(prisma: PrismaClient, request: RunRequest, now: Date): Promise<RunCookies | undefined> {
   const { token, runId, oid, sessionSecret } = request;
   if (!isUuid(runId)) {
     return undefined;
@@ -256,10 +282,27 @@ export async function consumeScenarioRun(
     },
     select: { cookies: true }
   });
-  const result = row?.cookies ? await openRunCookies(row.cookies, runId, sessionSecret) : undefined;
+  return row?.cookies ? await openRunCookies(row.cookies, runId, sessionSecret) : undefined;
+}
+
+/**
+ * The cookies of the oid's own ready run on the link a token names, without taking it: what each hop of the hand-off
+ * before the last reads, so the run is taken once, when the browser has been through them all.
+ */
+export async function readScenarioRun(prisma: PrismaClient, request: RunRequest, now: Date = new Date()): Promise<RunCookies | undefined> {
+  return await findReadyRun(prisma, request, now);
+}
+
+/**
+ * Takes the cookies of the oid's own ready run on the link a token names, once: the first call marks the run consumed
+ * and clears what it held, and any later call, a run that expired, or one of someone else's or another link's, gets
+ * nothing.
+ */
+export async function consumeScenarioRun(prisma: PrismaClient, request: RunRequest, now: Date = new Date()): Promise<RunCookies | undefined> {
+  const result = await findReadyRun(prisma, request, now);
   if (result === undefined) {
     return undefined;
   }
-  const { count } = await prisma.feedbackScenarioRun.updateMany({ where: { id: runId, status: "ready" }, data: { status: "consumed", cookies: null } });
+  const { count } = await prisma.feedbackScenarioRun.updateMany({ where: { id: request.runId, status: "ready" }, data: { status: "consumed", cookies: null } });
   return count === 1 ? result : undefined;
 }
