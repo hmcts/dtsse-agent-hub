@@ -3,7 +3,7 @@ import { errorResponse, json, readJson } from "@/agent-api/http";
 import { findAssistant } from "@/assistant/assistant-store";
 import { GITHUB_OWNER_RE } from "@/assistant/github";
 import { askLookup, waitForLookup } from "@/assistant/lookup-store";
-import { isGithubKind, isLookupKind, LOOKUP_WAIT_MS, type LookupResponse, lookupQuery, SPACE_KEY_RE, searchable } from "@/assistant/lookups";
+import { isGithubKind, isJiraDetailKind, isLookupKind, LOOKUP_WAIT_MS, type LookupResponse, lookupQuery, SPACE_KEY_RE, searchable } from "@/assistant/lookups";
 import { credentialBackend } from "@/credentials/backend";
 import { realtime } from "@/realtime/process";
 import { prisma } from "@/store/prisma";
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
   return await uiRefusals("atlassian lookup", async () => {
     const body = (await readJson(request)) as { kind?: unknown; query?: unknown; space?: unknown; owner?: unknown; sign_in?: unknown };
-    if (!isLookupKind(body.kind)) {
+    if (!isLookupKind(body.kind) || isJiraDetailKind(body.kind)) {
       return errorResponse(400, "kind must be jira_project, confluence_page, github_repo or github_project");
     }
     // gh is signed in as the pod boots, so a GitHub sign-in is the boot's: the saved token goes and the assistant

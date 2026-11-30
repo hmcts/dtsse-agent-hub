@@ -280,7 +280,7 @@ const importedScenario = z
     story: markdown.min(1),
     background: markdown.optional(),
     acceptanceCriteria: acceptanceCriteria.optional(),
-    recipe: scenarioRecipe
+    recipe: scenarioRecipe.optional()
   })
   .transform((scenario) => ({
     title: scenario.title,
@@ -289,7 +289,7 @@ const importedScenario = z
     story: scenario.story,
     background: scenario.background ?? "",
     acceptanceCriteria: scenario.acceptanceCriteria ?? [],
-    recipe: scenario.recipe
+    recipe: scenario.recipe ?? null
   }));
 
 const importedGroup = z.strictObject({
@@ -327,6 +327,28 @@ export const updateScenarioBody = z
   .refine((body) => Object.values(body).some((value) => value !== undefined), "nothing to change");
 
 export type UpdateScenarioInput = z.output<typeof updateScenarioBody>;
+
+/** An epic added on the Scenarios page: named, or by its Jira key, whose summary names it when no title is given. */
+export const addScenarioGroupBody = z
+  .strictObject({ title: scenarioTitle.optional(), jiraKey: jiraKey.optional() })
+  .refine((body) => body.title !== undefined || body.jiraKey !== undefined, { message: "give a name or a Jira epic link", path: ["title"] });
+
+export type AddScenarioGroupInput = z.output<typeof addScenarioGroupBody>;
+
+export const renameScenarioGroupBody = z.strictObject({ title: scenarioTitle });
+
+/** A user story added on the Scenarios page, with or without the recipe that sets it up. */
+export const addScenarioBody = z.strictObject({
+  title: scenarioTitle,
+  jiraKey: jiraKey.optional(),
+  linkId: z.uuid().optional(),
+  story: markdown.min(1),
+  background: markdown.optional(),
+  acceptanceCriteria: acceptanceCriteria.optional(),
+  recipe: scenarioRecipe.optional()
+});
+
+export type AddScenarioInput = z.output<typeof addScenarioBody>;
 
 /** The first `max` issues of a failed parse, one to a line with where each is, for a person fixing a pasted file. */
 export function issueLines(error: z.ZodError, max = 10): string[] {

@@ -226,7 +226,7 @@ export type GithubProjectFound = { owner: string; number: number; title: string 
 
 /** The answer to one lookup: what twg or gh found, or why it found nothing. */
 export type LookupAnswer =
-  | { results: JiraProjectFound[] | ConfluencePageFound[] | GithubRepoFound[] | GithubProjectFound[] }
+  | { results: JiraProjectFound[] | ConfluencePageFound[] | GithubRepoFound[] | GithubProjectFound[] | JiraEpicFound[] | JiraIssueFound[] }
   | { error: "signed_out" | "failed" | "superseded"; detail?: string };
 
 /** One template in the library's index: its path, its blob's git SHA-1 and its size in bytes. */
@@ -535,7 +535,7 @@ export type VideoResponse = {
 /** A project's scenarios as the hub's import takes them, and where each is, for choosing one to try. */
 export type FeedbackScenariosResponse = {
   groups: unknown[];
-  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; last_run_status: string | null }[];
+  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; has_set_up?: boolean; last_run_status: string | null }[];
 };
 
 export type FeedbackScenariosPut = { groups: number; scenarios: number };
@@ -549,3 +549,18 @@ export type FeedbackScenarioTest = {
   duration_ms: number;
   error: string | null;
 };
+
+/** A story under an epic that a lookup read: its description as plain text, and the acceptance criteria found in it. */
+export type JiraStoryFound = {
+  key: string;
+  summary: string;
+  description: string;
+  acceptance_criteria: { title: string; gherkin: string }[];
+  status: string | null;
+};
+
+/** An epic and its stories in Jira's order; `truncated` when it has more than one answer carries. */
+export type JiraEpicFound = { key: string; summary: string; stories: JiraStoryFound[]; truncated?: boolean };
+
+/** One issue a lookup read. */
+export type JiraIssueFound = JiraStoryFound & { type: string; parent_key: string | null };

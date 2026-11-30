@@ -20,7 +20,7 @@ export const GET = virtualRoute<Params>(async ({ virtualAgent, request, params }
   return json({ ...scenarioImportJson(groups, liveLinks), scenarios: scenarioIndex(groups) });
 });
 
-/** Replaces the project's scenarios with the import in the body, refused whole with every issue, one to a line. */
+/** Writes the import in the body into the project's scenarios, matching by Jira key or title and deleting none, refused whole with every issue, one to a line. */
 export const PUT = virtualRoute<Params>(async ({ virtualAgent, request, params }) => {
   requireFeedbackOn();
   const ownerOid = await podScenarioOwner(prisma, virtualAgent, params.projectId, podConversationId(request));
@@ -28,5 +28,5 @@ export const PUT = virtualRoute<Params>(async ({ virtualAgent, request, params }
   if (!parsed.success) {
     throw new HttpError(400, issueLines(parsed.error).join("\n"));
   }
-  return json(await replaceScenarios(prisma, ownerOid, params.projectId, parsed.data));
+  return json(await replaceScenarios(prisma, ownerOid, params.projectId, parsed.data, { prune: false }));
 });

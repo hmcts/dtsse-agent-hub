@@ -16,6 +16,7 @@ import { teamProject } from "./store.ts";
 
 const NO_EDIT = "only the project's team can change or try its scenarios";
 const NO_SCENARIO = "that scenario is not there";
+const NO_SET_UP = "this story has no set-up yet";
 const ARCHIVED = "that project is archived";
 const NO_SECRET = "SESSION_SECRET is not set on this deployment, so secrets cannot be kept";
 
@@ -61,6 +62,9 @@ export async function scenarioForTest(db: Database, viewerOid: string, scenarioI
   teamMayEdit(team.access, team.project.archivedAt);
   if (row.link.revokedAt !== null) {
     throw new HttpError(409, "that scenario's link has been revoked");
+  }
+  if (row.recipe === null) {
+    throw new HttpError(409, NO_SET_UP);
   }
   return { projectId, recipe: row.recipe as ScenarioRecipe, target: row.link.origin, secrets: await projectSecrets(db, projectId) };
 }

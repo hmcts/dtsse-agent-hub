@@ -27,6 +27,7 @@ export function ScenarioNav({
             {group.title}
             {group.jiraKey === null ? null : <span className="ml-1.5 text-xs font-normal text-asst-muted">{group.jiraKey}</span>}
           </summary>
+          {group.scenarios.length === 0 ? <p className="px-3 pb-2 text-xs text-asst-muted">No stories yet</p> : null}
           <ul className="flex flex-col gap-0.5 px-1.5 pb-1.5">
             {group.scenarios.map((scenario) => (
               <li key={scenario.id}>
@@ -38,6 +39,7 @@ export function ScenarioNav({
                 >
                   {scenario.title}
                   {scenario.jiraKey === null ? null : <span className="ml-1.5 text-xs text-asst-muted">{scenario.jiraKey}</span>}
+                  {scenario.hasSetUp ? null : <span className="ml-1.5 text-xs text-asst-muted">(no set-up yet)</span>}
                 </button>
               </li>
             ))}

@@ -28,6 +28,7 @@ export type ClientFeature =
   | "github-lookups"
   | "item-templates"
   | "items"
+  | "jira-lookups"
   | "lookups"
   | "memory-anon"
   | "model-alias"

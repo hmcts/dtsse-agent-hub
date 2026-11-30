@@ -13,7 +13,7 @@ import type { FeedbackScenarioTest } from "../wire.ts";
 import { type Cli, type Command, parseFlags, UsageError } from "./command.ts";
 
 const USAGE = `feedback scenarios <put|get|test>:
-  ${CLI} feedback scenarios put <projectId> <file.json>   replace the project's scenarios with the file
+  ${CLI} feedback scenarios put <projectId> <file.json>   write the file's scenarios into the project's; none are deleted
   ${CLI} feedback scenarios get <projectId>               print the project's scenarios as that file
   ${CLI} feedback scenarios test <projectId> [--scenario <id|title|key> | --all]
                                                           try the scenarios on the hub's runner`;
@@ -78,7 +78,7 @@ async function put(cli: Cli, argv: string[]): Promise<number> {
   try {
     const done = await cli.api().putFeedbackScenarios(id, projectIdArg(projectId), body);
     cli.print(
-      `agent-hub: the project now has ${done.scenarios} scenario${done.scenarios === 1 ? "" : "s"} in ${done.groups} group${done.groups === 1 ? "" : "s"}`
+      `agent-hub: wrote ${done.scenarios} scenario${done.scenarios === 1 ? "" : "s"} in ${done.groups} group${done.groups === 1 ? "" : "s"}; the project's other scenarios were left as they were`
     );
     return 0;
   } catch (e) {
@@ -157,12 +157,21 @@ async function test(cli: Cli, argv: string[]): Promise<number> {
     const project = projectIdArg(projectId);
     const { scenarios } = await api.feedbackScenarios(id, project);
     const wanted = flags.scenario;
-    const chosen = wanted === undefined ? scenarios : scenarios.filter((entry) => entry.id === wanted || entry.title === wanted || entry.jira_key === wanted);
-    if (chosen.length === 0) {
+    const matching = wanted === undefined ? scenarios : scenarios.filter((entry) => entry.id === wanted || entry.title === wanted || entry.jira_key === wanted);
+    // A story with no recipe has nothing to run; a hub that predates stories without one never says so.
+    const chosen = matching.filter((entry) => entry.has_set_up !== false);
+    for (const entry of matching.filter((other) => other.has_set_up === false)) {
+      cli.print(`SKIP  ${entry.title}  (${entry.id}; no set-up yet)`);
+    }
+    if (matching.length === 0) {
       cli.printError(
         wanted === undefined ? "agent-hub feedback: the project has no scenarios to try" : `agent-hub feedback: no scenario of the project is ${wanted}`
       );
       return wanted === undefined ? 1 : 2;
+    }
+    if (chosen.length === 0) {
+      cli.printError("agent-hub feedback: none of those scenarios has a set-up yet, so there is nothing to try");
+      return 1;
     }
     let failed = 0;
     for (const entry of chosen) {

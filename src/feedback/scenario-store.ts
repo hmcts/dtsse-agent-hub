@@ -3,7 +3,8 @@ import { HttpError } from "../agent-api/http.ts";
 import { isUuid } from "../agents/ids.ts";
 import { notify } from "../realtime/notify.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
-import type { ScenarioImportInput, ScenarioRecipe, UpdateScenarioInput } from "./schemas.ts";
+import { MAX_SCENARIO_GROUPS, MAX_SCENARIOS_PER_GROUP, MAX_SCENARIOS_PER_PROJECT } from "./limits.ts";
+import type { AddScenarioGroupInput, AddScenarioInput, ScenarioImportInput, ScenarioRecipe, UpdateScenarioInput } from "./schemas.ts";
 import { openFeedbackLink, type TeamProject, teamProject } from "./store.ts";
 
 /**
@@ -27,8 +28,9 @@ export interface ScenarioView {
   story: string;
   background: string;
   acceptanceCriteria: AcceptanceCriterion[];
-  recipe: ScenarioRecipe;
-  startPath: string;
+  /** Null for a story that has no set-up yet. */
+  recipe: ScenarioRecipe | null;
+  startPath: string | null;
   position: number;
   lastRunStatus: string | null;
   lastRunAt: string | null;
@@ -91,8 +93,8 @@ function scenarioView({ link, lastRunAt, acceptanceCriteria, recipe, ...row }: S
     ...row,
     linkLabel: link.label,
     acceptanceCriteria: acceptanceCriteria as AcceptanceCriterion[],
-    recipe: recipe as ScenarioRecipe,
-    startPath: (recipe as ScenarioRecipe).start,
+    recipe: recipe === null ? null : (recipe as ScenarioRecipe),
+    startPath: recipe === null ? null : (recipe as ScenarioRecipe).start,
     lastRunAt: lastRunAt?.toISOString() ?? null
   };
 }
@@ -144,12 +146,17 @@ export async function listScenariosForLink(db: Database, viewerOid: string, toke
  * its group's key and its title. Matched ones are updated, the rest created, and those the import lacks deleted.
  * A scenario's `linkLabel` names one of the project's live links; without one it is written for the first. Refused
  * whole, with nothing changed, for a label no live link has or more than one does. Answers how many of each it holds.
+ *
+ * A scenario the import gives no recipe keeps the one it has. With `prune: false`, which the Assistant's pod uses so
+ * that a push of some of the stories cannot delete the rest, nothing is deleted and matched rows keep their place:
+ * only what the import names is written, and what is new goes after what is there.
  */
 export async function replaceScenarios(
   prisma: PrismaClient,
   viewerOid: string,
   projectId: string,
-  input: ScenarioImportInput
+  input: ScenarioImportInput,
+  { prune = true }: { prune?: boolean } = {}
 ): Promise<{ groups: number; scenarios: number }> {
   const team = await teamProject(prisma, viewerOid, projectId);
   writable(team);
@@ -209,36 +216,47 @@ export async function replaceScenarios(
 
     const keptGroups: string[] = [];
     const keptScenarios: string[] = [];
+    let nextGroupPosition = existing.length;
+    const nextScenarioPosition = new Map(existing.map((group) => [group.id, group.scenarios.length]));
     for (const [groupIndex, group] of input.groups.entries()) {
-      const groupData = { title: group.title, jiraKey: group.jiraKey, position: groupIndex };
       const matched = take(groupsByKey, groupKey(group));
-      const groupId =
-        matched === undefined
-          ? (await tx.feedbackScenarioGroup.create({ data: { projectId, ...groupData }, select: { id: true } })).id
-          : (await tx.feedbackScenarioGroup.update({ where: { id: matched }, data: { ...groupData, updatedAt: new Date() }, select: { id: true } })).id;
+      const groupPosition = prune ? groupIndex : undefined;
+      let groupId: string;
+      if (matched === undefined) {
+        const created = { title: group.title, jiraKey: group.jiraKey, position: prune ? groupIndex : nextGroupPosition++ };
+        groupId = (await tx.feedbackScenarioGroup.create({ data: { projectId, ...created }, select: { id: true } })).id;
+      } else {
+        const data = { title: group.title, jiraKey: group.jiraKey, position: groupPosition, updatedAt: new Date() };
+        groupId = (await tx.feedbackScenarioGroup.update({ where: { id: matched }, data, select: { id: true } })).id;
+      }
       keptGroups.push(groupId);
       for (const [index, scenario] of group.scenarios.entries()) {
         const data = {
-          groupId,
           linkId: linkIds[groupIndex]?.[index] as string,
           title: scenario.title,
           jiraKey: scenario.jiraKey,
           story: scenario.story,
           background: scenario.background,
           acceptanceCriteria: json(scenario.acceptanceCriteria),
-          recipe: json(scenario.recipe),
-          position: index
+          recipe: scenario.recipe === null ? undefined : json(scenario.recipe)
         };
         const scenarioId = take(scenariosByKey, scenarioKey(group, scenario));
-        const { id } =
-          scenarioId === undefined
-            ? await tx.feedbackScenario.create({ data, select: { id: true } })
-            : await tx.feedbackScenario.update({ where: { id: scenarioId }, data: { ...data, updatedAt: new Date() }, select: { id: true } });
+        let id: string;
+        if (scenarioId === undefined) {
+          const position = prune ? index : (nextScenarioPosition.get(groupId) ?? 0);
+          nextScenarioPosition.set(groupId, position + 1);
+          id = (await tx.feedbackScenario.create({ data: { ...data, groupId, position }, select: { id: true } })).id;
+        } else {
+          const placed = prune ? { groupId, position: index } : {};
+          id = (await tx.feedbackScenario.update({ where: { id: scenarioId }, data: { ...data, ...placed, updatedAt: new Date() }, select: { id: true } })).id;
+        }
         keptScenarios.push(id);
       }
     }
-    await tx.feedbackScenario.deleteMany({ where: { group: { projectId }, id: { notIn: keptScenarios } } });
-    await tx.feedbackScenarioGroup.deleteMany({ where: { projectId, id: { notIn: keptGroups } } });
+    if (prune) {
+      await tx.feedbackScenario.deleteMany({ where: { group: { projectId }, id: { notIn: keptScenarios } } });
+      await tx.feedbackScenarioGroup.deleteMany({ where: { projectId, id: { notIn: keptGroups } } });
+    }
     await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
   });
   return { groups: input.groups.length, scenarios: input.groups.reduce((total, group) => total + group.scenarios.length, 0) };
@@ -324,6 +342,176 @@ export async function moveScenario(prisma: PrismaClient, viewerOid: string, id: 
       }
       await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
       return true;
+    })
+  );
+}
+
+const NO_GROUP = "that epic is not there";
+
+const GROUP_ORDER = [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }] as const;
+
+/** The epic the viewer may change, with its project, or why not. */
+async function editableGroup(db: Database, viewerOid: string, id: string): Promise<{ projectId: string }> {
+  const found = isUuid(id) ? await db.feedbackScenarioGroup.findUnique({ where: { id }, select: { projectId: true } }) : null;
+  if (found === null) {
+    throw new HttpError(404, NO_GROUP);
+  }
+  writable(await teamProject(db, viewerOid, found.projectId));
+  return found;
+}
+
+async function liveLinkIds(db: Database, projectId: string): Promise<string[]> {
+  const links = await db.feedbackLink.findMany({ where: { projectId, revokedAt: null }, select: { id: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  return links.map((link) => link.id);
+}
+
+/** The link a new story is written for: the one asked for if it is live, else the project's first live link. */
+async function linkForNewStory(db: Database, projectId: string, linkId: string | undefined): Promise<string> {
+  const live = await liveLinkIds(db, projectId);
+  if (linkId !== undefined) {
+    if (!live.includes(linkId)) {
+      throw new HttpError(400, "linkId: that is not one of the project's live links");
+    }
+    return linkId;
+  }
+  const first = live[0];
+  if (first === undefined) {
+    throw new HttpError(400, "the project has no live link for the scenarios to be tried on");
+  }
+  return first;
+}
+
+/** Adds an epic after the project's others. Its title is the caller's, already defaulted from Jira when none was typed. */
+export async function addScenarioGroup(
+  prisma: PrismaClient,
+  viewerOid: string,
+  projectId: string,
+  input: Omit<AddScenarioGroupInput, "title"> & { title: string }
+): Promise<{ id: string }> {
+  writable(await teamProject(prisma, viewerOid, projectId));
+  return await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM feedback_project WHERE id = ${projectId}::uuid FOR UPDATE`;
+    const count = await tx.feedbackScenarioGroup.count({ where: { projectId } });
+    if (count >= MAX_SCENARIO_GROUPS) {
+      throw new HttpError(400, `at most ${MAX_SCENARIO_GROUPS} epics`);
+    }
+    const created = await tx.feedbackScenarioGroup.create({
+      data: { projectId, title: input.title, jiraKey: input.jiraKey ?? null, position: count },
+      select: { id: true }
+    });
+    await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+    return created;
+  });
+}
+
+/** An epic's own details, for the page and the Jira import to start from. */
+export async function scenarioGroupDetails(db: Database, viewerOid: string, id: string): Promise<{ projectId: string; title: string; jiraKey: string | null }> {
+  await editableGroup(db, viewerOid, id);
+  return await db.feedbackScenarioGroup.findUniqueOrThrow({ where: { id }, select: { projectId: true, title: true, jiraKey: true } });
+}
+
+export async function renameScenarioGroup(prisma: PrismaClient, viewerOid: string, id: string, title: string): Promise<void> {
+  const { projectId } = await editableGroup(prisma, viewerOid, id);
+  await whileThere(() =>
+    prisma.$transaction(async (tx) => {
+      await tx.feedbackScenarioGroup.update({ where: { id }, data: { title, updatedAt: new Date() } });
+      await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+    })
+  );
+}
+
+/** Deletes an epic and the stories in it; the threads and recordings made on those stay, no longer on one. */
+export async function deleteScenarioGroup(prisma: PrismaClient, viewerOid: string, id: string): Promise<void> {
+  const { projectId } = await editableGroup(prisma, viewerOid, id);
+  await whileThere(() =>
+    prisma.$transaction(async (tx) => {
+      await tx.feedbackScenarioGroup.delete({ where: { id } });
+      await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+    })
+  );
+}
+
+/** Moves an epic one place up or down the project's, and answers whether it moved. */
+export async function moveScenarioGroup(prisma: PrismaClient, viewerOid: string, id: string, direction: "up" | "down"): Promise<boolean> {
+  const { projectId } = await editableGroup(prisma, viewerOid, id);
+  return await whileThere(() =>
+    prisma.$transaction(async (tx) => {
+      const siblings = await tx.feedbackScenarioGroup.findMany({ where: { projectId }, select: { id: true, position: true }, orderBy: [...GROUP_ORDER] });
+      const from = siblings.findIndex((sibling) => sibling.id === id);
+      const to = direction === "up" ? from - 1 : from + 1;
+      if (from === -1 || to < 0 || to >= siblings.length) {
+        return false;
+      }
+      const order = siblings.map((sibling) => sibling.id);
+      [order[from], order[to]] = [order[to] as string, order[from] as string];
+      for (const [position, groupId] of order.entries()) {
+        if (siblings.find((sibling) => sibling.id === groupId)?.position !== position) {
+          await tx.feedbackScenarioGroup.update({ where: { id: groupId }, data: { position } });
+        }
+      }
+      await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+      return true;
+    })
+  );
+}
+
+export interface NewStory extends Omit<AddScenarioInput, "linkId"> {
+  linkId?: string | undefined;
+}
+
+/**
+ * Adds stories to the end of an epic, each on the project's first live link unless it names another. A story whose
+ * Jira key the project already has is left as it is and counted as skipped, so importing an epic's stories again adds
+ * only the new ones. All or none: a limit reached refuses the lot.
+ */
+export async function addScenarios(
+  prisma: PrismaClient,
+  viewerOid: string,
+  groupId: string,
+  stories: readonly NewStory[]
+): Promise<{ added: number; skipped: number }> {
+  const { projectId } = await editableGroup(prisma, viewerOid, groupId);
+  return await whileThere(() =>
+    prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM feedback_project WHERE id = ${projectId}::uuid FOR UPDATE`;
+      const present = new Set(
+        (await tx.feedbackScenario.findMany({ where: { group: { projectId }, jiraKey: { not: null } }, select: { jiraKey: true } })).map((row) => row.jiraKey)
+      );
+      const fresh = stories.filter((story, index) => {
+        if (story.jiraKey === undefined) {
+          return true;
+        }
+        const first = stories.findIndex((other) => other.jiraKey === story.jiraKey) === index;
+        return first && !present.has(story.jiraKey);
+      });
+      if (fresh.length > 0) {
+        const inGroup = await tx.feedbackScenario.count({ where: { groupId } });
+        if (inGroup + fresh.length > MAX_SCENARIOS_PER_GROUP) {
+          throw new HttpError(400, `at most ${MAX_SCENARIOS_PER_GROUP} stories in an epic`);
+        }
+        if ((await tx.feedbackScenario.count({ where: { group: { projectId } } })) + fresh.length > MAX_SCENARIOS_PER_PROJECT) {
+          throw new HttpError(400, `at most ${MAX_SCENARIOS_PER_PROJECT} stories in all`);
+        }
+        const last = await tx.feedbackScenario.findFirst({ where: { groupId }, select: { position: true }, orderBy: { position: "desc" } });
+        let position = (last?.position ?? -1) + 1;
+        for (const story of fresh) {
+          await tx.feedbackScenario.create({
+            data: {
+              groupId,
+              linkId: await linkForNewStory(tx, projectId, story.linkId),
+              title: story.title,
+              jiraKey: story.jiraKey ?? null,
+              story: story.story,
+              background: story.background ?? "",
+              acceptanceCriteria: json(story.acceptanceCriteria ?? []),
+              recipe: story.recipe === undefined ? undefined : json(story.recipe),
+              position: position++
+            }
+          });
+        }
+        await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+      }
+      return { added: fresh.length, skipped: stories.length - fresh.length };
     })
   );
 }

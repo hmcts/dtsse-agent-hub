@@ -63,6 +63,19 @@ describe("scenarioImportJson", () => {
   });
 });
 
+describe("scenarioImportJson for a story with no set-up", () => {
+  it("should leave out the recipe, and be accepted by the import schema when it is put back", () => {
+    const json = scenarioImportJson([group({ scenarios: [scenario({ recipe: null, startPath: null })] })], LIVE);
+
+    expect(json.groups[0]?.scenarios[0]).not.toHaveProperty("recipe");
+    expect(scenarioImportBody.safeParse(json).success).toBe(true);
+  });
+
+  it("should say in the index that the story has no set-up", () => {
+    expect(scenarioIndex([group({ scenarios: [scenario({ recipe: null, startPath: null })] })])[0]?.has_set_up).toBe(false);
+  });
+});
+
 describe("scenarioImportJson for a link that cannot be named", () => {
   it("should leave out the label of a revoked link, so the file puts back unchanged on the first live link", () => {
     const json = scenarioImportJson([group({ scenarios: [scenario({ linkId: "revoked", linkLabel: "Old" })] })], LIVE);
@@ -84,7 +97,7 @@ describe("scenarioImportJson for a link that cannot be named", () => {
 describe("scenarioIndex", () => {
   it("should list each scenario with its group and last result", () => {
     expect(scenarioIndex([group({ scenarios: [scenario({ lastRunStatus: "passed" })] })])).toEqual([
-      { id: "s1", title: "Start a claim", group_title: "Make a claim", jira_key: null, last_run_status: "passed" }
+      { id: "s1", title: "Start a claim", group_title: "Make a claim", jira_key: null, has_set_up: true, last_run_status: "passed" }
     ]);
   });
 });

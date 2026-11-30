@@ -18,12 +18,15 @@ write one into a recipe.
 
 ```bash
 agent-hub feedback scenarios get  <projectId> > scenarios.json   # the project's scenarios, as the file put takes
-agent-hub feedback scenarios put  <projectId> scenarios.json     # replace the project's scenarios with the file
+agent-hub feedback scenarios put  <projectId> scenarios.json     # write the file's scenarios into the project
 agent-hub feedback scenarios test <projectId> [--scenario <id|title|jira key>]   # try them all, or one
 ```
 
-`put` replaces the whole set. The hub keeps a scenario's id, its threads, recordings and results when it matches an
-existing scenario by Jira key, or by its group's key and title, so keep keys and titles stable when you amend. A refusal
+`put` writes what is in the file and deletes nothing: groups and scenarios the file leaves out are kept as they are, so
+pushing part of the set is safe. The hub matches a group by its Jira key, else its title, and a scenario by its Jira key,
+else its group's key and title; a match is updated in place, keeping its id, threads, recordings and results, and
+what is new goes after what is there. Keep keys and titles stable when you amend, and copy `story` and
+`acceptanceCriteria` unchanged unless you were asked to change them, since a push overwrites them. A refusal
 lists every problem, one to a line, with its path (`groups.0.scenarios.2.recipe.steps.1.capture`), and changes nothing.
 `test` prints PASS or FAIL for each scenario with the steps it got through and the error, and exits 1 when any failed.
 A try takes up to two minutes, so run one scenario at a time while you fix it.
@@ -56,6 +59,16 @@ One group per epic, one scenario per story (each `Rule:` or story). `jiraKey` is
 `HDPI-123`. `linkLabel` names one of the project's links; without it the scenario is for the first. `story` is required.
 `background`, `acceptanceCriteria` (`{title, gherkin}`) and `jiraKey` are optional. The recipe is the part that needs
 care.
+
+### Stories that have no recipe yet
+
+The team adds epics and stories on the Scenarios page, or imports an epic's stories from Jira, before anyone writes a
+recipe, so `recipe` is optional and a story without one is "not set up yet". `get` prints such a story with no `recipe`
+key and `scenarios test` skips it. When you are asked to write set-ups for an epic's stories, fill them in: `get` the
+project, and for each story with no `recipe` push the same group (`title` and `jiraKey`) and the same scenario (`title`,
+`jiraKey`, `story`, `background` and `acceptanceCriteria` copied exactly) with its new `recipe`. You need push only those
+stories, because a push never deletes what it leaves out and never removes the recipe a story already has. Do not add
+stories of your own or change a story's words to suit a recipe; say in your report which stories you could not script.
 
 ## The recipe
 

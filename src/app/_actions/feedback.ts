@@ -5,18 +5,34 @@ import type { z } from "zod";
 import { canEditFeedbackScenarios } from "@/access/rules";
 import { HttpError, parse } from "@/agent-api/http";
 import { deleteConversation, startConversation } from "@/app/_actions/assistant";
+import { jiraLookupFor } from "@/feedback/jira-lookup-store";
+import { jiraKeyFrom, readEpic, readIssue, storyFromJira } from "@/feedback/jira-source";
 import { markMentionsSeen } from "@/feedback/mention-store";
 import { markProjectSeen, pinProject } from "@/feedback/nav-store";
 import { type ProbeOutcome, probeTarget } from "@/feedback/probe";
 import { checkTheme, isRefineMode, MAX_THEME, refinementRequest } from "@/feedback/refinement";
 import { recordRefinement, refinableThreads, setThreadsTheme } from "@/feedback/refinement-store";
-import { generateScenariosBody, generationRequest, inputsOf } from "@/feedback/scenario-generation";
+import { generateScenariosBody, generationRequest, inputsOf, MAX_STORIES } from "@/feedback/scenario-generation";
 import { recordGeneration } from "@/feedback/scenario-generation-store";
 import { changeScenarioSecret, listScenarioSecretNames, recordScenarioTest, scenarioForTest } from "@/feedback/scenario-run-store";
 import { scenarioSecretBody, scenarioSecretNameBody } from "@/feedback/scenario-secrets";
-import { deleteScenario, moveScenario, replaceScenarios, updateScenario } from "@/feedback/scenario-store";
+import {
+  addScenarioGroup,
+  addScenarios,
+  deleteScenario,
+  deleteScenarioGroup,
+  listScenarioGroups,
+  moveScenario,
+  moveScenarioGroup,
+  renameScenarioGroup,
+  replaceScenarios,
+  scenarioGroupDetails,
+  updateScenario
+} from "@/feedback/scenario-store";
 import { type ScenarioTestResult, testScenario } from "@/feedback/scenario-test";
 import {
+  addScenarioBody,
+  addScenarioGroupBody,
   createFeedbackProjectBody,
   type FeedbackLinkInput,
   feedbackLinkBody,
@@ -24,6 +40,7 @@ import {
   feedbackReplyBody,
   feedbackSettingsBody,
   issueLines,
+  renameScenarioGroupBody,
   scenarioImportBody,
   updateScenarioBody
 } from "@/feedback/schemas";
@@ -322,6 +339,232 @@ export async function refineFeedback(input: { projectId: unknown; threadIds: unk
   });
 }
 
+/** One story as the Assistant is given it: heading, text and acceptance criteria. */
+function storyBlock(story: { title: string; jiraKey: string | null; story: string; acceptanceCriteria: { title: string; gherkin: string }[] }): string {
+  const heading = `### ${story.title}${story.jiraKey === null ? "" : ` (${story.jiraKey})`}`;
+  const criteria = story.acceptanceCriteria.map((criterion) => `#### ${criterion.title}\n${criterion.gherkin}`);
+  return [heading, story.story, ...criteria].join("\n\n");
+}
+
+/**
+ * The stories of one epic that have no set-up, as the text a generation is given and the epic it is scoped to. As many
+ * as fit in `MAX_STORIES` are included, the rest counted as `omitted` for the team to generate next.
+ */
+async function storiesWithoutSetUp(
+  viewerOid: string,
+  projectId: string,
+  groupId: string
+): Promise<{ stories: string; omitted: number; epic: { title: string; jiraKey?: string } } | { error: string }> {
+  const group = (await listScenarioGroups(prisma, viewerOid, projectId)).find((candidate) => candidate.id === groupId);
+  if (group === undefined) {
+    return { error: "that epic is not in this project" };
+  }
+  const blocks = group.scenarios.filter((scenario) => scenario.recipe === null).map(storyBlock);
+  if (blocks.length === 0) {
+    return { error: "every story in that epic already has a set-up" };
+  }
+  const included: string[] = [];
+  let length = 0;
+  for (const block of blocks) {
+    if (length + block.length > MAX_STORIES && included.length > 0) {
+      break;
+    }
+    included.push(block);
+    length += block.length + 2;
+  }
+  return {
+    stories: included.join("\n\n").slice(0, MAX_STORIES),
+    omitted: blocks.length - included.length,
+    epic: { title: group.title, ...(group.jiraKey === null ? {} : { jiraKey: group.jiraKey }) }
+  };
+}
+
+export interface StoriesAdded {
+  added: number;
+  skipped: number;
+  truncated: boolean;
+}
+
+/** Reads an epic's stories from Jira as the viewer and adds those the project does not have to the epic. */
+async function importStories(viewerOid: string, groupId: string, key: string): Promise<ActionResult<StoriesAdded>> {
+  const epic = await readEpic(jiraLookupFor(prisma, viewerOid), key);
+  if (!epic.ok) {
+    return { ok: false, error: epic.error };
+  }
+  const counts = await addScenarios(prisma, viewerOid, groupId, epic.value.stories.map(storyFromJira));
+  return { ok: true, ...counts, truncated: epic.value.truncated === true };
+}
+
+/**
+ * Adds an epic, named or by its Jira link or key; a key with no name takes the epic's summary, and with
+ * `importStories` its stories are added in the same step. Nothing is added when Jira cannot be read.
+ */
+export async function addFeedbackEpic(input: {
+  projectId: unknown;
+  title: unknown;
+  jira: unknown;
+  importStories: unknown;
+}): Promise<ActionResult<{ id: string; imported: StoriesAdded | null }>> {
+  return await runAction<{ id: string; imported: StoriesAdded | null }>("add feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const projectId = text(input.projectId);
+    const link = typeof input.jira === "string" ? input.jira.trim() : "";
+    const key = link === "" ? undefined : (jiraKeyFrom(link) ?? undefined);
+    if (link !== "" && key === undefined) {
+      return { ok: false, error: "That is not a Jira link or key. Use a link such as https://hmcts.atlassian.net/browse/HDPI-123, or a key such as HDPI-123." };
+    }
+    const typed = typeof input.title === "string" && input.title.trim() !== "" ? input.title : undefined;
+    const body = parseLines(addScenarioGroupBody, { ...(typed === undefined ? {} : { title: typed }), ...(key === undefined ? {} : { jiraKey: key }) });
+    const wantStories = key !== undefined && input.importStories === true;
+    let title = body.title;
+    let epic: Awaited<ReturnType<typeof readEpic>> | null = null;
+    if (key !== undefined && (wantStories || title === undefined)) {
+      epic = await readEpic(jiraLookupFor(prisma, viewer.oid), key);
+      if (!epic.ok) {
+        return { ok: false, error: epic.error };
+      }
+      title ??= epic.value.summary;
+    }
+    const { id } = await addScenarioGroup(prisma, viewer.oid, projectId, { ...body, title: title as string });
+    let imported: StoriesAdded | null = null;
+    if (wantStories && epic?.ok) {
+      const counts = await addScenarios(prisma, viewer.oid, id, epic.value.stories.map(storyFromJira));
+      imported = { ...counts, truncated: epic.value.truncated === true };
+    }
+    revalidatePath(PAGES, "layout");
+    return { ok: true, id, imported };
+  });
+}
+
+/** Adds the stories of an epic that has a Jira key which the project does not have yet; it can be run again. */
+export async function importFeedbackEpicStories(input: { groupId: unknown }): Promise<ActionResult<StoriesAdded>> {
+  return await runAction<StoriesAdded>("import feedback epic stories", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const groupId = text(input.groupId);
+    const group = await scenarioGroupDetails(prisma, viewer.oid, groupId);
+    if (group.jiraKey === null) {
+      return { ok: false, error: "that epic has no Jira key to import stories from" };
+    }
+    const result = await importStories(viewer.oid, groupId, group.jiraKey);
+    revalidatePath(PAGES, "layout");
+    return result;
+  });
+}
+
+export async function renameFeedbackEpic(input: { groupId: unknown; title: unknown }): Promise<ActionResult> {
+  return await runAction("rename feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const body = parseLines(renameScenarioGroupBody, { title: input.title });
+    await renameScenarioGroup(prisma, viewer.oid, text(input.groupId), body.title);
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export async function deleteFeedbackEpic(input: { groupId: unknown }): Promise<ActionResult> {
+  return await runAction("delete feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    await deleteScenarioGroup(prisma, viewer.oid, text(input.groupId));
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export async function moveFeedbackEpic(input: { groupId: unknown; direction: unknown }): Promise<ActionResult> {
+  return await runAction("move feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    if (input.direction !== "up" && input.direction !== "down") {
+      return { ok: false, error: "direction: must be up or down" };
+    }
+    const viewer = await requireViewer();
+    await moveScenarioGroup(prisma, viewer.oid, text(input.groupId), input.direction);
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export interface FetchedStory {
+  jiraKey: string;
+  title: string;
+  story: string;
+  acceptanceCriteria: { title: string; gherkin: string }[];
+  /** The epic the story is under in Jira, to choose it in the form when the project has it. */
+  epicKey: string | null;
+}
+
+/** Reads a Jira story from a link or key as the viewer, for the form to fill in; nothing is written. */
+export async function fetchFeedbackStory(input: { projectId: unknown; jira: unknown }): Promise<ActionResult<{ story: FetchedStory }>> {
+  return await runAction<{ story: FetchedStory }>("fetch feedback story", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const project = await getProject(prisma, viewer.oid, text(input.projectId));
+    if (!canEditFeedbackScenarios(project.access)) {
+      throw new HttpError(403, "only the project's team can change its scenarios");
+    }
+    const key = typeof input.jira === "string" ? jiraKeyFrom(input.jira) : null;
+    if (key === null) {
+      return { ok: false, error: "That is not a Jira link or key. Use a link such as https://hmcts.atlassian.net/browse/HDPI-123, or a key such as HDPI-123." };
+    }
+    const issue = await readIssue(jiraLookupFor(prisma, viewer.oid), key);
+    if (!issue.ok) {
+      return { ok: false, error: issue.error };
+    }
+    const { title, story, acceptanceCriteria } = storyFromJira(issue.value);
+    return { ok: true, story: { jiraKey: key, title, story, acceptanceCriteria: acceptanceCriteria ?? [], epicKey: issue.value.parent_key } };
+  });
+}
+
+/** Adds one story to an epic, with whatever recipe, background and criteria it is given; a Jira key already in the project is refused. */
+export async function addFeedbackScenario(input: { groupId: unknown; scenario: unknown }): Promise<ActionResult> {
+  return await runAction("add feedback scenario", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const raw = typeof input.scenario === "object" && input.scenario !== null ? { ...(input.scenario as Record<string, unknown>) } : {};
+    for (const field of ["recipe", "acceptanceCriteria"]) {
+      if (typeof raw[field] === "string") {
+        raw[field] = (raw[field] as string).trim() === "" ? undefined : jsonText(raw[field], field);
+      }
+    }
+    for (const field of ["jiraKey", "linkId", "background"]) {
+      if (raw[field] === "") {
+        raw[field] = undefined;
+      }
+    }
+    if (typeof raw.jiraKey === "string") {
+      const key = jiraKeyFrom(raw.jiraKey);
+      if (key === null) {
+        return { ok: false, error: "jiraKey: that is not a Jira link or key" };
+      }
+      raw.jiraKey = key;
+    }
+    const body = parseLines(addScenarioBody, raw);
+    const { added } = await addScenarios(prisma, viewer.oid, text(input.groupId), [body]);
+    if (added === 0) {
+      return { ok: false, error: `${body.jiraKey} is already a story in this project` };
+    }
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
 /**
  * Starts a conversation that writes the project's scenarios from Jira epics and pasted stories, and records that it
  * does, which is what lets its pod push and try them. The conversation is started as any is, so it is refused the same
@@ -333,19 +576,25 @@ export async function generateFeedbackScenarios(input: {
   stories: unknown;
   linkLabel?: unknown;
   sources?: unknown;
-}): Promise<ActionResult<{ id: string }>> {
-  return await runAction<{ id: string }>("generate feedback scenarios", async () => {
+  groupId?: unknown;
+}): Promise<ActionResult<{ id: string; omitted: number }>> {
+  return await runAction<{ id: string; omitted: number }>("generate feedback scenarios", async () => {
     if (!feedbackEnabled()) {
       return OFF;
     }
     const viewer = await requireViewer();
+    const projectId = text(input.projectId);
+    const scoped = typeof input.groupId === "string" && input.groupId !== "" ? await storiesWithoutSetUp(viewer.oid, projectId, input.groupId) : null;
+    if (scoped !== null && "error" in scoped) {
+      return { ok: false, error: scoped.error };
+    }
     const body = parseLines(generateScenariosBody, {
       jiraKeys: strings(input.jiraKeys),
-      stories: typeof input.stories === "string" ? input.stories : "",
+      stories: scoped === null ? (typeof input.stories === "string" ? input.stories : "") : scoped.stories,
       ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
-      sources: strings(input.sources)
+      sources: strings(input.sources),
+      ...(scoped === null ? {} : { epic: scoped.epic })
     });
-    const projectId = text(input.projectId);
     const project = await getProject(prisma, viewer.oid, projectId);
     if (!canEditFeedbackScenarios(project.access)) {
       throw new HttpError(403, "only the project's team can write its scenarios");
@@ -378,7 +627,7 @@ export async function generateFeedbackScenarios(input: {
       return started;
     }
     revalidatePath(PAGES, "layout");
-    return { ok: true, id: started.id };
+    return { ok: true, id: started.id, omitted: scoped?.omitted ?? 0 };
   });
 }
 

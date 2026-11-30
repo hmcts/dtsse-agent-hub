@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
 import { GITHUB_OWNER_RE, GITHUB_REPO_RE, GITHUB_SITE_URL } from "./github.ts";
-import { JIRA_SITE_URL } from "./jira.ts";
+import { JIRA_SITE_URL, jiraIssueUrl } from "./jira.ts";
 
 /**
  * Searching the person's own Jira, Confluence or GitHub as them, for the document panel and the settings to pick where
@@ -14,7 +14,7 @@ import { JIRA_SITE_URL } from "./jira.ts";
  * and a Project in the owner of the repository chosen.
  */
 
-const LOOKUP_KINDS = ["jira_project", "confluence_page", "github_repo", "github_project"] as const;
+const LOOKUP_KINDS = ["jira_project", "confluence_page", "github_repo", "github_project", "jira_epic", "jira_issue"] as const;
 export type LookupKind = (typeof LOOKUP_KINDS)[number];
 
 export const MAX_LOOKUP_QUERY = 100;
@@ -30,6 +30,13 @@ export const LOOKUP_WAIT_MS = 10_000;
 export const LOOKUP_RETENTION_MS = 10 * 60_000;
 export const LOOKUP_RATE_WINDOW_MS = 60_000;
 export const LOOKUP_RATE_LIMIT = 30;
+/** How long a read of an epic and its stories waits for the pod: two twg calls that return whole descriptions. */
+export const JIRA_DETAIL_WAIT_MS = 25_000;
+export const MAX_EPIC_STORIES = 200;
+export const MAX_ISSUE_TEXT = 4000;
+export const MAX_CRITERION_TEXT = 2000;
+export const MAX_ISSUE_CRITERIA = 50;
+const MAX_ISSUE_TITLE = 200;
 
 const CONFLUENCE_SITE_URL = `${JIRA_SITE_URL}/wiki`;
 
@@ -39,11 +46,20 @@ export const JIRA_PROJECT_RE = /^[A-Z][A-Z0-9_]{1,9}$/;
  * username, which can be an email address. None has a quote or a backslash, so a key is safe inside the CQL's quotes.
  */
 export const SPACE_KEY_RE = /^(?:[A-Za-z0-9_-]{1,100}|~[A-Za-z0-9_.@-]{1,100})$/;
+export const JIRA_ISSUE_KEY_RE = /^[A-Z][A-Z0-9]+-\d+$/;
 export const NUMERIC_ID_RE = /^[0-9]{1,20}$/;
 
 /** Whether a kind is searched in GitHub, with gh, rather than in Atlassian with twg. */
 export function isGithubKind(kind: LookupKind): kind is "github_repo" | "github_project" {
   return kind === "github_repo" || kind === "github_project";
+}
+
+/**
+ * Whether a kind reads one Jira issue, or an epic and its stories, by key rather than searching: the Scenarios page
+ * fills a story in from them. The pod needs the `jira-lookups` claim for these, and they may take longer than a search.
+ */
+export function isJiraDetailKind(kind: LookupKind): kind is "jira_epic" | "jira_issue" {
+  return kind === "jira_epic" || kind === "jira_issue";
 }
 
 export function isLookupKind(value: unknown): value is LookupKind {
@@ -91,17 +107,52 @@ const githubRepoAnswer = z.strictObject({ full_name: z.string().regex(GITHUB_REP
 /** One GitHub Project, as the pod answers it: the owner and number an issue is added to it by, and its title. */
 const githubProjectAnswer = z.strictObject({ owner: z.string().regex(GITHUB_OWNER_RE), number: z.number().int().min(1).max(999_999_999), title: text(200) });
 
+const criterionAnswer = z.strictObject({ title: text(MAX_ISSUE_TITLE), gherkin: z.string().max(MAX_CRITERION_TEXT) });
+const criteriaAnswer = boundedArray(criterionAnswer, MAX_ISSUE_CRITERIA);
+
+/** A story under an epic, as the pod answers it: its description and the acceptance criteria found in it as plain text. */
+const jiraStoryAnswer = z.strictObject({
+  key: z.string().regex(JIRA_ISSUE_KEY_RE),
+  summary: text(MAX_ISSUE_TITLE),
+  description: z.string().max(MAX_ISSUE_TEXT),
+  acceptance_criteria: criteriaAnswer,
+  status: text(100).nullable()
+});
+
+/** An epic and its stories in Jira's order, `truncated` when it has more than the pod could carry. */
+const jiraEpicAnswer = z.strictObject({
+  key: z.string().regex(JIRA_ISSUE_KEY_RE),
+  summary: text(MAX_ISSUE_TITLE),
+  stories: boundedArray(jiraStoryAnswer, MAX_EPIC_STORIES),
+  truncated: z.boolean().optional()
+});
+
+const jiraIssueAnswer = z.strictObject({
+  key: z.string().regex(JIRA_ISSUE_KEY_RE),
+  summary: text(MAX_ISSUE_TITLE),
+  type: text(100),
+  description: z.string().max(MAX_ISSUE_TEXT),
+  acceptance_criteria: criteriaAnswer,
+  parent_key: z.string().regex(JIRA_ISSUE_KEY_RE).nullable(),
+  status: text(100).nullable()
+});
+
 export type JiraProjectAnswer = z.infer<typeof jiraProjectAnswer>;
+export type JiraStoryAnswer = z.infer<typeof jiraStoryAnswer>;
+export type JiraEpicAnswer = z.infer<typeof jiraEpicAnswer>;
+export type JiraIssueAnswer = z.infer<typeof jiraIssueAnswer>;
 export type ConfluencePageAnswer = z.infer<typeof confluencePageAnswer>;
 export type GithubRepoAnswer = z.infer<typeof githubRepoAnswer>;
 export type GithubProjectAnswer = z.infer<typeof githubProjectAnswer>;
-type AnyAnswer = JiraProjectAnswer[] | ConfluencePageAnswer[] | GithubRepoAnswer[] | GithubProjectAnswer[];
+type AnyAnswer = JiraProjectAnswer[] | ConfluencePageAnswer[] | GithubRepoAnswer[] | GithubProjectAnswer[] | JiraEpicAnswer[] | JiraIssueAnswer[];
 
 const ANSWERS = {
   jira_project: jiraProjectAnswer,
   confluence_page: confluencePageAnswer,
   github_repo: githubRepoAnswer,
-  github_project: githubProjectAnswer
+  github_project: githubProjectAnswer,
+  jira_epic: jiraEpicAnswer,
+  jira_issue: jiraIssueAnswer
 } as const;
 
 /** What a kind's results are called, for a refusal of the wrong ones and for the search's own words. */
@@ -109,7 +160,9 @@ export const LOOKUP_NOUNS: Record<LookupKind, { one: string; many: string; where
   jira_project: { one: "project", many: "projects", where: "Jira" },
   confluence_page: { one: "page", many: "pages", where: "Confluence" },
   github_repo: { one: "repository", many: "repositories", where: "GitHub" },
-  github_project: { one: "Project", many: "Projects", where: "GitHub" }
+  github_project: { one: "Project", many: "Projects", where: "GitHub" },
+  jira_epic: { one: "epic", many: "epics", where: "Jira" },
+  jira_issue: { one: "issue", many: "issues", where: "Jira" }
 };
 
 /** The pod's answer to one lookup: what it found, or why it found nothing. */
@@ -160,7 +213,15 @@ export interface GithubProjectResult {
   title: string;
 }
 
-export type LookupResult = JiraProjectResult | ConfluencePageResult | GithubRepoResult | GithubProjectResult;
+export interface JiraEpicResult extends JiraEpicAnswer {
+  url: string;
+}
+
+export interface JiraIssueResult extends JiraIssueAnswer {
+  url: string;
+}
+
+export type LookupResult = JiraProjectResult | ConfluencePageResult | GithubRepoResult | GithubProjectResult | JiraEpicResult | JiraIssueResult;
 
 function jiraProjectUrl(key: string): string {
   return `${JIRA_SITE_URL}/browse/${encodeURIComponent(key)}`;
@@ -185,6 +246,10 @@ export function lookupResults(kind: LookupKind, stored: unknown): LookupResult[]
       return (results as GithubRepoAnswer[]).map((repo) => ({ ...repo, url: `${GITHUB_SITE_URL}/${repo.full_name}` }));
     case "github_project":
       return results as GithubProjectAnswer[];
+    case "jira_epic":
+      return (results as JiraEpicAnswer[]).map((epic) => ({ ...epic, url: jiraIssueUrl(epic.key) }));
+    case "jira_issue":
+      return (results as JiraIssueAnswer[]).map((issue) => ({ ...issue, url: jiraIssueUrl(issue.key) }));
   }
 }
 

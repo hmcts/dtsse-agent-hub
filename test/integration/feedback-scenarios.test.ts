@@ -1,6 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { HttpError } from "../../src/agent-api/http.ts";
-import { deleteScenario, listScenarioGroups, listScenariosForLink, moveScenario, replaceScenarios, updateScenario } from "../../src/feedback/scenario-store.ts";
+import { scenarioForTest } from "../../src/feedback/scenario-run-store.ts";
+import {
+  addScenarioGroup,
+  addScenarios,
+  deleteScenario,
+  deleteScenarioGroup,
+  listScenarioGroups,
+  listScenariosForLink,
+  moveScenario,
+  moveScenarioGroup,
+  renameScenarioGroup,
+  replaceScenarios,
+  scenarioGroupDetails,
+  updateScenario
+} from "../../src/feedback/scenario-store.ts";
 import { scenarioImportBody } from "../../src/feedback/schemas.ts";
 import { archiveProject, createProject, revokeLink } from "../../src/feedback/store.ts";
 import { createThread } from "../../src/feedback/thread-store.ts";
@@ -199,5 +213,148 @@ describe("scenarios", () => {
     await deleteScenario(prisma, ALICE.oid, id);
 
     expect((await prisma.feedbackThread.findUniqueOrThrow({ where: { id: thread.id } })).scenarioId).toBeNull();
+  });
+});
+
+describe("epics and stories added on the page", () => {
+  it("should add epics in order, rename, move and delete them with their stories, for the team only", async () => {
+    const project = await setUp();
+    const one = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "One", jiraKey: "HDPI-1" });
+    const two = await addScenarioGroup(prisma, BOB.oid, project.id, { title: "Two" });
+    await addScenarios(prisma, ALICE.oid, one.id, [{ title: "S", story: "story" }]);
+    await renameScenarioGroup(prisma, ALICE.oid, two.id, "Second");
+
+    expect(await moveScenarioGroup(prisma, ALICE.oid, two.id, "up")).toBe(true);
+    expect(await moveScenarioGroup(prisma, ALICE.oid, two.id, "up")).toBe(false);
+    expect((await listScenarioGroups(prisma, ALICE.oid, project.id)).map((group) => [group.title, group.jiraKey])).toEqual([
+      ["Second", null],
+      ["One", "HDPI-1"]
+    ]);
+    expect(await scenarioGroupDetails(prisma, ALICE.oid, one.id)).toEqual({ projectId: project.id, title: "One", jiraKey: "HDPI-1" });
+    expect(await status(deleteScenarioGroup(prisma, CAROL.oid, one.id))).toBe(404);
+
+    await deleteScenarioGroup(prisma, ALICE.oid, one.id);
+
+    expect((await listScenarioGroups(prisma, ALICE.oid, project.id)).map((group) => group.title)).toEqual(["Second"]);
+    expect(await prisma.feedbackScenario.count()).toBe(0);
+    expect(await status(renameScenarioGroup(prisma, ALICE.oid, one.id, "Gone"))).toBe(404);
+    expect(await status(moveScenarioGroup(prisma, ALICE.oid, "not-a-uuid", "up"))).toBe(404);
+  });
+
+  it("should add stories after the epic's others on the first live link, with no recipe, and skip a Jira key the project has", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
+    const other = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Other" });
+
+    expect(
+      await addScenarios(prisma, ALICE.oid, epic.id, [
+        { title: "A", jiraKey: "HDPI-2", story: "a", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] },
+        { title: "A again", jiraKey: "HDPI-2", story: "a" },
+        { title: "B", story: "b", linkId: project.links[1]?.id }
+      ])
+    ).toEqual({ added: 2, skipped: 1 });
+    expect(await addScenarios(prisma, ALICE.oid, other.id, [{ title: "A elsewhere", jiraKey: "HDPI-2", story: "a" }])).toEqual({ added: 0, skipped: 1 });
+
+    const [group] = await listScenarioGroups(prisma, ALICE.oid, project.id);
+    expect(group?.scenarios.map((s) => [s.title, s.position, s.linkLabel, s.recipe, s.startPath])).toEqual([
+      ["A", 0, "Version 1", null, null],
+      ["B", 1, "Version 2", null, null]
+    ]);
+    expect(group?.scenarios[0]?.acceptanceCriteria).toEqual([{ title: "AC1", gherkin: "Given x" }]);
+
+    await addScenarios(prisma, ALICE.oid, epic.id, [{ title: "C", story: "c" }]);
+    expect(((await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios ?? []).map((s) => s.position)).toEqual([0, 1, 2]);
+  });
+
+  it("should refuse a link that is not a live link of the project, and a project with no live link", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic" });
+    await revokeLink(prisma, ALICE.oid, project.id, project.links[1]?.id as string);
+
+    expect(await status(addScenarios(prisma, ALICE.oid, epic.id, [{ title: "A", story: "a", linkId: project.links[1]?.id }]))).toBe(400);
+    await revokeLink(prisma, ALICE.oid, project.id, project.links[0]?.id as string);
+    expect(await status(addScenarios(prisma, ALICE.oid, epic.id, [{ title: "A", story: "a" }]))).toBe(400);
+    expect(await prisma.feedbackScenario.count()).toBe(0);
+  });
+
+  it("should refuse an archived project, and a person off the team", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic" });
+
+    expect(await status(addScenarioGroup(prisma, CAROL.oid, project.id, { title: "X" }))).toBe(404);
+    expect(await status(addScenarios(prisma, CAROL.oid, epic.id, [{ title: "A", story: "a" }]))).toBe(404);
+    await archiveProject(prisma, ALICE.oid, project.id);
+    expect(await status(addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Y" }))).toBe(409);
+    expect(await status(addScenarios(prisma, ALICE.oid, epic.id, [{ title: "A", story: "a" }]))).toBe(409);
+  });
+
+  it("should not try a story with no set-up", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic" });
+    await addScenarios(prisma, ALICE.oid, epic.id, [{ title: "A", story: "a" }]);
+    const [group] = await listScenarioGroups(prisma, ALICE.oid, project.id);
+    const id = group?.scenarios[0]?.id as string;
+
+    expect(await status(scenarioForTest(prisma, ALICE.oid, id))).toBe(409);
+  });
+});
+
+describe("importing without deleting", () => {
+  it("should fill in the recipe of a story that has none, matched by Jira key, and keep every other scenario and its place", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
+    await addScenarios(prisma, ALICE.oid, epic.id, [
+      { title: "A", jiraKey: "HDPI-2", story: "a" },
+      { title: "B", jiraKey: "HDPI-3", story: "b" }
+    ]);
+    const before = (await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios ?? [];
+
+    const push = scenarioImportBody.parse({
+      groups: [{ title: "Epic", jiraKey: "HDPI-1", scenarios: [{ title: "A", jiraKey: "HDPI-2", story: "a", recipe: RECIPE }] }]
+    });
+    expect(await replaceScenarios(prisma, ALICE.oid, project.id, push, { prune: false })).toEqual({ groups: 1, scenarios: 1 });
+
+    const after = (await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios ?? [];
+    expect(after.map((s) => [s.id, s.title, s.position, s.recipe === null])).toEqual([
+      [before[0]?.id, "A", 0, false],
+      [before[1]?.id, "B", 1, true]
+    ]);
+  });
+
+  it("should add what is new after what is there, and keep a recipe an import without one leaves out, even when pruning", async () => {
+    const project = await setUp();
+    await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A"));
+    await replaceScenarios(
+      prisma,
+      ALICE.oid,
+      project.id,
+      scenarioImportBody.parse({
+        groups: [
+          { title: "Epic one", jiraKey: "HDPI-1", scenarios: [{ title: "N", story: "n" }] },
+          { title: "New epic", scenarios: [] }
+        ]
+      }),
+      { prune: false }
+    );
+
+    const groups = await listScenarioGroups(prisma, ALICE.oid, project.id);
+    expect(groups.map((group) => [group.title, group.position])).toEqual([
+      ["Epic one", 0],
+      ["Epic two", 1],
+      ["New epic", 2]
+    ]);
+    expect(groups[0]?.scenarios.map((s) => [s.title, s.position, s.recipe === null])).toEqual([
+      ["A", 0, false],
+      ["N", 1, true]
+    ]);
+
+    await replaceScenarios(
+      prisma,
+      ALICE.oid,
+      project.id,
+      scenarioImportBody.parse({ groups: [{ title: "Epic one", jiraKey: "HDPI-1", scenarios: [{ title: "A", story: "a2" }] }] })
+    );
+    const [kept] = await listScenarioGroups(prisma, ALICE.oid, project.id);
+    expect(kept?.scenarios.map((s) => [s.title, s.story, s.recipe === null])).toEqual([["A", "a2", false]]);
   });
 });

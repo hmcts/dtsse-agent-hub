@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { MAX_RECORDING_MS, MAX_SEGMENT_BYTES } from "./limits.ts";
 import {
+  addScenarioBody,
+  addScenarioGroupBody,
   completeFeedbackRecordingBody,
   createFeedbackProjectBody,
   createFeedbackThreadBody,
@@ -13,6 +15,7 @@ import {
   MAX_PAGE_TITLE,
   pagePath,
   patchFeedbackThreadBody,
+  renameScenarioGroupBody,
   scenarioImportBody,
   scenarioRecipe,
   startFeedbackRecordingBody,
@@ -417,5 +420,57 @@ describe("issueLines", () => {
   it("should leave out the place when the issue is the whole body", () => {
     const result = scenarioImportBody.safeParse("nope");
     expect(issueLines(result.error as NonNullable<typeof result.error>)).toEqual(["Invalid input: expected object, received string"]);
+  });
+});
+
+describe("scenarioImportBody without a recipe", () => {
+  it("should take a story with no recipe as one with no set-up", () => {
+    const parsed = scenarioImportBody.parse({ groups: [{ title: "Epic", scenarios: [{ title: "Bare", story: "As a clerk" }] }] });
+
+    expect(parsed.groups[0]?.scenarios[0]?.recipe).toBeNull();
+  });
+
+  it("should still refuse a recipe that is not valid", () => {
+    expect(scenarioImportBody.safeParse({ groups: [{ title: "Epic", scenarios: [{ title: "Bad", story: "s", recipe: { steps: [] } }] }] }).success).toBe(false);
+  });
+});
+
+describe("addScenarioGroupBody", () => {
+  it("should take a title, a Jira key, or both, and need one of them", () => {
+    expect(addScenarioGroupBody.parse({ title: " Claims " })).toEqual({ title: "Claims" });
+    expect(addScenarioGroupBody.parse({ jiraKey: "HDPI-1" })).toEqual({ jiraKey: "HDPI-1" });
+    expect(addScenarioGroupBody.parse({ title: "Claims", jiraKey: "HDPI-1" })).toEqual({ title: "Claims", jiraKey: "HDPI-1" });
+    expect(addScenarioGroupBody.safeParse({}).success).toBe(false);
+    expect(addScenarioGroupBody.safeParse({ jiraKey: "nope" }).success).toBe(false);
+  });
+
+  it("should name the epic's title in a rename and refuse an empty one", () => {
+    expect(renameScenarioGroupBody.parse({ title: " Claims " })).toEqual({ title: "Claims" });
+    expect(renameScenarioGroupBody.safeParse({ title: " " }).success).toBe(false);
+  });
+});
+
+describe("addScenarioBody", () => {
+  it("should take a story with only a title and its text", () => {
+    expect(addScenarioBody.parse({ title: "Start", story: "As a landlord" })).toEqual({ title: "Start", story: "As a landlord" });
+  });
+
+  it("should take a Jira key, a link, background, criteria and a recipe, and refuse a bad one of each", () => {
+    const recipe = { steps: [{ label: "Open", browser: [{ goto: "/" }] }], start: "/begin" };
+    const full = {
+      title: "Start",
+      jiraKey: "HDPI-2",
+      linkId: "0f8a6a1e-0000-4000-8000-000000000001",
+      story: "s",
+      background: "b",
+      acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }],
+      recipe
+    };
+
+    expect(addScenarioBody.parse(full)).toEqual(full);
+    expect(addScenarioBody.safeParse({ ...full, linkId: "nope" }).success).toBe(false);
+    expect(addScenarioBody.safeParse({ ...full, jiraKey: "nope" }).success).toBe(false);
+    expect(addScenarioBody.safeParse({ ...full, story: "" }).success).toBe(false);
+    expect(addScenarioBody.safeParse({ ...full, recipe: {} }).success).toBe(false);
   });
 });

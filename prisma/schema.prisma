@@ -1478,8 +1478,8 @@ model FeedbackScenario {
   background         String    @default("")
   /// [{title, gherkin}], checked by src/feedback/schemas.ts.
   acceptanceCriteria Json      @map("acceptance_criteria")
-  /// The declarative set-up, checked by src/feedback/schemas.ts.
-  recipe             Json
+  /// The declarative set-up, checked by src/feedback/schemas.ts; null for a story that has none yet.
+  recipe             Json?
   position           Int
   lastRunStatus      String?   @map("last_run_status")
   lastRunAt          DateTime? @map("last_run_at") @db.Timestamptz(6)

@@ -103,11 +103,17 @@ export function ScenarioPanel({
             </>
           ) : null}
         </div>
+        {scenario.hasSetUp ? null : (
+          <p id="scenario-no-set-up" className="text-[13px] text-asst-muted">
+            This story has no set-up yet
+          </p>
+        )}
         <div>
           <button
             type="button"
             onClick={onStart}
-            disabled={state.phase === "running"}
+            aria-describedby={scenario.hasSetUp ? undefined : "scenario-no-set-up"}
+            disabled={state.phase === "running" || !scenario.hasSetUp}
             className="rounded-lg bg-asst-accent px-4 py-1.5 text-sm font-semibold text-asst-ink hover:bg-asst-accent-hover disabled:cursor-not-allowed disabled:bg-asst-field disabled:text-asst-faint"
           >
             {here.phase === "failed" ? "Try again" : running ? "Setting up…" : "Start"}

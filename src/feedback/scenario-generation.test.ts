@@ -13,7 +13,7 @@ import {
 const NOW = new Date("2026-11-30T10:00:00.000Z");
 
 function input(over: Partial<GenerateScenariosInput> = {}): GenerateScenariosInput {
-  return { jiraKeys: [], stories: "", linkLabel: null, sources: [], ...over };
+  return { jiraKeys: [], stories: "", linkLabel: null, sources: [], epic: null, ...over };
 }
 
 function request(over: Partial<Parameters<typeof generationRequest>[0]> = {}) {
@@ -61,7 +61,8 @@ describe("generateScenariosBody", () => {
       jiraKeys: ["HDPI-1"],
       stories: "Feature",
       linkLabel: null,
-      sources: []
+      sources: [],
+      epic: null
     });
   });
 });
@@ -159,5 +160,27 @@ describe("generationRequest", () => {
     const made = request({ input: input({ stories: "x".repeat(MAX_STORIES) }) });
 
     expect("error" in made).toBe(false);
+  });
+
+  it("should scope the request to an epic's stories and say a push fills the existing ones in, when given an epic", () => {
+    const body = bodyOf({ input: input({ stories: "### A story (HDPI-2)\n\nAs a landlord", epic: { title: "Claims", jiraKey: "HDPI-1" } }) });
+
+    expect(body).toContain('under the epic "Claims", Jira key HDPI-1');
+    expect(body).toContain("Do not add or remove stories");
+    expect(body).toContain("### A story (HDPI-2)");
+    expect(body).not.toContain("Stories I have pasted");
+    expect(body).toContain("nothing is deleted");
+  });
+
+  it("should list the epic's key with the keys a generation was started from", () => {
+    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: "HDPI-1" } })).jiraKeys).toEqual(["HDPI-1"]);
+    expect(inputsOf(input({ jiraKeys: ["HDPI-1"], epic: { title: "Claims", jiraKey: "HDPI-1" } })).jiraKeys).toEqual(["HDPI-1"]);
+    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: null } })).jiraKeys).toEqual([]);
+  });
+
+  it("should take an epic without a key in the request body", () => {
+    const parsed = generateScenariosBody.parse({ stories: "s", epic: { title: "Claims" } });
+
+    expect(parsed.epic).toEqual({ title: "Claims", jiraKey: null });
   });
 });
