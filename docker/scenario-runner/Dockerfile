@@ -10,19 +10,18 @@ USER hmcts
 WORKDIR /app
 
 COPY --chown=hmcts:hmcts package.json yarn.lock .yarnrc.yml ./
-COPY --chown=hmcts:hmcts .yarn ./.yarn
 # Yarn builds the project graph from the lockfile and needs every workspace manifest present.
 COPY --chown=hmcts:hmcts packages/agent-hub/package.json ./packages/agent-hub/
 COPY --chown=hmcts:hmcts packages/bulk-scan-spec/package.json ./packages/bulk-scan-spec/
 COPY --chown=hmcts:hmcts packages/scenario-runner/package.json ./packages/scenario-runner/
-RUN yarn install --immutable
+RUN yarn install --immutable --mode=skip-build
 
 COPY --chown=hmcts:hmcts tsconfig.json ./
 COPY --chown=hmcts:hmcts packages/scenario-runner/tsconfig.json packages/scenario-runner/tsconfig.build.json ./packages/scenario-runner/
 COPY --chown=hmcts:hmcts packages/scenario-runner/src ./packages/scenario-runner/src
 RUN yarn workspace @hmcts-cft/scenario-runner run build
 # Its dependencies are plain JavaScript, so what is installed here runs unchanged on the runtime image.
-RUN yarn workspaces focus @hmcts-cft/scenario-runner --production
+RUN YARN_ENABLE_SCRIPTS=false yarn workspaces focus @hmcts-cft/scenario-runner --production
 
 # The tag is the installed playwright-core's version (yarn.lock): the image carries the browser build that release
 # drives, and nothing else will launch.
