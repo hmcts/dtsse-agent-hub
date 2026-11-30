@@ -3,6 +3,9 @@ nodejs:
   image: ${IMAGE_NAME}
   ingressHost: ${SERVICE_FQDN}
   additionalIngressHosts: []
+  secrets:
+    SCENARIO_RUNNER_TOKEN:
+      disabled: true
   environment:
     AUTH_DISABLED: "true"
     VIRTUAL_AGENTS_ENABLED: "false"
