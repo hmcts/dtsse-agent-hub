@@ -8,7 +8,8 @@ function tile(name: string): string {
   return TILES[Math.abs(hash) % TILES.length] ?? TILES[0]!;
 }
 
-function initials(name: string): string {
+/** Up to two letters for a name, or "?" for a blank one. */
+export function initials(name: string): string {
   const words = name
     .replace(/^@/, "")
     .split(/[\s\-_.]+/)

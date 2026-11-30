@@ -153,7 +153,7 @@ export function MentionInput({
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
         onKeyDown={onKeyDown}
-        className="w-full resize-y rounded-lg border border-asst-strong bg-asst-field px-2.5 py-1.5 text-sm text-asst-text outline-hidden focus:border-asst-accent-line disabled:opacity-60"
+        className="block w-full resize-y rounded-lg border border-asst-strong bg-asst-field px-2.5 py-1.5 text-sm leading-5 text-asst-text outline-hidden placeholder:text-asst-faint focus:border-asst-accent focus:ring-1 focus:ring-asst-accent disabled:opacity-60"
       />
       <div
         id={listId}

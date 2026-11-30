@@ -1,38 +1,24 @@
 import Link from "next/link";
+import { Badge, button } from "@/components/feedback/shellLook";
 import type { FeedbackRecordingStatus } from "@/feedback/recording-store";
 import { durationText } from "@/feedback/team-views";
 
+export { Badge };
+
 /**
- * What the team's feedback pages share and can render on the server: the button and field styles, the share address,
- * the status badge and the date and count wording.
+ * What the team's feedback pages share and can render on the server: the button styles and status badge, which are the
+ * review page's too (`shellLook`), the field style, the share address, and the date and count wording.
  */
 
-export const PRIMARY =
-  "inline-flex items-center rounded-[10px] bg-asst-accent px-3.5 py-2 text-[13px] font-semibold text-asst-ink hover:bg-asst-accent-hover disabled:cursor-not-allowed disabled:opacity-50";
-export const SECONDARY =
-  "inline-flex items-center rounded-[10px] border border-asst-line px-3.5 py-2 text-[13px] font-medium text-asst-text hover:bg-asst-hover disabled:cursor-not-allowed disabled:opacity-50";
-export const DANGER =
-  "inline-flex items-center rounded-[10px] border border-asst-error px-3.5 py-2 text-[13px] font-medium text-asst-error hover:bg-asst-hover disabled:cursor-not-allowed disabled:opacity-50";
+export const PRIMARY = button("primary", "lg");
+export const SECONDARY = button("secondary", "lg");
+export const DANGER = button("danger", "lg");
 export const FIELD = "rounded-lg border border-asst-strong bg-asst-field px-2.5 py-1.5 text-[13px] text-asst-text outline-hidden focus:border-asst-accent-line";
 export const LINK = "text-asst-accent underline hover:text-asst-accent-hover";
 
 /** Where a reviewer opens a link: the hub's review shell, which frames the prototype. */
 export function reviewPath(token: string, pagePath?: string): string {
   return pagePath === undefined ? `/review/${token}` : `/review/${token}?path=${encodeURIComponent(pagePath)}`;
-}
-
-const STATUS_STYLE: Record<string, string> = {
-  open: "border-asst-accent-line text-asst-accent",
-  resolved: "border-asst-line text-asst-muted",
-  detached: "border-asst-warn text-asst-warn",
-  recording: "border-asst-warn text-asst-warn",
-  ready: "border-asst-line text-asst-muted",
-  failed: "border-asst-error text-asst-error",
-  passed: "border-asst-ok text-asst-ok"
-};
-
-export function Badge({ status, children }: Readonly<{ status: string; children?: React.ReactNode }>) {
-  return <span className={`inline-flex rounded-full border px-2 py-px text-[11px] font-medium ${STATUS_STYLE[status] ?? ""}`}>{children ?? status}</span>;
 }
 
 const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
