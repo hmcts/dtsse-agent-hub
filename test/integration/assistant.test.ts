@@ -2515,6 +2515,31 @@ describe("atlassian lookups", () => {
     expect(await jsonOf(await ask({ kind: "jira_project", query: "vibe" }))).toEqual({ status: "waking" });
   });
 
+  it("should say a pod that claims only lookups cannot read a Jira epic, and send the read to one that claims jira-lookups", async () => {
+    await answeringAssistant(["lookups"]);
+
+    expect(await askLookup(prisma, { viewerOid: ALICE.oid, kind: "jira_epic", query: "HDPI-1", space: null, signIn: false })).toEqual({
+      answer: { status: "unsupported" }
+    });
+    expect(await prisma.assistantLookup.count()).toBe(0);
+  });
+
+  it("should record a read of a Jira issue for a pod that claims jira-lookups", async () => {
+    const { id } = await answeringAssistant(["lookups", "jira-lookups"]);
+
+    const asked = await askLookup(prisma, { viewerOid: ALICE.oid, kind: "jira_issue", query: "HDPI-2", space: null, signIn: false });
+
+    expect(asked).toEqual({ lookupId: expect.any(String), virtualAgentId: id });
+    expect(await prisma.assistantLookup.findMany({ select: { kind: true, query: true } })).toEqual([{ kind: "jira_issue", query: "HDPI-2" }]);
+  });
+
+  it("should refuse a read of a Jira epic from the browser's search route, which only searches", async () => {
+    await answeringAssistant(["lookups", "jira-lookups"]);
+
+    expect((await ask({ kind: "jira_epic", query: "HDPI-1" })).status).toBe(400);
+    expect(await prisma.assistantLookup.count()).toBe(0);
+  });
+
   it("should answer a query too short to search, or a bad request, without asking the pod", async () => {
     await answeringAssistant();
 

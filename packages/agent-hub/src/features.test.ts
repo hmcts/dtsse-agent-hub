@@ -19,7 +19,7 @@ describe("CLIENT_FEATURES", () => {
   // an assertion below, which the per-name list cannot, and which is how this file came to claim a standard it did
   // not meet.
   it("should hold every feature this build claims, so a name dropped in a merge fails here", () => {
-    expect(CLIENT_FEATURES).toHaveLength(17);
+    expect(CLIENT_FEATURES).toHaveLength(18);
   });
 
   /**
@@ -37,6 +37,7 @@ describe("CLIENT_FEATURES", () => {
    * what is withheld is a reassurance: the Assistant section's model choice tells the person their choice waits for the next start,
    * which is wrong for a pod running this build.
    * `github-lookups` is misdiagnosed as `lookups` is, for the GitHub repository and Project searches alone.
+   * `jira-lookups` is misdiagnosed as `lookups` is, for the reads of one Jira epic or issue the Scenarios page makes.
    * `deck-build` is misdiagnosed the same way: the slides panel says the assistant needs an update to build an older
    * version's .pptx.
    * `docmosis-library` is too: the template library says the assistant needs an update, and never lists a template.
@@ -55,6 +56,7 @@ describe("CLIENT_FEATURES", () => {
     "github-lookups",
     "item-templates",
     "items",
+    "jira-lookups",
     "lookups",
     "memory-anon",
     "model-alias",

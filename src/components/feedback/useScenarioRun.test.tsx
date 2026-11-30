@@ -7,7 +7,15 @@ import type { ReviewerScenario, ScenarioRunView } from "@/feedback/reviewer-run-
 import { ReviewRequestFailed } from "./reviewClient";
 import { useScenarioRun } from "./useScenarioRun";
 
-const SCENARIO: ReviewerScenario = { id: "s1", title: "Start a claim", jiraKey: null, story: "As a landlord", background: "", acceptanceCriteria: [] };
+const SCENARIO: ReviewerScenario = {
+  id: "s1",
+  title: "Start a claim",
+  jiraKey: null,
+  story: "As a landlord",
+  background: "",
+  acceptanceCriteria: [],
+  hasSetUp: true
+};
 
 function run(status: ScenarioRunView["status"], more: Partial<ScenarioRunView> = {}): ScenarioRunView {
   return { id: "r1", scenarioId: "s1", status, steps: [], stepCount: 3, error: null, ...more };

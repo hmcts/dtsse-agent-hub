@@ -64,7 +64,8 @@ const SCENARIO = {
   jiraKey: "HDPI-1",
   story: "As a landlord I want to start a claim.",
   background: "",
-  acceptanceCriteria: [{ title: "AC1", gherkin: "Given a start page" }]
+  acceptanceCriteria: [{ title: "AC1", gherkin: "Given a start page" }],
+  hasSetUp: true
 };
 const GROUPS = [{ id: "g1", title: "Make a claim", jiraKey: null, scenarios: [SCENARIO] }];
 
@@ -716,12 +717,24 @@ describe("ReviewShell's refusals and dialogs", () => {
       expect(screen.queryByRole("button", { name: "Scenarios" })).toBeNull();
     });
 
-    it("should show no scenarios when they cannot be read", async () => {
+    it("should show an epic with no stories as empty, and nothing to start", async () => {
       groups = [{ id: "g2", title: "Empty", jiraKey: null, scenarios: [] }];
       shell();
       await settle();
 
-      expect(screen.queryByRole("navigation", { name: "Scenarios" })).toBeNull();
+      expect(screen.getByRole("navigation", { name: "Scenarios" })).toBeTruthy();
+      expect(screen.getByText("No stories yet")).toBeTruthy();
+    });
+
+    it("should open a story with no set-up and not offer to start it", async () => {
+      groups = [{ id: "g1", title: "Make a claim", jiraKey: null, scenarios: [{ ...SCENARIO, hasSetUp: false }] }];
+      shell();
+      await settle();
+
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+
+      expect(screen.getAllByText("This story has no set-up yet").length).toBeGreaterThan(0);
+      expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it("should list the link's scenarios and collapse the list from the bar", async () => {

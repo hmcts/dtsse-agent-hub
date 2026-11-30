@@ -3,16 +3,24 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
+import type { StoriesAdded } from "@/app/_actions/feedback";
+import { jiraIssueUrl } from "@/assistant/jira";
+import { scenarioImportJson } from "@/feedback/scenario-export";
 import type { ScenarioGroupView, ScenarioView } from "@/feedback/scenario-store";
 import type { ScenarioTestResult } from "@/feedback/scenario-test";
 import type { ActionResult } from "@/web/action";
 import type { FeedbackScenariosPageData } from "@/web/feedback-data";
 import { Badge, DANGER, FIELD, LINK, PRIMARY, plural, SECONDARY, when } from "./look";
 import { call } from "./parts";
+import { AddEpicForm, AddStoryForm, importedText, Message, type ScenarioFormActions } from "./ScenarioForms";
 import { draftError, draftInput, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
 
 /** What the scenarios page does, each handed down from the server so this stays a client component of one page. */
-export interface ScenarioActions {
+export interface ScenarioActions extends ScenarioFormActions {
+  importStories: (input: { groupId: unknown }) => Promise<ActionResult<StoriesAdded>>;
+  renameEpic: (input: { groupId: unknown; title: unknown }) => Promise<ActionResult>;
+  removeEpic: (input: { groupId: unknown }) => Promise<ActionResult>;
+  moveEpic: (input: { groupId: unknown; direction: unknown }) => Promise<ActionResult>;
   import: (input: { projectId: unknown; json: unknown }) => Promise<ActionResult<{ groups: number; scenarios: number }>>;
   update: (input: { scenarioId: unknown; patch: unknown }) => Promise<ActionResult>;
   remove: (input: { scenarioId: unknown }) => Promise<ActionResult>;
@@ -26,7 +34,8 @@ export interface ScenarioActions {
     stories: unknown;
     linkLabel?: unknown;
     sources?: unknown;
-  }) => Promise<ActionResult<{ id: string }>>;
+    groupId?: unknown;
+  }) => Promise<ActionResult<{ id: string; omitted: number }>>;
 }
 
 const EXAMPLE = `{
@@ -48,48 +57,301 @@ const EXAMPLE = `{
   ]
 }`;
 
-/** The team's scenarios: the groups and what each holds, a place to import a file of them, and an editor for each. */
+/**
+ * The team's scenarios: the epics and the stories in each, forms to add either, and what the Assistant writes set-ups
+ * with. Importing and exporting the whole set as JSON is kept under Advanced.
+ */
 export function ScenariosView({ data, actions }: Readonly<{ data: FeedbackScenariosPageData; actions: ScenarioActions }>) {
   const { project, groups } = data;
   const editable = project.archivedAt === null;
+  const liveLinks = project.links.filter((link) => link.revokedAt === null).map((link) => ({ id: link.id, label: link.label }));
   return (
     <div className="flex flex-col gap-6">
-      {groups.length === 0 ? (
-        <p className="text-[13px] text-asst-muted">No scenarios yet. Import a file of them below.</p>
-      ) : (
-        groups.map((group) => <Group key={group.id} group={group} actions={actions} editable={editable} />)
+      {editable ? <AddEpicForm projectId={project.id} first={groups.length === 0} actions={actions} /> : null}
+      {groups.length === 0 && !editable ? <p className="text-[13px] text-asst-muted">No scenarios were written for this project.</p> : null}
+      {groups.length === 0 ? null : (
+        <section aria-labelledby="epics-heading" className="flex flex-col gap-3">
+          <h2 id="epics-heading" className="text-[15px] font-semibold">
+            Epics
+          </h2>
+          {groups.map((group, index) => (
+            <Epic
+              key={group.id}
+              projectId={project.id}
+              group={group}
+              actions={actions}
+              editable={editable}
+              first={index === 0}
+              last={index === groups.length - 1}
+              canGenerate={liveLinks.length > 0}
+            />
+          ))}
+        </section>
       )}
-      {editable ? <Secrets projectId={project.id} names={data.secretNames} actions={actions} /> : null}
-      {editable ? (
-        <Generate projectId={project.id} links={project.links.filter((link) => link.revokedAt === null).map((link) => link.label)} actions={actions} />
-      ) : null}
+      {editable && groups.length > 0 ? <AddStoryForm projectId={project.id} groups={groups} links={liveLinks} actions={actions} /> : null}
+      {editable && groups.length > 0 ? <Secrets projectId={project.id} names={data.secretNames} actions={actions} /> : null}
       <Generations generations={data.generations} />
-      {editable ? <Import projectId={project.id} actions={actions} replaces={groups.length > 0} /> : null}
+      <details className="rounded-xl border border-asst-line px-4 py-3">
+        <summary className="cursor-pointer text-[14px] font-medium">Advanced: import or export JSON</summary>
+        <div className="mt-3 flex flex-col gap-6">
+          {editable ? <Import projectId={project.id} actions={actions} replaces={groups.length > 0} /> : null}
+          <Export json={JSON.stringify(scenarioImportJson(groups, liveLinks), null, 2)} />
+          {editable && groups.length === 0 ? <Secrets projectId={project.id} names={data.secretNames} actions={actions} /> : null}
+          {editable ? <Generate projectId={project.id} links={liveLinks.map((link) => link.label)} actions={actions} /> : null}
+        </div>
+      </details>
     </div>
   );
 }
 
-function Group({ group, actions, editable }: Readonly<{ group: ScenarioGroupView; actions: ScenarioActions; editable: boolean }>) {
+function Export({ json }: Readonly<{ json: string }>) {
+  const id = useId();
   return (
-    <section aria-labelledby={`group-${group.id}`} className="flex flex-col gap-2">
-      <h2 id={`group-${group.id}`} className="flex flex-wrap items-baseline gap-2 text-[15px] font-semibold">
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="text-[15px] font-semibold">
+        Export as JSON
+      </label>
+      <textarea id={id} readOnly value={json} rows={8} spellCheck={false} className={`${FIELD} font-mono`} />
+    </div>
+  );
+}
+
+/** The buttons that move an epic up or down the project, each off where there is nowhere to go. */
+function MoveEpic({
+  title,
+  busy,
+  first,
+  last,
+  onMove
+}: Readonly<{ title: string; busy: boolean; first: boolean; last: boolean; onMove: (direction: "up" | "down") => void }>) {
+  return (
+    <>
+      <button type="button" className={SECONDARY} disabled={busy || first} aria-label={`Move ${title} up`} onClick={() => onMove("up")}>
+        Move up
+      </button>
+      <button type="button" className={SECONDARY} disabled={busy || last} aria-label={`Move ${title} down`} onClick={() => onMove("down")}>
+        Move down
+      </button>
+    </>
+  );
+}
+
+/** One epic as a disclosure: its name and Jira key, what can be done with it, and its stories. */
+function Epic({
+  projectId,
+  group,
+  actions,
+  editable,
+  first,
+  last,
+  canGenerate
+}: Readonly<{
+  projectId: string;
+  group: ScenarioGroupView;
+  actions: ScenarioActions;
+  editable: boolean;
+  first: boolean;
+  last: boolean;
+  canGenerate: boolean;
+}>) {
+  const router = useRouter();
+  const ids = useId();
+  const [renaming, setRenaming] = useState(false);
+  const [title, setTitle] = useState(group.title);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState<"import" | "generate" | "other" | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const unsetUp = group.scenarios.filter((scenario) => scenario.recipe === null).length;
+
+  async function run<T extends object>(
+    kind: "import" | "generate" | "other",
+    work: () => Promise<ActionResult<T>>,
+    done?: (result: T) => string
+  ): Promise<ActionResult<T>> {
+    setBusy(kind);
+    setMessage(null);
+    const result = await call(work);
+    setBusy(null);
+    setConfirming(false);
+    if (result.ok) {
+      setMessage(done === undefined ? null : { ok: true, text: done(result) });
+      router.refresh();
+    } else {
+      setMessage({ ok: false, text: result.error });
+    }
+    return result;
+  }
+
+  async function generate(): Promise<void> {
+    setBusy("generate");
+    setMessage(null);
+    const result = await call(() => actions.generate({ projectId, jiraKeys: [], stories: "", groupId: group.id }));
+    if (result.ok && result.omitted === 0) {
+      router.push(`/assistant/${result.id}`);
+      return;
+    }
+    setBusy(null);
+    if (result.ok) {
+      setOpened(result.id);
+      setMessage({
+        ok: true,
+        text: `${plural(result.omitted, "story", "stories")} did not fit in this message and were left out. Run it again after this one.`
+      });
+    } else {
+      setMessage({ ok: false, text: result.error });
+    }
+  }
+
+  return (
+    <details open className="rounded-xl border border-asst-line">
+      <summary aria-describedby={`${ids}-count`} className="flex cursor-pointer flex-wrap items-baseline gap-2 px-4 py-3 text-[15px] font-semibold">
         {group.title}
-        {group.jiraKey === null ? null : <span className="text-[13px] font-normal text-asst-muted">{group.jiraKey}</span>}
-        <span className="text-[13px] font-normal text-asst-muted">{plural(group.scenarios.length, "scenario")}</span>
-      </h2>
-      <ul className="flex flex-col divide-y divide-asst-line rounded-xl border border-asst-line">
-        {group.scenarios.map((scenario, index) => (
-          <ScenarioRow
-            key={scenario.id}
-            scenario={scenario}
-            actions={actions}
-            editable={editable}
-            first={index === 0}
-            last={index === group.scenarios.length - 1}
+        {group.jiraKey === null ? null : (
+          <a href={jiraIssueUrl(group.jiraKey)} target="_blank" rel="noreferrer" className={`text-[13px] font-normal ${LINK}`}>
+            {group.jiraKey}
+          </a>
+        )}
+        <span id={`${ids}-count`} className="text-[13px] font-normal text-asst-muted">
+          {plural(group.scenarios.length, "story", "stories")}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-asst-line px-4 py-3">
+        {editable ? (
+          <div className="flex flex-wrap gap-2">
+            {group.jiraKey === null ? null : (
+              <button
+                type="button"
+                className={SECONDARY}
+                disabled={busy !== null}
+                aria-busy={busy === "import"}
+                onClick={() => void run("import", () => actions.importStories({ groupId: group.id }), importedText)}
+              >
+                {busy === "import" ? "Importing…" : "Import stories from Jira"}
+              </button>
+            )}
+            {unsetUp === 0 || !canGenerate ? null : (
+              <button type="button" className={SECONDARY} disabled={busy !== null} aria-busy={busy === "generate"} onClick={() => void generate()}>
+                {busy === "generate" ? "Starting…" : "Write set-ups with the Assistant"}
+              </button>
+            )}
+            <button type="button" className={SECONDARY} disabled={busy !== null} aria-expanded={renaming} onClick={() => setRenaming(!renaming)}>
+              Rename
+            </button>
+            <MoveEpic
+              title={group.title}
+              busy={busy !== null}
+              first={first}
+              last={last}
+              onMove={(direction) => void run("other", () => actions.moveEpic({ groupId: group.id, direction }))}
+            />
+            <DeleteEpic
+              group={group}
+              confirming={confirming}
+              busy={busy !== null}
+              onAsk={() => setConfirming(true)}
+              onKeep={() => setConfirming(false)}
+              onConfirm={() => void run("other", () => actions.removeEpic({ groupId: group.id }))}
+            />
+          </div>
+        ) : null}
+        {renaming ? (
+          <RenameEpic
+            id={`${ids}-rename`}
+            title={title}
+            busy={busy !== null}
+            onChange={setTitle}
+            onSave={() =>
+              void run("other", () => actions.renameEpic({ groupId: group.id, title })).then((result) => {
+                if (result.ok) {
+                  setRenaming(false);
+                }
+              })
+            }
           />
-        ))}
-      </ul>
-    </section>
+        ) : null}
+        {message === null ? null : (
+          <Message id={`${ids}-message`} ok={message.ok}>
+            {message.text}
+          </Message>
+        )}
+        {opened === null ? null : (
+          <Link href={`/assistant/${opened}`} className={LINK}>
+            Open the conversation
+          </Link>
+        )}
+        {group.scenarios.length === 0 ? (
+          <p className="text-[13px] text-asst-muted">No stories yet.</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-asst-line rounded-xl border border-asst-line">
+            {group.scenarios.map((scenario, index) => (
+              <ScenarioRow
+                key={scenario.id}
+                scenario={scenario}
+                actions={actions}
+                editable={editable}
+                first={index === 0}
+                last={index === group.scenarios.length - 1}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function DeleteEpic({
+  group,
+  confirming,
+  busy,
+  onAsk,
+  onKeep,
+  onConfirm
+}: Readonly<{ group: ScenarioGroupView; confirming: boolean; busy: boolean; onAsk: () => void; onKeep: () => void; onConfirm: () => void }>) {
+  if (!confirming) {
+    return (
+      <button type="button" className={DANGER} disabled={busy} aria-label={`Delete ${group.title}`} onClick={onAsk}>
+        Delete
+      </button>
+    );
+  }
+  return (
+    <>
+      <button type="button" className={DANGER} disabled={busy} onClick={onConfirm}>
+        Confirm delete of {plural(group.scenarios.length, "story", "stories")}
+      </button>
+      <button type="button" className={SECONDARY} onClick={onKeep}>
+        Keep
+      </button>
+    </>
+  );
+}
+
+function RenameEpic({
+  id,
+  title,
+  busy,
+  onChange,
+  onSave
+}: Readonly<{ id: string; title: string; busy: boolean; onChange: (title: string) => void; onSave: () => void }>) {
+  return (
+    <form
+      method="post"
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave();
+      }}
+    >
+      <label className="flex flex-col gap-1 text-[13px]" htmlFor={id}>
+        <span>Epic name</span>
+        <input id={id} value={title} onChange={(event) => onChange(event.target.value)} className={FIELD} />
+      </label>
+      <button type="submit" className={PRIMARY} disabled={busy || title.trim() === ""}>
+        Save name
+      </button>
+    </form>
   );
 }
 
@@ -140,16 +402,26 @@ function ScenarioRow({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="min-w-0 flex-1 text-[14px] font-medium">
           {scenario.title}
-          {scenario.jiraKey === null ? null : <span className="ml-2 text-[13px] font-normal text-asst-muted">{scenario.jiraKey}</span>}
+          {scenario.jiraKey === null ? null : (
+            <a href={jiraIssueUrl(scenario.jiraKey)} target="_blank" rel="noreferrer" className={`ml-2 text-[13px] font-normal ${LINK}`}>
+              {scenario.jiraKey}
+            </a>
+          )}
         </span>
         <LastRun scenario={scenario} tried={tried} testing={testing} />
       </div>
       <p className="text-[13px] text-asst-muted">
-        {scenario.linkLabel} · starts at <code>{scenario.startPath}</code>
+        {scenario.linkLabel}
+        {scenario.startPath === null ? null : (
+          <>
+            {" "}
+            · starts at <code>{scenario.startPath}</code>
+          </>
+        )}
       </p>
       {editable ? (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={SECONDARY} disabled={busy || testing} aria-busy={testing} onClick={() => void test()}>
+          <button type="button" className={SECONDARY} disabled={busy || testing || scenario.recipe === null} aria-busy={testing} onClick={() => void test()}>
             {testing ? "Testing…" : "Test"}
           </button>
           <button
@@ -215,6 +487,9 @@ function LastRun({
   if (testing) {
     return <Badge status="recording">Testing…</Badge>;
   }
+  if (scenario.recipe === null) {
+    return <Badge status="none">No set-up yet</Badge>;
+  }
   const recorded = scenario.lastRunStatus === "passed" || scenario.lastRunStatus === "failed" ? scenario.lastRunStatus : null;
   const status = tried?.result.status ?? (scenario.lastRunAt === null ? null : recorded);
   const at = tried?.at ?? scenario.lastRunAt;
@@ -243,14 +518,16 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
   const [title, setTitle] = useState(scenario.title);
   const [story, setStory] = useState(scenario.story);
   const [background, setBackground] = useState(scenario.background);
-  const [recipe, setRecipe] = useState(JSON.stringify(scenario.recipe, null, 2));
+  const [recipe, setRecipe] = useState(scenario.recipe === null ? "" : JSON.stringify(scenario.recipe, null, 2));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function save(): Promise<void> {
     setBusy(true);
     setError(null);
-    const result = await call(() => actions.update({ scenarioId: scenario.id, patch: { title, story, background, recipe } }));
+    const result = await call(() =>
+      actions.update({ scenarioId: scenario.id, patch: { title, story, background, ...(recipe.trim() === "" ? {} : { recipe }) } })
+    );
     setBusy(false);
     if (result.ok) {
       onSaved();
@@ -281,7 +558,7 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
         <textarea id={`${ids}-background`} value={background} rows={3} onChange={(event) => setBackground(event.target.value)} className={FIELD} />
       </label>
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-recipe`}>
-        Recipe (JSON)
+        {scenario.recipe === null ? "Recipe (JSON, optional)" : "Recipe (JSON)"}
         <textarea
           id={`${ids}-recipe`}
           value={recipe}
@@ -335,7 +612,7 @@ function Import({ projectId, actions, replaces }: Readonly<{ projectId: string; 
         void submit();
       }}
     >
-      <h2 className="text-[15px] font-semibold">Import JSON</h2>
+      <h3 className="text-[15px] font-semibold">Import JSON</h3>
       <p className="text-[13px] text-asst-muted">
         {replaces ? "This replaces every group and scenario above. " : ""}
         Each scenario may name a link with <code>linkLabel</code>; without one it is tried on the project's first live link.
@@ -497,8 +774,8 @@ function Generate({ projectId, links, actions }: Readonly<{ projectId: string; l
         Generate with the Assistant
       </h2>
       <p className="text-[13px] text-asst-muted">
-        The Assistant writes a scenario for each story, replaces the scenarios above with them, tries each one and reports the stories it could not script. It
-        opens as a chat you can follow.
+        The Assistant writes a scenario for each story, adds them to the scenarios above, or updates the ones it matches by Jira key or title and deletes none,
+        tries each one and reports the stories it could not script. It opens as a chat you can follow.
       </p>
       <ScenarioGenerationFields draft={draft} onChange={setDraft} disabled={busy} />
       {links.length < 2 ? null : (

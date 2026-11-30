@@ -33,7 +33,7 @@ export type MockFeedbackProject = {
   /** How many tries the runner turns away as busy before it takes one. */
   busy?: number;
   groups: unknown[];
-  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; last_run_status: string | null }[];
+  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; has_set_up?: boolean; last_run_status: string | null }[];
   outcomes: Map<string, { status: "passed" | "failed"; steps_completed: number; step_count: number; duration_ms: number; error: string | null }>;
 };
 
@@ -671,6 +671,7 @@ export function createMockHub({
           title: scenario.title,
           group_title: group.title,
           jira_key: scenario.jiraKey ?? null,
+          has_set_up: scenario.recipe !== undefined,
           last_run_status: null
         }))
       );

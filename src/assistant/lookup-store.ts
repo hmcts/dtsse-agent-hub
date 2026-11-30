@@ -9,6 +9,7 @@ import { findAssistantWithClaims, wakeAssistant } from "./assistant-store.ts";
 import {
   checkResults,
   isGithubKind,
+  isJiraDetailKind,
   LOOKUP_NOUNS,
   LOOKUP_RATE_LIMIT,
   LOOKUP_RATE_WINDOW_MS,
@@ -38,10 +39,19 @@ export interface LookupQuestion {
 /** The lookup to wait for, or what to answer straight away because the pod cannot be asked. */
 export type Asked = { lookupId: string; virtualAgentId: string } | { answer: LookupResponse };
 
+/** The claim a pod needs to answer a kind of lookup. */
+function lookupClaim(kind: LookupQuestion["kind"]): "github-lookups" | "jira-lookups" | "lookups" {
+  if (isGithubKind(kind)) {
+    return "github-lookups";
+  }
+  return isJiraDetailKind(kind) ? "jira-lookups" : "lookups";
+}
+
 /**
  * Records the question for the viewer's own assistant and tells its pod. A stopped assistant is started, and a failed
  * one tried again, rather than asked, and a pod whose client cannot answer is not sent a frame nobody would read: a GitHub search needs
- * `github-lookups` as well, which a client that knows only the Atlassian kinds does not claim.
+ * `github-lookups` as well, and a read of one Jira epic or issue `jira-lookups`, which a client that knows only the
+ * search kinds does not claim.
  */
 export async function askLookup(prisma: PrismaClient, question: LookupQuestion, now: Date = new Date()): Promise<Asked> {
   const found = await findAssistantWithClaims(prisma, question.viewerOid);
@@ -54,7 +64,7 @@ export async function askLookup(prisma: PrismaClient, question: LookupQuestion, 
     await wakeAssistant(prisma, question.viewerOid, assistant, now);
     return { answer: { status: "waking" } };
   }
-  const gate = podGate({ status: assistant.status, ...claims }, isGithubKind(question.kind) ? "github-lookups" : "lookups");
+  const gate = podGate({ status: assistant.status, ...claims }, lookupClaim(question.kind));
   if (gate !== "ok") {
     return { answer: { status: gate } };
   }

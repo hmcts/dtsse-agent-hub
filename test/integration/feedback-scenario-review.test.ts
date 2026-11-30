@@ -14,7 +14,7 @@ import {
   startScenarioRun
 } from "../../src/feedback/reviewer-run-store.ts";
 import { changeScenarioSecret } from "../../src/feedback/scenario-run-store.ts";
-import { listScenarioGroups, replaceScenarios } from "../../src/feedback/scenario-store.ts";
+import { addScenarioGroup, addScenarios, listScenarioGroups, replaceScenarios } from "../../src/feedback/scenario-store.ts";
 import { scenarioImportBody } from "../../src/feedback/schemas.ts";
 import { createProject, revokeLink } from "../../src/feedback/store.ts";
 import { sweepFeedback } from "../../src/feedback/sweep.ts";
@@ -42,7 +42,7 @@ const ANCHOR = { selector: "#a", text: "t", tag: "p", rect: { x: 1, y: 2, width:
 const SECRET = "integration-session-secret";
 const COOKIE = {
   name: "session",
-  value: "s1",
+  value: "session-cookie-value-not-to-be-stored-in-clear",
   domain: "claims-v1.herokuapp.com",
   path: "/",
   expires: -1,
@@ -134,13 +134,27 @@ describe("the scenarios a reviewer is shown", () => {
         title: "Epic",
         jiraKey: "HDPI-1",
         scenarios: [
-          { id: expect.any(String), title: "A", jiraKey: null, story: "Story A", background: "", acceptanceCriteria: [] },
-          { id: expect.any(String), title: "B", jiraKey: null, story: "Story B", background: "", acceptanceCriteria: [] }
+          { id: expect.any(String), title: "A", jiraKey: null, story: "Story A", background: "", acceptanceCriteria: [], hasSetUp: true },
+          { id: expect.any(String), title: "B", jiraKey: null, story: "Story B", background: "", acceptanceCriteria: [], hasSetUp: true }
         ]
       }
     ]);
     expect(JSON.stringify(groups)).not.toContain("recipe");
     expect((await listReviewerScenarios(prisma, BOB.oid, otherToken))[0]?.scenarios.map((scenario) => scenario.title)).toEqual(["Other link"]);
+  });
+
+  it("should list a story with no set-up, and an epic with no stories, and refuse to start the story", async () => {
+    const { project, token } = await setUp();
+    const { id: groupId } = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Bare epic" });
+    const [first] = await listReviewerScenarios(prisma, CAROL.oid, token);
+    const unsetUp = await addScenarios(prisma, ALICE.oid, first?.id as string, [{ title: "No recipe", story: "As a clerk" }]);
+    const groups = await listReviewerScenarios(prisma, CAROL.oid, token);
+    const bare = groups.flatMap((group) => group.scenarios).find((scenario) => scenario.title === "No recipe");
+
+    expect(unsetUp).toEqual({ added: 1, skipped: 0, left: 0 });
+    expect(bare?.hasSetUp).toBe(false);
+    expect(groups.find((group) => group.id === groupId)?.scenarios).toEqual([]);
+    expect(await status(startScenarioRun(prisma, CAROL.oid, token, bare?.id as string))).toBe(409);
   });
 
   it("should list nothing for a link with none, and refuse a person with no hold on the link", async () => {
@@ -273,7 +287,7 @@ describe("running", () => {
     expect(row).toMatchObject({ status: "ready", progress: { stepCount: 2, labels: ["Open", "Sign in"] }, error: null });
     expect(row.finishedAt).not.toBeNull();
     expect(row.cookies).not.toBeNull();
-    expect(row.cookies).not.toContain("s1");
+    expect(row.cookies).not.toContain(COOKIE.value);
     expect(await getScenarioRun(prisma, CAROL.oid, token, started.id)).toEqual({
       id: started.id,
       scenarioId: a,

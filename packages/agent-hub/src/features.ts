@@ -25,6 +25,7 @@ export type ClientFeature =
   | "github-lookups"
   | "item-templates"
   | "items"
+  | "jira-lookups"
   | "lookups"
   | "memory-anon"
   | "model-alias"
@@ -99,6 +100,10 @@ export type ClientFeature =
  * it as tuples (`assistant/docmosis-library.ts`). The hub gates on it, answering the library's status with
  * `unsupported` for a pod that did not claim it, which the template library words as needing an update.
  *
+ * `jira-lookups` is claimed because the assistant supervisor answers a `lookup` frame of kind `jira_epic` or `jira_issue`,
+ * reading the issue (and an epic's stories) with `twg` as the owner. A client that claims only `lookups` drops a frame of
+ * a kind it does not know, so the hub answers those two kinds `unsupported` for a pod that has not claimed this.
+ *
  * `memory-anon` is claimed because the assistant supervisor reads its own container's memory cgroup and reports it,
  * including `anon_bytes` from `memory.stat`, which the hub's memory route requires and computes its low-memory
  * warning from. This is the name the current hub gates the Assistant section's size on, so that it can tell a pod that cannot
@@ -134,6 +139,7 @@ export const CLIENT_FEATURES: readonly ClientFeature[] = [
   "github-lookups",
   "item-templates",
   "items",
+  "jira-lookups",
   "lookups",
   "memory-anon",
   "model-alias",

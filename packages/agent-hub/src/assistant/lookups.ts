@@ -10,10 +10,16 @@ import { GITHUB_OWNER_RE } from "../github.ts";
 import { withRetry } from "../retry.ts";
 import type { ConfluencePageFound, JiraProjectFound, LookupAnswer } from "../wire.ts";
 import { githubOwners, runGithubLookup } from "./github-lookups.ts";
+import { issueArgs, JIRA_KEY_RE, parseEpic, parseIssue, storiesArgs } from "./jira-detail.ts";
 
-export type LookupKind = "jira_project" | "confluence_page" | "github_repo" | "github_project";
+export type LookupKind = "jira_project" | "confluence_page" | "github_repo" | "github_project" | "jira_epic" | "jira_issue";
 
-const KINDS: readonly string[] = ["jira_project", "confluence_page", "github_repo", "github_project"];
+const KINDS: ReadonlySet<string> = new Set(["jira_project", "confluence_page", "github_repo", "github_project", "jira_epic", "jira_issue"]);
+
+/** A read of one issue, or of an epic and its stories, by key: not a search, so it is never replaced by a newer one. */
+function isDetail(kind: LookupKind): kind is "jira_epic" | "jira_issue" {
+  return kind === "jira_epic" || kind === "jira_issue";
+}
 
 /** A lookup as the sessions stream sends it, once every value has been checked. */
 export type LookupFrame = {
@@ -36,6 +42,8 @@ export const MAX_RUNNING_LOOKUPS = 2;
 // The hub stops waiting 10 seconds after it sends the lookup. Every twg call of one search finishes inside this, which
 // leaves the rest for the frame to arrive and the answer to be sent back.
 const SEARCH_BUDGET_MS = 8000;
+// The hub waits 25 seconds for a read of an epic, which is two twg calls run side by side.
+const DETAIL_BUDGET_MS = 22000;
 // Less than this left of the budget is too little for `space list` to answer in, so it is not started.
 const MIN_SPACE_TIMEOUT_MS = 1000;
 const WHOAMI_TIMEOUT_MS = 30000;
@@ -70,11 +78,12 @@ export function parseLookupFrame(value: unknown): LookupFrame | null {
     typeof raw.lookup_id !== "string" ||
     !LOOKUP_ID_RE.test(raw.lookup_id) ||
     typeof raw.kind !== "string" ||
-    !KINDS.includes(raw.kind) ||
+    !KINDS.has(raw.kind) ||
     typeof raw.query !== "string" ||
     raw.query.length > 100 ||
     !(raw.space === null || raw.space === undefined || (typeof raw.space === "string" && SPACE_KEY_RE.test(raw.space))) ||
-    (raw.kind === "github_project" && !(typeof raw.owner === "string" && GITHUB_OWNER_RE.test(raw.owner)))
+    (raw.kind === "github_project" && !(typeof raw.owner === "string" && GITHUB_OWNER_RE.test(raw.owner))) ||
+    ((raw.kind === "jira_epic" || raw.kind === "jira_issue") && !JIRA_KEY_RE.test(raw.query))
   ) {
     return null;
   }
@@ -288,6 +297,60 @@ export function twgSignedOut(result: RunResult): boolean {
   }
 }
 
+/** Why reading an issue failed, in one line the person can read. */
+function detailFailure(result: RunResult, key: string): string {
+  if (result.code === 127) {
+    return "twg is not installed in your assistant, so it cannot read Jira.";
+  }
+  let message: unknown;
+  let status: unknown;
+  try {
+    const error = asRecord(asRecord(JSON.parse(result.stdout))?.error);
+    message = error?.message;
+    status = error?.statusCode;
+  } catch {}
+  const why = failureReason(status, message, key);
+  return why.length > MAX_DETAIL ? `${why.slice(0, MAX_DETAIL - 1)}…` : why;
+}
+
+function failureReason(status: unknown, message: unknown, key: string): string {
+  if (status === 404) {
+    return `Jira has no ${key}, or your Atlassian account cannot see it.`;
+  }
+  if (typeof message === "string" && message.trim() !== "") {
+    return `Jira could not read ${key}: ${message.trim()}`;
+  }
+  return "Jira could not be read just now.";
+}
+
+/**
+ * Reads an issue, or an epic with its stories, as the person: `twg jira workitem get`, and for an epic `twg jira
+ * workitem query` for the Stories whose parent it is, run side by side inside `DETAIL_BUDGET_MS`.
+ */
+async function runJiraDetail(deps: LookupDeps, frame: LookupFrame): Promise<LookupAnswer> {
+  const key = frame.query;
+  const opts = { env: deps.env, timeoutMs: DETAIL_BUDGET_MS };
+  const [issue, stories] = await Promise.all([
+    deps.run("twg", issueArgs(key), opts),
+    frame.kind === "jira_epic" ? deps.run("twg", storiesArgs(key), opts) : Promise.resolve(null)
+  ]);
+  if (twgSignedOut(issue) || (stories !== null && twgSignedOut(stories))) {
+    return { error: "signed_out" };
+  }
+  const found = issue.code === 0 ? parseIssue(issue.stdout) : null;
+  if (found === null) {
+    return { error: "failed", detail: detailFailure(issue, key) };
+  }
+  if (stories === null) {
+    return { results: [found] };
+  }
+  if (found.type !== "Epic") {
+    return { error: "failed", detail: `${key} is a ${found.type}, not an epic.` };
+  }
+  const epic = stories.code === 0 ? parseEpic(found, stories.stdout) : null;
+  return epic === null ? { error: "failed", detail: detailFailure(stories, key) } : { results: [epic] };
+}
+
 /** Why a search failed, in one line the person can read. */
 function failure(result: RunResult, kind: "jira_project" | "confluence_page"): string {
   const where = kind === "jira_project" ? "Jira" : "Confluence";
@@ -384,6 +447,9 @@ export async function runLookup(deps: LookupDeps, frame: LookupFrame): Promise<L
       return { error: "signed_out" };
     }
   }
+  if (isDetail(frame.kind)) {
+    return await runJiraDetail(deps, frame);
+  }
   const args = lookupArgs(frame);
   if (args === null) {
     return { results: [] };
@@ -474,7 +540,7 @@ export function createLookupRunner({ api, id, say = () => {}, max = MAX_RUNNING_
         return;
       }
       const older = waiting.findIndex((queued) => queued.kind === frame.kind && !queued.sign_in);
-      if (older !== -1 && !frame.sign_in) {
+      if (older !== -1 && !frame.sign_in && !isDetail(frame.kind)) {
         const [replaced] = waiting.splice(older, 1);
         void answer(replaced as LookupFrame, { error: "superseded" });
       }

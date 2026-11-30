@@ -42,6 +42,7 @@ export const RUN_COOKIES_SECONDS = 10 * 60;
 
 const MAX_RUN_ERROR = 2_000;
 const NO_SCENARIO = "that scenario is not there";
+const NO_SET_UP = "this story has no set-up yet";
 const NO_RUN = "that run is not there";
 const STALE_ERROR = "the run did not finish";
 const UNEXPECTED_ERROR = "the scenario could not be run";
@@ -53,6 +54,8 @@ export interface ReviewerScenario {
   story: string;
   background: string;
   acceptanceCriteria: AcceptanceCriterion[];
+  /** Whether there is a recipe to start it with; a story without one can be read but not set up. */
+  hasSetUp: boolean;
 }
 
 export interface ReviewerScenarioGroup {
@@ -115,14 +118,15 @@ const json = (value: unknown): Prisma.InputJsonValue => value as Prisma.InputJso
 export async function listReviewerScenarios(db: Database, viewerOid: string, token: string): Promise<ReviewerScenarioGroup[]> {
   const { link } = await openFeedbackLink(db, viewerOid, token);
   const groups = await db.feedbackScenarioGroup.findMany({
-    where: { projectId: link.projectId, scenarios: { some: { linkId: link.id } } },
+    // An epic with no stories at all is listed, empty; one whose stories are all for other links is not.
+    where: { projectId: link.projectId, OR: [{ scenarios: { some: { linkId: link.id } } }, { scenarios: { none: {} } }] },
     select: {
       id: true,
       title: true,
       jiraKey: true,
       scenarios: {
         where: { linkId: link.id },
-        select: { id: true, title: true, jiraKey: true, story: true, background: true, acceptanceCriteria: true },
+        select: { id: true, title: true, jiraKey: true, story: true, background: true, acceptanceCriteria: true, recipe: true },
         orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }]
       }
     },
@@ -130,7 +134,11 @@ export async function listReviewerScenarios(db: Database, viewerOid: string, tok
   });
   return groups.map((group) => ({
     ...group,
-    scenarios: group.scenarios.map((scenario) => ({ ...scenario, acceptanceCriteria: criteriaOf(scenario.acceptanceCriteria) }))
+    scenarios: group.scenarios.map(({ recipe, ...scenario }) => ({
+      ...scenario,
+      acceptanceCriteria: criteriaOf(scenario.acceptanceCriteria),
+      hasSetUp: recipe !== null
+    }))
   }));
 }
 
@@ -150,6 +158,9 @@ export async function startScenarioRun(
   const row = isUuid(scenarioId) ? await prisma.feedbackScenario.findFirst({ where: { id: scenarioId, linkId: link.id }, select: { recipe: true } }) : null;
   if (row === null) {
     throw new HttpError(404, NO_SCENARIO);
+  }
+  if (row.recipe === null) {
+    throw new HttpError(409, NO_SET_UP);
   }
   const sessionSecret = requiredSessionSecret();
   const recipe = row.recipe as ScenarioRecipe;

@@ -16,9 +16,10 @@ const START: ReviewerScenario = {
   jiraKey: "HDPI-1",
   story: "As a **landlord** I want to start a claim.",
   background: "Given the landlord is signed in",
-  acceptanceCriteria: [{ title: "AC1: the first page", gherkin: "Given I am on the start page\nWhen I continue\nThen I see the address page" }]
+  acceptanceCriteria: [{ title: "AC1: the first page", gherkin: "Given I am on the start page\nWhen I continue\nThen I see the address page" }],
+  hasSetUp: true
 };
-const ADD: ReviewerScenario = { id: "s2", title: "Add a defendant", jiraKey: null, story: "Story", background: "", acceptanceCriteria: [] };
+const ADD: ReviewerScenario = { id: "s2", title: "Add a defendant", jiraKey: null, story: "Story", background: "", acceptanceCriteria: [], hasSetUp: true };
 const GROUPS: ReviewerScenarioGroup[] = [
   { id: "g1", title: "Make a claim", jiraKey: "HDPI-100", scenarios: [START, ADD] },
   { id: "g2", title: "Other", jiraKey: null, scenarios: [{ ...ADD, id: "s3", title: "Elsewhere" }] }

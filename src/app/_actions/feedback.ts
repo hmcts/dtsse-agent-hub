@@ -1,8 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { z } from "zod";
-import { canEditFeedbackScenarios } from "@/access/rules";
 import { HttpError, parse } from "@/agent-api/http";
 import { deleteConversation, startConversation } from "@/app/_actions/assistant";
 import { markMentionsSeen } from "@/feedback/mention-store";
@@ -10,11 +8,31 @@ import { markProjectSeen, pinProject } from "@/feedback/nav-store";
 import { type ProbeOutcome, probeTarget } from "@/feedback/probe";
 import { checkTheme, isRefineMode, MAX_THEME, refinementRequest } from "@/feedback/refinement";
 import { recordRefinement, refinableThreads, setThreadsTheme } from "@/feedback/refinement-store";
-import { generateScenariosBody, generationRequest, inputsOf } from "@/feedback/scenario-generation";
+import {
+  addEpic,
+  addScenario,
+  type FetchedStory,
+  fetchStory,
+  importEpicStories,
+  jsonText,
+  parseLines,
+  prepareGeneration,
+  type StoriesAdded,
+  scenarioPatchFrom,
+  strings
+} from "@/feedback/scenario-actions";
 import { recordGeneration } from "@/feedback/scenario-generation-store";
-import { changeScenarioSecret, listScenarioSecretNames, recordScenarioTest, scenarioForTest } from "@/feedback/scenario-run-store";
+import { changeScenarioSecret, recordScenarioTest, scenarioForTest } from "@/feedback/scenario-run-store";
 import { scenarioSecretBody, scenarioSecretNameBody } from "@/feedback/scenario-secrets";
-import { deleteScenario, moveScenario, replaceScenarios, updateScenario } from "@/feedback/scenario-store";
+import {
+  deleteScenario,
+  deleteScenarioGroup,
+  moveScenario,
+  moveScenarioGroup,
+  renameScenarioGroup,
+  replaceScenarios,
+  updateScenario
+} from "@/feedback/scenario-store";
 import { type ScenarioTestResult, testScenario } from "@/feedback/scenario-test";
 import {
   createFeedbackProjectBody,
@@ -23,11 +41,10 @@ import {
   feedbackMembersBody,
   feedbackReplyBody,
   feedbackSettingsBody,
-  issueLines,
-  scenarioImportBody,
-  updateScenarioBody
+  renameScenarioGroupBody,
+  scenarioImportBody
 } from "@/feedback/schemas";
-import { feedbackEnabled, feedbackSignInOrigins } from "@/feedback/settings";
+import { feedbackEnabled } from "@/feedback/settings";
 import {
   addLink,
   archiveProject,
@@ -254,11 +271,6 @@ export async function markFeedbackMentionsSeen(input: { commentIds: unknown }): 
   });
 }
 
-/** The strings of an argument that should be a list of them; anything else in it, or anything else at all, is dropped. */
-function strings(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-}
-
 /** Gives the team's chosen threads a theme, or clears it; a reviewer's link reaches none of this. */
 export async function setFeedbackTheme(input: { projectId: unknown; threadIds: unknown; theme: unknown }): Promise<ActionResult<{ changed: number }>> {
   return await runAction<{ changed: number }>("set feedback theme", async () => {
@@ -322,6 +334,111 @@ export async function refineFeedback(input: { projectId: unknown; threadIds: unk
   });
 }
 
+export type { StoriesAdded };
+
+/** Adds an epic, named or by its Jira link or key; with `importStories` the stories that fit are added with it. */
+export async function addFeedbackEpic(input: {
+  projectId: unknown;
+  title: unknown;
+  jira: unknown;
+  importStories: unknown;
+}): Promise<ActionResult<{ id: string; imported: StoriesAdded | null }>> {
+  return await runAction<{ id: string; imported: StoriesAdded | null }>("add feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const result = await addEpic(prisma, viewer.oid, input);
+    if (result.ok) {
+      revalidatePath(PAGES, "layout");
+    }
+    return result;
+  });
+}
+
+/** Adds the stories of an epic that has a Jira key which the project does not have yet; it can be run again. */
+export async function importFeedbackEpicStories(input: { groupId: unknown }): Promise<ActionResult<StoriesAdded>> {
+  return await runAction<StoriesAdded>("import feedback epic stories", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const result = await importEpicStories(prisma, viewer.oid, input);
+    if (result.ok) {
+      revalidatePath(PAGES, "layout");
+    }
+    return result;
+  });
+}
+
+export async function renameFeedbackEpic(input: { groupId: unknown; title: unknown }): Promise<ActionResult> {
+  return await runAction("rename feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const body = parseLines(renameScenarioGroupBody, { title: input.title });
+    await renameScenarioGroup(prisma, viewer.oid, text(input.groupId), body.title);
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export async function deleteFeedbackEpic(input: { groupId: unknown }): Promise<ActionResult> {
+  return await runAction("delete feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    await deleteScenarioGroup(prisma, viewer.oid, text(input.groupId));
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export async function moveFeedbackEpic(input: { groupId: unknown; direction: unknown }): Promise<ActionResult> {
+  return await runAction("move feedback epic", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    if (input.direction !== "up" && input.direction !== "down") {
+      return { ok: false, error: "direction: must be up or down" };
+    }
+    const viewer = await requireViewer();
+    await moveScenarioGroup(prisma, viewer.oid, text(input.groupId), input.direction);
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export type { FetchedStory };
+
+/** Reads a Jira story from a link or key as the viewer, for the form to fill in; nothing is written. */
+export async function fetchFeedbackStory(input: { projectId: unknown; jira: unknown }): Promise<ActionResult<{ story: FetchedStory }>> {
+  return await runAction<{ story: FetchedStory }>("fetch feedback story", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    return await fetchStory(prisma, viewer.oid, input);
+  });
+}
+
+/** Adds one story to an epic, with whatever recipe, background and criteria it is given; a Jira key already in the project is refused. */
+export async function addFeedbackScenario(input: { groupId: unknown; scenario: unknown }): Promise<ActionResult> {
+  return await runAction("add feedback scenario", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const result = await addScenario(prisma, viewer.oid, input);
+    if (result.ok) {
+      revalidatePath(PAGES, "layout");
+    }
+    return result;
+  });
+}
+
 /**
  * Starts a conversation that writes the project's scenarios from Jira epics and pasted stories, and records that it
  * does, which is what lets its pod push and try them. The conversation is started as any is, so it is refused the same
@@ -333,74 +450,29 @@ export async function generateFeedbackScenarios(input: {
   stories: unknown;
   linkLabel?: unknown;
   sources?: unknown;
-}): Promise<ActionResult<{ id: string }>> {
-  return await runAction<{ id: string }>("generate feedback scenarios", async () => {
+  groupId?: unknown;
+}): Promise<ActionResult<{ id: string; omitted: number }>> {
+  return await runAction<{ id: string; omitted: number }>("generate feedback scenarios", async () => {
     if (!feedbackEnabled()) {
       return OFF;
     }
     const viewer = await requireViewer();
-    const body = parseLines(generateScenariosBody, {
-      jiraKeys: strings(input.jiraKeys),
-      stories: typeof input.stories === "string" ? input.stories : "",
-      ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
-      sources: strings(input.sources)
-    });
-    const projectId = text(input.projectId);
-    const project = await getProject(prisma, viewer.oid, projectId);
-    if (!canEditFeedbackScenarios(project.access)) {
-      throw new HttpError(403, "only the project's team can write its scenarios");
+    const result = await prepareGeneration(prisma, viewer.oid, input);
+    if (!result.ok) {
+      return result;
     }
-    if (project.archivedAt !== null) {
-      throw new HttpError(409, "that project is archived");
-    }
-    const links = project.links.filter((link) => link.revokedAt === null).map((link) => ({ label: link.label, origin: link.origin }));
-    if (body.linkLabel !== null && !links.some((link) => link.label === body.linkLabel)) {
-      return { ok: false, error: `linkLabel: no live link is labelled "${body.linkLabel}"` };
-    }
-    const request = generationRequest({
-      projectId: project.id,
-      projectName: project.name,
-      links,
-      signInOrigins: feedbackSignInOrigins(),
-      secretNames: await listScenarioSecretNames(prisma, viewer.oid, project.id),
-      input: body,
-      now: new Date()
-    });
-    if ("error" in request) {
-      return { ok: false, error: request.error };
-    }
+    const { projectId, request, inputs, omitted } = result.prepared;
     // Recorded before the first message is sent, so the pod's first command already has its grant.
     const started = await startConversation({
       ...request,
-      beforeSend: (conversationId) => recordGeneration(prisma, viewer.oid, project.id, conversationId, inputsOf(body))
+      beforeSend: (conversationId) => recordGeneration(prisma, viewer.oid, projectId, conversationId, inputs)
     });
     if (!started.ok) {
       return started;
     }
     revalidatePath(PAGES, "layout");
-    return { ok: true, id: started.id };
+    return { ok: true, id: started.id, omitted };
   });
-}
-
-/** `value` as JSON, or a 400 saying what is wrong with it, for text a person pasted or typed. */
-function jsonText(value: unknown, field: string): unknown {
-  if (typeof value !== "string") {
-    throw new HttpError(400, `${field}: must be JSON text`);
-  }
-  try {
-    return JSON.parse(value);
-  } catch (error) {
-    throw new HttpError(400, `${field}: that is not valid JSON (${error instanceof Error ? error.message : "unreadable"})`);
-  }
-}
-
-/** Parses against a schema, refusing with every issue (up to ten) one to a line rather than the first alone. */
-function parseLines<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
-  const result = schema.safeParse(value);
-  if (!result.success) {
-    throw new HttpError(400, issueLines(result.error).join("\n"));
-  }
-  return result.data;
 }
 
 /** Replaces the project's scenarios with those in `json`, the team's alone. Refused whole, listing what is wrong with it. */
@@ -424,13 +496,7 @@ export async function updateFeedbackScenario(input: { scenarioId: unknown; patch
       return OFF;
     }
     const viewer = await requireViewer();
-    const raw = typeof input.patch === "object" && input.patch !== null ? { ...(input.patch as Record<string, unknown>) } : {};
-    for (const field of ["recipe", "acceptanceCriteria"]) {
-      if (typeof raw[field] === "string") {
-        raw[field] = jsonText(raw[field], field);
-      }
-    }
-    await updateScenario(prisma, viewer.oid, text(input.scenarioId), parseLines(updateScenarioBody, raw));
+    await updateScenario(prisma, viewer.oid, text(input.scenarioId), scenarioPatchFrom(input.patch));
     revalidatePath(PAGES, "layout");
     return { ok: true };
   });

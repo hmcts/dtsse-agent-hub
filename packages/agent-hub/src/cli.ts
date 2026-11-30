@@ -139,9 +139,9 @@ export const USAGE = `usage: ${CLI} <command> [args]
                               conversation's video; the MP4 goes straight to storage; --jira is the
                               issue the user will most likely post it to
   feedback scenarios put <projectId> <file.json>
-                              in a conversation started to write a feedback project's scenarios: replace
-                              the project's scenarios with the file ({"groups":[…]}); the hub refuses it
-                              whole, one problem to a line, or says how many it holds
+                              in a conversation started to write a feedback project's scenarios: write the
+                              file's scenarios ({"groups":[…]}) into the project, deleting none; the hub
+                              refuses it whole, one problem to a line, or says how many it wrote
   feedback scenarios get <projectId>
                               print the project's scenarios as that file, to edit and put back
   feedback scenarios test <projectId> [--scenario <id|title|jira key>]

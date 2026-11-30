@@ -3,6 +3,7 @@ import {
   breadcrumb,
   checkResults,
   isGithubKind,
+  isJiraDetailKind,
   lookupAnswerBody,
   lookupQuery,
   lookupResponse,
@@ -181,5 +182,44 @@ describe("searchable for a GitHub Project", () => {
     expect(searchable("#43", "github_project")).toBe(true);
     expect(searchable("7", "github_repo")).toBe(false);
     expect(searchable("7")).toBe(false);
+  });
+});
+
+const STORY = {
+  key: "HDPI-2",
+  summary: "Start a claim",
+  description: "As a landlord",
+  acceptance_criteria: [{ title: "AC01: it starts", gherkin: "Given a landlord" }],
+  status: "In Progress"
+};
+const EPIC = { key: "HDPI-1", summary: "Claims", stories: [STORY] };
+const ISSUE = { ...STORY, type: "Story", parent_key: "HDPI-1" };
+
+describe("the Jira epic and issue lookups", () => {
+  it("should tell the kinds that read one issue by key from the searches", () => {
+    expect(isJiraDetailKind("jira_epic")).toBe(true);
+    expect(isJiraDetailKind("jira_issue")).toBe(true);
+    expect(isJiraDetailKind("jira_project")).toBe(false);
+  });
+
+  it("should accept an epic with its stories and an issue with its parent, and nothing the contract does not name", () => {
+    expect(checkResults("jira_epic", [EPIC])).toEqual([EPIC]);
+    expect(checkResults("jira_epic", [{ ...EPIC, truncated: true }])).toEqual([{ ...EPIC, truncated: true }]);
+    expect(checkResults("jira_issue", [ISSUE])).toEqual([ISSUE]);
+    expect(checkResults("jira_issue", [{ ...ISSUE, parent_key: null, status: null }])).toHaveLength(1);
+    expect(checkResults("jira_epic", [{ ...EPIC, url: "https://evil.example" }])).toBeUndefined();
+    expect(checkResults("jira_epic", [ISSUE])).toBeUndefined();
+    expect(checkResults("jira_issue", [{ ...ISSUE, key: "hdpi-2" }])).toBeUndefined();
+  });
+
+  it("should refuse an epic with more stories than are kept, or a description past the limit", () => {
+    expect(checkResults("jira_epic", [{ ...EPIC, stories: Array.from({ length: 201 }, () => STORY) }])).toBeUndefined();
+    expect(checkResults("jira_epic", [{ ...EPIC, stories: [{ ...STORY, description: "x".repeat(4001) }] }])).toBeUndefined();
+  });
+
+  it("should build the epic's and the issue's link from the key when results are shown", () => {
+    expect(lookupResults("jira_epic", [EPIC])).toEqual([{ ...EPIC, url: "https://hmcts.atlassian.net/browse/HDPI-1" }]);
+    expect(lookupResults("jira_issue", [ISSUE])).toEqual([{ ...ISSUE, url: "https://hmcts.atlassian.net/browse/HDPI-2" }]);
+    expect(lookupResults("jira_epic", [ISSUE])).toEqual([]);
   });
 });

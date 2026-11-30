@@ -27,6 +27,9 @@ const jiraKeys = boundedArray(jiraKey, MAX_JIRA_KEYS, {
   message: `at most ${MAX_JIRA_KEYS} Jira keys`
 }).default([]);
 
+/** The epic whose stories without a set-up a generation fills in; they are among the stories given. */
+const epicScope = z.strictObject({ title: z.string().trim().min(1).max(MAX_SOURCE_NAME), jiraKey: jiraKey.optional() });
+
 /** What the team gives a generation. At least one of the epics and the stories is needed. */
 export const generateScenariosBody = z
   .strictObject({
@@ -36,14 +39,16 @@ export const generateScenariosBody = z
       .max(MAX_STORIES, `must be at most ${MAX_STORIES.toLocaleString("en-GB")} characters; generate from part of it at a time`)
       .default(""),
     linkLabel: z.string().trim().min(1).max(MAX_LABEL).optional(),
-    sources: boundedArray(z.string().trim().min(1).max(MAX_SOURCE_NAME), MAX_SOURCES, { message: `at most ${MAX_SOURCES} file names` }).default([])
+    sources: boundedArray(z.string().trim().min(1).max(MAX_SOURCE_NAME), MAX_SOURCES, { message: `at most ${MAX_SOURCES} file names` }).default([]),
+    epic: epicScope.optional()
   })
   .refine((body) => body.jiraKeys.length > 0 || body.stories.trim() !== "", { message: "give at least one Jira epic key or some stories", path: ["stories"] })
   .transform((body) => ({
     jiraKeys: [...new Set(body.jiraKeys)],
     stories: body.stories.trim(),
     linkLabel: body.linkLabel ?? null,
-    sources: body.sources
+    sources: body.sources,
+    epic: body.epic === undefined ? null : { title: body.epic.title, jiraKey: body.epic.jiraKey ?? null }
   }));
 
 export type GenerateScenariosInput = z.output<typeof generateScenariosBody>;
@@ -56,7 +61,12 @@ export interface GenerationInputs {
 }
 
 export function inputsOf(input: GenerateScenariosInput): GenerationInputs {
-  return { jiraKeys: input.jiraKeys, sources: input.sources, linkLabel: input.linkLabel };
+  const epicKey = input.epic?.jiraKey;
+  return {
+    jiraKeys: epicKey === undefined || epicKey === null || input.jiraKeys.includes(epicKey) ? input.jiraKeys : [...input.jiraKeys, epicKey],
+    sources: input.sources,
+    linkLabel: input.linkLabel
+  };
 }
 
 /** Jira keys typed or pasted as a list separated by commas, spaces or lines, without repeats; `invalid` are the entries that are not keys. */
@@ -109,8 +119,17 @@ function linksSection(links: readonly GenerationLink[], linkLabel: string | null
   return `The prototype's links (\`{{target}}\` in a recipe is the link's origin):\n${lines}${which}`;
 }
 
+function epicSection(epic: NonNullable<GenerateScenariosInput["epic"]>, stories: string): string {
+  const key = epic.jiraKey === null ? "" : `, Jira key ${epic.jiraKey}`;
+  const identity = epic.jiraKey === null ? "" : `, "jiraKey": ${JSON.stringify(epic.jiraKey)}`;
+  return `The project already has these stories under the epic "${epic.title}"${key}, with no set-up yet. Do not add or remove stories: write the recipe for each one that is here, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as given so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. Each story's Background is the state its recipe sets up, and its Link is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n<stories>\n${stories}\n</stories>`;
+}
+
 function sourcesSection(input: GenerateScenariosInput): string {
   const parts: string[] = [];
+  if (input.epic !== null) {
+    return epicSection(input.epic, input.stories);
+  }
   if (input.jiraKeys.length > 0) {
     parts.push(
       `Jira epics: ${input.jiraKeys.join(", ")}. Read each epic and the stories under it with \`TWG_AGENT_DEFAULTS=1 twg\`. Write one group per epic, titled after the epic and carrying its key as "jiraKey", and one scenario per story under it, carrying the story's key.`
@@ -134,7 +153,7 @@ const RULES = [
   "- Never write a secret's value into a recipe: name it as `{{secret:<name>}}`. Never ask me for one in the chat.",
   "",
   "How to finish:",
-  '- Put every scenario in one file shaped as `{"groups":[…]}` and push it with `scripts/agent-hub feedback scenarios put <project id> <file>`. A refusal lists what is wrong; fix the file and push again. `scripts/agent-hub feedback scenarios get <project id>` prints the current set as that file, to change and push back. A push replaces the project\'s scenarios, matching by Jira key or title.',
+  '- Put every scenario in one file shaped as `{"groups":[…]}` and push it with `scripts/agent-hub feedback scenarios put <project id> <file>`. A refusal lists what is wrong; fix the file and push again. `scripts/agent-hub feedback scenarios get <project id>` prints the current set as that file (a story with no set-up yet has no recipe), to change and push back. A push writes what is in your file into the project, matching groups and scenarios by Jira key or title; anything you leave out is kept, and nothing is deleted.',
   "- Test every scenario with `scripts/agent-hub feedback scenarios test <project id>`, and fix and push again until each passes or you can see it cannot.",
   "- End by telling me, in plain language, which stories you could not script and why (a page needs a sign-in the hub does not allow, a step needs data you cannot create, the story is not in the prototype), and which scenarios still fail."
 ].join("\n");

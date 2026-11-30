@@ -482,7 +482,7 @@ export function ReviewShell(props: ReviewShellProps) {
   });
 
   const canComment = path !== null && !unavailable;
-  const hasScenarios = groups.some((group) => group.scenarios.length > 0);
+  const hasScenarios = groups.length > 0;
 
   const chooseScenario = (scenario: ReviewerScenario) => {
     setPanelFor(scenario);

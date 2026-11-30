@@ -640,6 +640,134 @@ describe("runLookup for GitHub", () => {
   });
 });
 
+describe("runLookup for a Jira epic or issue", () => {
+  const ISSUE_OUTPUT = (type: string) =>
+    JSON.stringify({
+      data: [{ key: "HDPI-1", summary: "Claims", issuetype: { name: type }, parent: { key: "HDPI-0" }, status: { name: "To Do" }, description: "Plain story" }]
+    });
+  const STORIES_OUTPUT = JSON.stringify({ data: { issues: [{ key: "HDPI-2", summary: "Start", status: { name: "Done" }, description: "As a landlord" }] } });
+
+  function deps(results: Record<string, { code: number; stdout: string; stderr: string }>) {
+    const run = vi.fn<Run>(async (_cmd, args) => results[args.slice(0, 3).join(" ")] ?? { code: 0, stdout: "", stderr: "" });
+    return { run, login: vi.fn(async () => true), env: {} };
+  }
+
+  it("should read the epic and its stories with twg, side by side, and answer one epic", async () => {
+    const d = deps({
+      "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" },
+      "jira workitem query": { code: 0, stdout: STORIES_OUTPUT, stderr: "" }
+    });
+
+    const answer = await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1" }));
+
+    expect(answer).toEqual({
+      results: [
+        {
+          key: "HDPI-1",
+          summary: "Claims",
+          stories: [{ key: "HDPI-2", summary: "Start", description: "As a landlord", acceptance_criteria: [], status: "Done" }]
+        }
+      ]
+    });
+    expect(d.run).toHaveBeenCalledWith("twg", expect.arrayContaining(["jira", "workitem", "get", "HDPI-1"]), { env: {}, timeoutMs: 22000 });
+    expect(d.run).toHaveBeenCalledWith("twg", expect.arrayContaining(["jira", "workitem", "query"]), { env: {}, timeoutMs: 22000 });
+  });
+
+  it("should read one issue with a single twg call", async () => {
+    const d = deps({ "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Story"), stderr: "" } });
+
+    const answer = await runLookup(d, frame({ kind: "jira_issue", query: "HDPI-1" }));
+
+    expect(answer).toEqual({
+      results: [{ key: "HDPI-1", summary: "Claims", type: "Story", parent_key: "HDPI-0", status: "To Do", description: "Plain story", acceptance_criteria: [] }]
+    });
+    expect(d.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("should say the issue is not an epic when an epic was asked for and a story found", async () => {
+    const d = deps({
+      "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Story"), stderr: "" },
+      "jira workitem query": { code: 0, stdout: STORIES_OUTPUT, stderr: "" }
+    });
+
+    expect(await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1" }))).toEqual({ error: "failed", detail: "HDPI-1 is a Story, not an epic." });
+  });
+
+  it("should say Jira has no such issue when twg answers 404", async () => {
+    const d = deps({
+      "jira workitem get": { code: 1, stdout: JSON.stringify({ ok: false, error: { statusCode: 404, message: "Issue does not exist" } }), stderr: "" },
+      "jira workitem query": { code: 0, stdout: STORIES_OUTPUT, stderr: "" }
+    });
+
+    expect(await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1" }))).toEqual({
+      error: "failed",
+      detail: "Jira has no HDPI-1, or your Atlassian account cannot see it."
+    });
+  });
+
+  it("should answer signed_out when either call finds no sign-in, and say why when the stories cannot be read", async () => {
+    const signedOut = { code: 77, stdout: "", stderr: "" };
+
+    expect(await runLookup(deps({ "jira workitem get": signedOut }), frame({ kind: "jira_issue", query: "HDPI-1" }))).toEqual({ error: "signed_out" });
+    expect(
+      await runLookup(
+        deps({ "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" }, "jira workitem query": signedOut }),
+        frame({ kind: "jira_epic", query: "HDPI-1" })
+      )
+    ).toEqual({ error: "signed_out" });
+    expect(
+      await runLookup(
+        deps({
+          "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" },
+          "jira workitem query": { code: 1, stdout: JSON.stringify({ error: { message: "bad jql" } }), stderr: "" }
+        }),
+        frame({ kind: "jira_epic", query: "HDPI-1" })
+      )
+    ).toEqual({ error: "failed", detail: "Jira could not read HDPI-1: bad jql" });
+  });
+
+  it("should say twg is missing, or that Jira could not be read, for any other failure", async () => {
+    const missing = await runLookup(deps({ "jira workitem get": { code: 127, stdout: "", stderr: "" } }), frame({ kind: "jira_issue", query: "HDPI-1" }));
+    const unknown = await runLookup(deps({ "jira workitem get": { code: 1, stdout: "oops", stderr: "" } }), frame({ kind: "jira_issue", query: "HDPI-1" }));
+
+    expect(missing).toEqual({ error: "failed", detail: "twg is not installed in your assistant, so it cannot read Jira." });
+    expect(unknown).toEqual({ error: "failed", detail: "Jira could not be read just now." });
+  });
+
+  it("should keep a lookup of these kinds only for a key, and never ask for a sign-in", () => {
+    expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_epic", query: "HDPI-1", sign_in: true })).toEqual(
+      frame({ kind: "jira_epic", query: "HDPI-1", space: null, owner: null, sign_in: false })
+    );
+    expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_issue", query: "hdpi 1" })).toBeNull();
+    expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_issue", query: "HDPI-1; rm -rf" })).toBeNull();
+  });
+
+  it("should answer every waiting read of an issue, where a newer search would replace an older one", async () => {
+    const answers: { id: string; body: LookupAnswer }[] = [];
+    const run = vi.fn<Run>(async () => ({ code: 0, stdout: ISSUE_OUTPUT("Story"), stderr: "" }));
+    const runner = createLookupRunner({
+      api: {
+        putLookup: async (_va, id, body) => {
+          answers.push({ id, body });
+          return null;
+        }
+      },
+      id: "va-1",
+      env: {},
+      run,
+      login: async () => true,
+      max: 1
+    });
+
+    for (const n of [1, 2, 3]) {
+      runner.lookup({ lookup_id: `5b0e7c1a-1111-4222-8333-44445555666${n}`, kind: "jira_issue", query: "HDPI-1", space: null });
+    }
+    await runner.idle();
+
+    expect(answers.map((answer) => "results" in answer.body)).toEqual([true, true, true]);
+  });
+});
+
 describe("createLookupRunner", () => {
   it("should answer a waiting lookup superseded when a newer one of its kind arrives, and run at most two at once", async () => {
     // Arrange

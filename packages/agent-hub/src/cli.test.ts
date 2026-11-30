@@ -5164,7 +5164,7 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     const r = await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
 
     expect(r.code).toBe(0);
-    expect(r.lines).toEqual(["agent-hub: the project now has 2 scenarios in 1 group"]);
+    expect(r.lines).toEqual(["agent-hub: wrote 2 scenarios in 1 group; the project's other scenarios were left as they were"]);
     expect(hub.feedbackProjects.get(PROJECT)?.groups).toEqual(IMPORT.groups);
   });
 
@@ -5301,6 +5301,31 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     expect(none.errors.join("\n")).toMatch(/the project has no scenarios to try/);
     expect(unknown.code).toBe(2);
     expect(unknown.errors.join("\n")).toMatch(/no scenario of the project is Nope/);
+  });
+
+  it("should skip a scenario with no set-up and try the rest, and exit 1 when none has one", async () => {
+    const mixed = {
+      groups: [
+        {
+          title: "G",
+          scenarios: [
+            { title: "Set up", story: "s", recipe: {} },
+            { title: "Bare", story: "s" }
+          ]
+        }
+      ]
+    };
+    await run(["feedback", "scenarios", "put", PROJECT, write("mixed.json", mixed)]);
+    hub.feedbackProjects.get(PROJECT)?.outcomes.set("scenario-0-0", PASSING);
+
+    const all = await run(["feedback", "scenarios", "test", PROJECT]);
+    const bare = await run(["feedback", "scenarios", "test", PROJECT, "--scenario", "Bare"]);
+
+    expect(all.code).toBe(0);
+    expect(all.lines).toContain("SKIP  Bare  (scenario-0-1; no set-up yet)");
+    expect(all.lines.at(-1)).toBe("agent-hub: 1 of 1 scenarios passed");
+    expect(bare.code).toBe(1);
+    expect(bare.errors.join("\n")).toMatch(/has a set-up yet/);
   });
 
   it("should say the conversation was not started for the project when the hub answers 403, and that it is not found on 404", async () => {

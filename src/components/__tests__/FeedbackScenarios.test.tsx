@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { type ScenarioActions, ScenariosView } from "@/components/feedback/dev/ScenariosView";
 import type { ScenarioView } from "@/feedback/scenario-store";
@@ -30,7 +30,23 @@ function actions(): Mocked {
       .mockResolvedValue({ ok: true, result: { status: "passed", stepsCompleted: 2, stepCount: 2, durationMs: 4321, error: null, startPath: "/begin" } }),
     setSecret: vi.fn().mockResolvedValue({ ok: true, names: ["PASSWORD", "TOKEN"] }),
     clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] }),
-    generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9" })
+    generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9", omitted: 0 }),
+    addEpic: vi.fn().mockResolvedValue({ ok: true, id: "g2", imported: null }),
+    importStories: vi.fn().mockResolvedValue({ ok: true, added: 3, skipped: 1, left: 0, truncated: false }),
+    renameEpic: vi.fn().mockResolvedValue({ ok: true }),
+    removeEpic: vi.fn().mockResolvedValue({ ok: true }),
+    moveEpic: vi.fn().mockResolvedValue({ ok: true }),
+    fetchStory: vi.fn().mockResolvedValue({
+      ok: true,
+      story: {
+        jiraKey: "HDPI-9",
+        title: "From Jira",
+        story: "As a clerk",
+        acceptanceCriteria: [{ title: "AC01: it works", gherkin: "Given x" }],
+        epicKey: "HDPI-1"
+      }
+    }),
+    addScenario: vi.fn().mockResolvedValue({ ok: true })
   } as unknown as Mocked;
 }
 
@@ -78,7 +94,8 @@ describe("ScenariosView", () => {
   it("should list each group and scenario with its link, start path and that it is not tested", () => {
     render(<ScenariosView data={data()} actions={actions()} />);
 
-    expect(screen.getByRole("heading", { name: /Make a claim/ }).textContent).toContain("HDPI-1");
+    expect(screen.getByText("Make a claim", { selector: "summary" }).textContent).toContain("HDPI-1");
+    expect(screen.getByRole("link", { name: "HDPI-1" }).getAttribute("href")).toBe("https://hmcts.atlassian.net/browse/HDPI-1");
     expect(screen.getByText("First")).toBeTruthy();
     expect(screen.getAllByText("Not tested")).toHaveLength(2);
     expect(screen.getAllByText("/begin")).toHaveLength(2);
@@ -95,7 +112,8 @@ describe("ScenariosView", () => {
   it("should say there are none, without a warning about replacing", () => {
     render(<ScenariosView data={data(false, false)} actions={actions()} />);
 
-    expect(screen.getByText(/No scenarios yet/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Add an epic to start" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Add a user story" })).toBeNull();
     expect(screen.queryByText(/replaces every group/)).toBeNull();
   });
 
@@ -134,10 +152,11 @@ describe("ScenariosView", () => {
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0] as HTMLElement);
-    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Renamed" } });
-    fireEvent.change(screen.getByLabelText("Story"), { target: { value: "New story" } });
-    fireEvent.change(screen.getByLabelText("Background"), { target: { value: "Given x" } });
-    fireEvent.change(screen.getByLabelText("Recipe (JSON)"), { target: { value: "{}" } });
+    const editor = within(screen.getByRole("button", { name: "Save scenario" }).closest("form") as HTMLElement);
+    fireEvent.change(editor.getByLabelText("Title"), { target: { value: "Renamed" } });
+    fireEvent.change(editor.getByLabelText("Story"), { target: { value: "New story" } });
+    fireEvent.change(editor.getByLabelText("Background"), { target: { value: "Given x" } });
+    fireEvent.change(editor.getByLabelText("Recipe (JSON)"), { target: { value: "{}" } });
     fireEvent.click(screen.getByRole("button", { name: "Save scenario" }));
 
     await waitFor(() => expect(refresh).toHaveBeenCalled());
@@ -300,6 +319,319 @@ describe("ScenariosView", () => {
 
     expect((await screen.findByRole("alert")).textContent).toBe("name: must be 1 to 60 letters");
     expect((screen.getByLabelText("Secret name") as HTMLInputElement).value).toBe("bad name");
+  });
+});
+
+function bare(over: Partial<ScenarioView> = {}): ScenarioView {
+  return { ...scenario("s3", "Bare story"), recipe: null, startPath: null, ...over };
+}
+
+function withBare() {
+  const base = data();
+  const [group] = base.groups;
+  return { ...base, groups: [{ ...(group as NonNullable<typeof group>), scenarios: [...(group?.scenarios ?? []), bare()] }] };
+}
+
+describe("ScenariosView epics and stories", () => {
+  it("should show a story with no set-up as such, with Test off, and say an epic with no stories has none", () => {
+    const base = withBare();
+    render(
+      <ScenariosView
+        data={{ ...base, groups: [...base.groups, { id: "g2", title: "Empty epic", jiraKey: null, position: 1, scenarios: [] }] }}
+        actions={actions()}
+      />
+    );
+
+    expect(screen.getByText("No set-up yet")).toBeTruthy();
+    const tests = screen.getAllByRole("button", { name: "Test" }) as HTMLButtonElement[];
+    expect(tests.map((button) => button.disabled)).toEqual([false, false, true]);
+    expect(screen.getByText("No stories yet.")).toBeTruthy();
+  });
+
+  it("should add an epic by name", async () => {
+    const a = actions();
+    render(<ScenariosView data={data(false, false)} actions={a} />);
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Claims" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+
+    await waitFor(() => expect(a.addEpic).toHaveBeenCalledWith({ projectId: "p1", title: "Claims", jira: "", importStories: false }));
+    expect((await screen.findByRole("status")).textContent).toBe("Epic added.");
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("should offer to import stories only once a Jira link or key is given, ticked by default, and say how many came in", async () => {
+    const a = actions();
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 4, skipped: 0, truncated: true } });
+    render(<ScenariosView data={data(false, false)} actions={a} />);
+
+    expect(screen.queryByLabelText("Import its user stories as scenarios")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Jira epic link or key"), { target: { value: "https://hmcts.atlassian.net/browse/HDPI-7" } });
+    const box = screen.getByLabelText("Import its user stories as scenarios") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+
+    await waitFor(() =>
+      expect(a.addEpic).toHaveBeenCalledWith({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-7", importStories: true })
+    );
+    expect((await screen.findByRole("status")).textContent).toContain("Imported 4 stories from Jira.");
+    expect(screen.getByRole("status").textContent).toContain("more stories than could be read at once");
+  });
+
+  it("should not import when the box is cleared, and link a bad Jira value to its field", async () => {
+    const a = actions();
+    render(<ScenariosView data={data(false, false)} actions={a} />);
+
+    const link = screen.getByLabelText("Jira epic link or key");
+    fireEvent.change(link, { target: { value: "not a key" } });
+    expect(link.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById((link.getAttribute("aria-describedby") ?? "").split(" ")[1] as string)?.textContent).toContain("Enter a Jira link");
+    expect(screen.queryByLabelText("Import its user stories as scenarios")).toBeNull();
+
+    fireEvent.change(link, { target: { value: "hdpi-7" } });
+    fireEvent.click(screen.getByLabelText("Import its user stories as scenarios"));
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+
+    await waitFor(() => expect(a.addEpic).toHaveBeenCalledWith(expect.objectContaining({ jira: "hdpi-7", importStories: false })));
+  });
+
+  it("should ask for a name or a link, and show the lookup error, when adding an epic", async () => {
+    const a = actions();
+    a.addEpic.mockResolvedValueOnce({ ok: false, error: "Your assistant is not signed in to Atlassian" });
+    render(<ScenariosView data={data(false, false)} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Name the epic, or give its Jira link or key.");
+    expect(a.addEpic).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Jira epic link or key"), { target: { value: "HDPI-7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Your assistant is not signed in to Atlassian"));
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("should import an epic's stories again and say how many were new", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    await waitFor(() => expect(a.importStories).toHaveBeenCalledWith({ groupId: "g1" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Imported 3 stories from Jira. 1 story already here were left as they were.");
+  });
+
+  it("should offer the Jira import only for an epic with a key", () => {
+    const base = data();
+    render(
+      <ScenariosView data={{ ...base, groups: [{ ...(base.groups[0] as NonNullable<(typeof base.groups)[number]>), jiraKey: null }] }} actions={actions()} />
+    );
+
+    expect(screen.queryByRole("button", { name: "Import stories from Jira" })).toBeNull();
+  });
+
+  it("should write set-ups with the Assistant for the stories that lack one, and go to the conversation", async () => {
+    const a = actions();
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
+  });
+
+  it("should say how many stories were left out, and wait for a click before going to the conversation", async () => {
+    const a = actions();
+    a.generate.mockResolvedValueOnce({ ok: true, id: "conv-9", omitted: 7 });
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("7 stories did not fit in this message and were left out. Run it again after this one.");
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "Open the conversation" }).getAttribute("href")).toBe("/assistant/conv-9");
+  });
+
+  it("should say how many stories did not fit when an import leaves some out", async () => {
+    const a = actions();
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 100, skipped: 0, left: 5, truncated: false });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    expect((await screen.findByRole("status")).textContent).toContain("5 stories did not fit in the epic or the project");
+  });
+
+  it("should offer no Assistant set-ups when every story has one, and show a refusal when it is refused", async () => {
+    const a = actions();
+    const { unmount } = render(<ScenariosView data={data()} actions={a} />);
+    expect(screen.queryByRole("button", { name: "Write set-ups with the Assistant" })).toBeNull();
+    unmount();
+
+    a.generate.mockResolvedValueOnce({ ok: false, error: "Connect GitHub and Claude to start chatting" });
+    render(<ScenariosView data={withBare()} actions={a} />);
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Connect GitHub and Claude to start chatting");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("should rename an epic, delete it only after a confirmation, and move it", async () => {
+    const a = actions();
+    const base = data();
+    const second = { id: "g2", title: "Second epic", jiraKey: null, position: 1, scenarios: [] };
+    render(<ScenariosView data={{ ...base, groups: [...base.groups, second] }} actions={a} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Rename" })[0] as HTMLElement);
+    fireEvent.change(screen.getByLabelText("Epic name"), { target: { value: "Claims" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+    await waitFor(() => expect(a.renameEpic).toHaveBeenCalledWith({ groupId: "g1", title: "Claims" }));
+    await waitFor(() => expect(screen.queryByLabelText("Epic name")).toBeNull());
+
+    expect((screen.getByRole("button", { name: "Move Make a claim up" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Move Second epic down" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Move Second epic up" }));
+    await waitFor(() => expect(a.moveEpic).toHaveBeenCalledWith({ groupId: "g2", direction: "up" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Make a claim" }));
+    expect(a.removeEpic).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete of 2 stories" }));
+    await waitFor(() => expect(a.removeEpic).toHaveBeenCalledWith({ groupId: "g1" }));
+  });
+
+  it("should move an epic down, show why a move was refused, and keep an epic when the delete is called off", async () => {
+    const a = actions();
+    a.moveEpic.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, error: "that epic is gone" });
+    const base = data();
+    const second = { id: "g2", title: "Second epic", jiraKey: null, position: 1, scenarios: [] };
+    render(<ScenariosView data={{ ...base, groups: [...base.groups, second] }} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move Make a claim down" }));
+    await waitFor(() => expect(a.moveEpic).toHaveBeenCalledWith({ groupId: "g1", direction: "down" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Move Make a claim down" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("that epic is gone");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Make a claim" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.getByRole("button", { name: "Delete Make a claim" })).toBeTruthy();
+    expect(a.removeEpic).not.toHaveBeenCalled();
+  });
+
+  it("should add a story to the epic chosen in the form, with its background", async () => {
+    const a = actions();
+    const base = data();
+    const second = { id: "g2", title: "Second epic", jiraKey: null, position: 1, scenarios: [] };
+    render(<ScenariosView data={{ ...base, groups: [...base.groups, second] }} actions={a} />);
+
+    const form = within(screen.getByRole("heading", { name: "Add a user story" }).closest("form") as HTMLElement);
+    fireEvent.change(form.getByLabelText("Epic (required)"), { target: { value: "g2" } });
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "T" } });
+    fireEvent.change(form.getByLabelText("Story"), { target: { value: "S" } });
+    fireEvent.change(form.getByLabelText("Background"), { target: { value: "Given a claim" } });
+    fireEvent.click(form.getByRole("button", { name: "Add story" }));
+
+    await waitFor(() => expect(a.addScenario).toHaveBeenCalledWith({ groupId: "g2", scenario: expect.objectContaining({ background: "Given a claim" }) }));
+  });
+
+  it("should add a story to a chosen epic with criteria rows, and clear the form", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    const form = within(screen.getByRole("heading", { name: "Add a user story" }).closest("form") as HTMLElement);
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "A new story" } });
+    fireEvent.change(form.getByLabelText("Story"), { target: { value: "As a clerk" } });
+    fireEvent.click(form.getByRole("button", { name: "Add a criterion" }));
+    fireEvent.change(form.getByLabelText("Criterion 1 title"), { target: { value: "AC1" } });
+    fireEvent.change(form.getByLabelText("Criterion 1 Gherkin"), { target: { value: "Given x" } });
+    fireEvent.click(form.getByRole("button", { name: "Add a criterion" }));
+    fireEvent.click(form.getByRole("button", { name: "Remove criterion 2" }));
+    fireEvent.click(form.getByRole("button", { name: "Add story" }));
+
+    await waitFor(() =>
+      expect(a.addScenario).toHaveBeenCalledWith({
+        groupId: "g1",
+        scenario: {
+          title: "A new story",
+          jiraKey: "",
+          story: "As a clerk",
+          background: "",
+          linkId: "",
+          acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }]
+        }
+      })
+    );
+    expect((await screen.findAllByRole("status"))[0]?.textContent).toBe("Story added. It has no set-up yet.");
+    expect((form.getByLabelText("Story") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("should need a title and story, show a refusal, and offer a link choice only when there are several", async () => {
+    const a = actions();
+    a.addScenario.mockResolvedValueOnce({ ok: false, error: "HDPI-9 is already a story in this project" });
+    const base = data();
+    const link = base.project.links[0] as (typeof base.project.links)[number];
+    render(
+      <ScenariosView data={{ ...base, project: { ...base.project, links: [link, { ...link, id: "l9", label: "Round 2", revokedAt: null }] } }} actions={a} />
+    );
+
+    const form = within(screen.getByRole("heading", { name: "Add a user story" }).closest("form") as HTMLElement);
+    fireEvent.click(form.getByRole("button", { name: "Add story" }));
+    expect((await form.findByRole("alert")).textContent).toBe("Give the story a title and its text.");
+
+    fireEvent.change(form.getByLabelText("Link to try it on"), { target: { value: "l9" } });
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "T" } });
+    fireEvent.change(form.getByLabelText("Story"), { target: { value: "S" } });
+    fireEvent.click(form.getByRole("button", { name: "Add story" }));
+    await waitFor(() => expect(form.getByRole("alert").textContent).toBe("HDPI-9 is already a story in this project"));
+    expect(a.addScenario).toHaveBeenCalledWith({ groupId: "g1", scenario: expect.objectContaining({ linkId: "l9" }) });
+  });
+
+  it("should fill the story form from Jira, choose the epic it is under, and show a lookup error", async () => {
+    const a = actions();
+    const base = data();
+    const second = { id: "g2", title: "Second epic", jiraKey: "HDPI-1x", position: 1, scenarios: [] };
+    render(<ScenariosView data={{ ...base, groups: [second, ...base.groups] }} actions={a} />);
+
+    const form = within(screen.getByRole("heading", { name: "Add a user story" }).closest("form") as HTMLElement);
+    expect((form.getByRole("button", { name: "Fetch" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(form.getByLabelText("Jira story link or key (optional)"), { target: { value: "https://hmcts.atlassian.net/browse/HDPI-9" } });
+    fireEvent.click(form.getByRole("button", { name: "Fetch" }));
+
+    await waitFor(() => expect((form.getByLabelText("Title") as HTMLInputElement).value).toBe("From Jira"));
+    expect((form.getByLabelText("Story") as HTMLTextAreaElement).value).toBe("As a clerk");
+    expect((form.getByLabelText("Criterion 1 title") as HTMLInputElement).value).toBe("AC01: it works");
+    expect((form.getByLabelText("Jira story link or key (optional)") as HTMLInputElement).value).toBe("HDPI-9");
+    expect((form.getByLabelText("Epic (required)") as HTMLSelectElement).value).toBe("g1");
+    expect(a.fetchStory).toHaveBeenCalledWith({ projectId: "p1", jira: "https://hmcts.atlassian.net/browse/HDPI-9" });
+
+    a.fetchStory.mockResolvedValueOnce({ ok: false, error: "Jira did not answer in time. Try again in a moment." });
+    fireEvent.click(form.getByRole("button", { name: "Fetch" }));
+    expect((await form.findByRole("alert")).textContent).toBe("Jira did not answer in time. Try again in a moment.");
+  });
+
+  it("should offer no forms on an archived project", () => {
+    render(<ScenariosView data={data(true)} actions={actions()} />);
+
+    expect(screen.queryByRole("heading", { name: "Add an epic" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add a user story" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import stories from Jira" })).toBeNull();
+  });
+
+  it("should export the current scenarios as JSON under Advanced", () => {
+    render(<ScenariosView data={withBare()} actions={actions()} />);
+
+    const exported = (screen.getByLabelText("Export as JSON") as HTMLTextAreaElement).value;
+    expect(JSON.parse(exported).groups[0].scenarios).toHaveLength(3);
+    expect(JSON.parse(exported).groups[0].scenarios[2]).not.toHaveProperty("recipe");
+  });
+
+  it("should save a story's first recipe from the editor, and send none when it is left empty", async () => {
+    const a = actions();
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[2] as HTMLElement);
+    const editor = within(screen.getByRole("button", { name: "Save scenario" }).closest("form") as HTMLElement);
+    fireEvent.click(editor.getByRole("button", { name: "Save scenario" }));
+    await waitFor(() => expect(a.update).toHaveBeenCalledWith({ scenarioId: "s3", patch: expect.not.objectContaining({ recipe: expect.anything() }) }));
   });
 });
 

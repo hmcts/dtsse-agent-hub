@@ -5,6 +5,44 @@ import { AssistantMarkdown } from "@/components/assistant/AssistantMarkdown";
 import type { ReviewerScenario } from "@/feedback/reviewer-run-store";
 import type { ScenarioRunState } from "./useScenarioRun";
 
+function startLabel(phase: ScenarioRunState["phase"]): string {
+  if (phase === "failed") {
+    return "Try again";
+  }
+  return phase === "running" ? "Setting up…" : "Start";
+}
+
+/** The story, background and acceptance criteria a reviewer reads before starting. */
+function ScenarioText({ scenario }: Readonly<{ scenario: ReviewerScenario }>) {
+  return (
+    <>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-sm font-semibold">Story</h3>
+        <AssistantMarkdown source={scenario.story} />
+      </div>
+      {scenario.background.trim() === "" ? null : (
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-semibold">Background</h3>
+          <AssistantMarkdown source={scenario.background} />
+        </div>
+      )}
+      {scenario.acceptanceCriteria.length === 0 ? null : (
+        <div className="flex flex-col gap-2">
+          <h3 className="text-sm font-semibold">Acceptance criteria</h3>
+          <ol className="flex flex-col gap-3">
+            {scenario.acceptanceCriteria.map((criterion, index) => (
+              <li key={`${index}-${criterion.title}`} className="flex flex-col gap-1">
+                <h4 className="text-[13px] font-semibold">{criterion.title}</h4>
+                <pre className="overflow-x-auto whitespace-pre rounded-lg bg-asst-rail px-3 py-2 font-plex-mono text-[13px] leading-5">{criterion.gherkin}</pre>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * A scenario over the frame: its story, background and acceptance criteria, and the Start button that sets it up on
  * the prototype. While it is being set up the steps are listed as they begin, in a live region; one that fails shows
@@ -57,29 +95,7 @@ export function ScenarioPanel({
           Close
         </button>
       </div>
-      <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-semibold">Story</h3>
-        <AssistantMarkdown source={scenario.story} />
-      </div>
-      {scenario.background.trim() === "" ? null : (
-        <div className="flex flex-col gap-1">
-          <h3 className="text-sm font-semibold">Background</h3>
-          <AssistantMarkdown source={scenario.background} />
-        </div>
-      )}
-      {scenario.acceptanceCriteria.length === 0 ? null : (
-        <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold">Acceptance criteria</h3>
-          <ol className="flex flex-col gap-3">
-            {scenario.acceptanceCriteria.map((criterion, index) => (
-              <li key={`${index}-${criterion.title}`} className="flex flex-col gap-1">
-                <h4 className="text-[13px] font-semibold">{criterion.title}</h4>
-                <pre className="overflow-x-auto whitespace-pre rounded-lg bg-asst-rail px-3 py-2 font-plex-mono text-[13px] leading-5">{criterion.gherkin}</pre>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+      <ScenarioText scenario={scenario} />
       <div className="flex flex-col gap-2">
         {here.phase === "failed" ? (
           <p role="alert" className="text-[13px] text-asst-error">
@@ -103,14 +119,20 @@ export function ScenarioPanel({
             </>
           ) : null}
         </div>
+        {scenario.hasSetUp ? null : (
+          <p id="scenario-no-set-up" className="text-[13px] text-asst-muted">
+            This story has no set-up yet
+          </p>
+        )}
         <div>
           <button
             type="button"
             onClick={onStart}
-            disabled={state.phase === "running"}
+            aria-describedby={scenario.hasSetUp ? undefined : "scenario-no-set-up"}
+            disabled={state.phase === "running" || !scenario.hasSetUp}
             className="rounded-lg bg-asst-accent px-4 py-1.5 text-sm font-semibold text-asst-ink hover:bg-asst-accent-hover disabled:cursor-not-allowed disabled:bg-asst-field disabled:text-asst-faint"
           >
-            {here.phase === "failed" ? "Try again" : running ? "Setting up…" : "Start"}
+            {startLabel(here.phase)}
           </button>
         </div>
       </div>
