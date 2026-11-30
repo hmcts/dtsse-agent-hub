@@ -24,6 +24,15 @@ export const QUESTION_OFFER_WINDOW_MS = 2 * 60 * 60_000;
 
 export type Person = { oid: string; name?: string; email?: string | null };
 export type Skill = { name?: unknown; description?: unknown };
+/** A feedback project a pod may write the scenarios of, and what trying each of them answers. */
+export type MockFeedbackProject = {
+  /** False for a project the pod's owner is on the team of but that none of its conversations writes. */
+  generating: boolean;
+  groups: unknown[];
+  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; last_run_status: string | null }[];
+  outcomes: Map<string, { status: "passed" | "failed"; steps_completed: number; step_count: number; duration_ms: number; error: string | null }>;
+};
+
 export type LaunchToken = { virtualId: string; owner: Person };
 
 export type StoredAgent = {
@@ -363,6 +372,8 @@ export function createMockHub({
   const questions: Record<string, unknown>[] = [];
   // Every answer a supervisor gave to a lookup, in the order they came.
   const lookupAnswers: { virtual_id: string; lookup_id: string; body: Record<string, unknown> }[] = [];
+  // project id → the scenarios a pod writing it may read, replace and try
+  const feedbackProjects = new Map<string, MockFeedbackProject>();
   const welshAnswers: { virtual_id: string; job_id: string; body: Record<string, unknown> }[] = [];
   // job id → a deck build a pod may read, and every answer a supervisor gave to one
   const deckBuilds = new Map<string, MockDeckBuild & { virtualId: string; answered: boolean }>();
@@ -626,6 +637,44 @@ export function createMockHub({
   const KINDS = new Set(["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity"]);
   const DEFAULT_CLAUDE_MD = "You are running in a pod in Preview and connected via the agent hub.";
 
+  function handleFeedbackScenarios(res: ServerResponse, method: string, projectId: string, action: string | undefined, body: Body) {
+    const project = feedbackProjects.get(projectId);
+    if (project === undefined) {
+      return send(res, 404, { error: "not found" });
+    }
+    if (project.generating === false) {
+      return send(res, 403, { error: "this virtual agent has no conversation writing that project's scenarios" });
+    }
+    if (method === "GET" && action === undefined) {
+      return send(res, 200, { groups: project.groups, scenarios: project.scenarios });
+    }
+    if (method === "PUT" && action === undefined) {
+      const bad = !Array.isArray(body.groups) ? "groups: expected array" : body.groups.findIndex((group: Body) => !group.title);
+      if (typeof bad === "string" || bad !== -1) {
+        return send(res, 400, { error: typeof bad === "string" ? bad : `groups.${bad}.title: Too small\ngroups.${bad}.scenarios: expected array` });
+      }
+      project.groups = body.groups;
+      project.scenarios = body.groups.flatMap((group: Body, g: number) =>
+        (group.scenarios ?? []).map((scenario: Body, n: number) => ({
+          id: `scenario-${g}-${n}`,
+          title: scenario.title,
+          group_title: group.title,
+          jira_key: scenario.jiraKey ?? null,
+          last_run_status: null
+        }))
+      );
+      return send(res, 200, { groups: body.groups.length, scenarios: project.scenarios.length });
+    }
+    if (method === "POST" && action === "test") {
+      const outcome = project.outcomes.get(body.scenario_id);
+      if (outcome === undefined) {
+        return send(res, 404, { error: "that scenario is not there" });
+      }
+      return send(res, 200, { scenario_id: body.scenario_id, ...outcome });
+    }
+    return send(res, 404, { error: "not found" });
+  }
+
   function handleVirtual(
     req: IncomingMessage,
     res: ServerResponse,
@@ -737,6 +786,9 @@ export function createMockHub({
         deckBuildAnswers.push({ virtual_id: id, job_id: kind, ...(octets ? { pptx: octets } : { error: body.error }) });
         return send(res, 204);
       }
+    }
+    if (area === "feedback" && kind === "scenarios" && sub) {
+      return handleFeedbackScenarios(res, req.method ?? "", sub, parts[6], body);
     }
     if (req.method === "PUT" && area === "uploads" && !kind) {
       const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -1912,6 +1964,7 @@ export function createMockHub({
     podJobAnswers,
     podJobRefusals,
     docmosisIndexAnswers,
+    feedbackProjects,
     attachments,
     sessionStreams,
     // A wake for one of a virtual agent's conversations: kept, and sent on every sessions stream, until a session

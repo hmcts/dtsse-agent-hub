@@ -5089,3 +5089,182 @@ function killTree(root: number): void {
     } catch {}
   }
 }
+
+describe("feedback scenarios, from the pod of a conversation writing them", () => {
+  const VID = "va-scenarios";
+  const LAUNCH = `launch-${"s".repeat(16)}`;
+  const OWNER = { oid: "oid-owner", name: "Olive Owner", email: "olive@example.com" };
+  const PROJECT = "11111111-1111-4111-8111-111111111111";
+  const PASSING = { status: "passed", steps_completed: 3, step_count: 3, duration_ms: 4200, error: null } as const;
+  const FAILING = { status: "failed", steps_completed: 1, step_count: 3, duration_ms: 900, error: "waiting for #email\nTimeout 15000ms" } as const;
+
+  let home: TempClaudeHome;
+  let hub: MockHub;
+  let url: string;
+
+  beforeAll(async () => {
+    home = tempClaudeHome();
+    hub = createMockHub({ launchTokens: { [LAUNCH]: { virtualId: VID, owner: OWNER } } });
+    url = await hub.listen();
+  });
+
+  afterAll(async () => {
+    await hub.close();
+    home.cleanup();
+  });
+
+  beforeEach(() => {
+    hub.feedbackProjects.clear();
+    hub.feedbackProjects.set(PROJECT, { generating: true, groups: [], scenarios: [], outcomes: new Map() });
+  });
+
+  const env = (extra: Env = {}): Env => ({
+    HOME: home.root,
+    CLAUDE_CONFIG_DIR: home.claude,
+    AGENT_HUB_URL: url,
+    AGENT_HUB_VIRTUAL_AGENT_ID: VID,
+    AGENT_HUB_LAUNCH_TOKEN: LAUNCH,
+    ...extra
+  });
+
+  async function run(args: string[], extra: Env = {}): Promise<Invocation> {
+    const out = sink();
+    const code = await runCli(args, { ...out.options, env: env(extra), readStdin: () => "", cwd: () => home.root });
+    return { ...out, code };
+  }
+
+  function write(name: string, content: unknown): string {
+    fs.writeFileSync(path.join(home.root, name), typeof content === "string" ? content : JSON.stringify(content));
+    return name;
+  }
+
+  const IMPORT = {
+    groups: [
+      {
+        title: "Make a claim",
+        scenarios: [
+          { title: "Landlord starts", jiraKey: "HDPI-2", story: "s", recipe: {} },
+          { title: "Landlord pays", story: "s", recipe: {} }
+        ]
+      }
+    ]
+  };
+
+  it("should put the file and say how many scenarios the project holds, with the pod's launch token", async () => {
+    const r = await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+
+    expect(r.code).toBe(0);
+    expect(r.lines).toEqual(["agent-hub: the project now has 2 scenarios in 1 group"]);
+    expect(hub.feedbackProjects.get(PROJECT)?.groups).toEqual(IMPORT.groups);
+  });
+
+  it("should list what the hub refused, a line each, and change nothing", async () => {
+    const r = await run(["feedback", "scenarios", "put", PROJECT, write("bad.json", { groups: [{ title: "", scenarios: [] }] })]);
+
+    expect(r.code).toBe(1);
+    expect(r.errors.join("\n")).toContain("the hub refused bad.json; nothing was changed:\n  groups.0.title: Too small\n  groups.0.scenarios: expected array");
+    expect(hub.feedbackProjects.get(PROJECT)?.groups).toEqual([]);
+  });
+
+  it("should refuse a file that is not JSON, one that is missing, and a call with no file, with exit 2 and nothing sent", async () => {
+    const calls = hub.calls.length;
+
+    const notJson = await run(["feedback", "scenarios", "put", PROJECT, write("text.json", "{nope")]);
+    const missing = await run(["feedback", "scenarios", "put", PROJECT, "absent.json"]);
+    const none = await run(["feedback", "scenarios", "put", PROJECT]);
+
+    expect([notJson.code, missing.code, none.code]).toEqual([2, 2, 2]);
+    expect(notJson.errors.join("\n")).toMatch(/text.json is not valid JSON/);
+    expect(missing.errors.join("\n")).toMatch(/cannot read absent.json/);
+    expect(hub.calls.length).toBe(calls);
+  });
+
+  it("should refuse a file larger than the hub takes, before sending it", async () => {
+    const r = await run(["feedback", "scenarios", "put", PROJECT, write("big.json", `{"groups":[],"x":"${"a".repeat(256 * 1024)}"}`)]);
+
+    expect(r.code).toBe(2);
+    expect(r.errors.join("\n")).toMatch(/big.json is more than 262144 bytes/);
+  });
+
+  it("should print the scenarios as the import file, and not where each is, when get runs", async () => {
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+
+    const r = await run(["feedback", "scenarios", "get", PROJECT]);
+
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.lines.join("\n"))).toEqual({ groups: IMPORT.groups });
+  });
+
+  it("should try every scenario, print each as PASS or FAIL with its steps and error, and exit 1 when one failed", async () => {
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    const outcomes = hub.feedbackProjects.get(PROJECT)?.outcomes;
+    outcomes?.set("scenario-0-0", PASSING);
+    outcomes?.set("scenario-0-1", FAILING);
+
+    const r = await run(["feedback", "scenarios", "test", PROJECT, "--all"]);
+
+    expect(r.code).toBe(1);
+    expect(r.lines).toEqual([
+      "PASS  Landlord starts  (scenario-0-0; 3 of 3 steps, 4.2s)",
+      "FAIL  Landlord pays  (scenario-0-1; 1 of 3 steps, 0.9s)\n      waiting for #email\n      Timeout 15000ms",
+      "agent-hub: 1 of 2 scenarios passed"
+    ]);
+  });
+
+  it("should try one scenario, chosen by id, title or Jira key, and exit 0 when it passes", async () => {
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    hub.feedbackProjects.get(PROJECT)?.outcomes.set("scenario-0-0", PASSING);
+
+    for (const which of ["scenario-0-0", "Landlord starts", "HDPI-2"]) {
+      const r = await run(["feedback", "scenarios", "test", PROJECT, "--scenario", which]);
+
+      expect(r.code).toBe(0);
+      expect(r.lines.at(-1)).toBe("agent-hub: 1 of 1 scenarios passed");
+    }
+  });
+
+  it("should exit 2 for a scenario the project does not have, and 1 when it has none to try", async () => {
+    const none = await run(["feedback", "scenarios", "test", PROJECT]);
+    await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    const unknown = await run(["feedback", "scenarios", "test", PROJECT, "--scenario", "Nope"]);
+
+    expect(none.code).toBe(1);
+    expect(none.errors.join("\n")).toMatch(/the project has no scenarios to try/);
+    expect(unknown.code).toBe(2);
+    expect(unknown.errors.join("\n")).toMatch(/no scenario of the project is Nope/);
+  });
+
+  it("should say the conversation was not started for the project when the hub answers 403, and that it is not found on 404", async () => {
+    hub.feedbackProjects.set(PROJECT, { generating: false, groups: [], scenarios: [], outcomes: new Map() });
+
+    const denied = await run(["feedback", "scenarios", "get", PROJECT]);
+    const put = await run(["feedback", "scenarios", "put", PROJECT, write("one.json", IMPORT)]);
+    const test = await run(["feedback", "scenarios", "test", PROJECT]);
+    const missing = await run(["feedback", "scenarios", "get", "22222222-2222-4222-8222-222222222222"]);
+
+    for (const r of [denied, put, test]) {
+      expect(r.code).toBe(1);
+      expect(r.errors.join("\n")).toMatch(/this conversation was not started to write that project's scenarios/);
+    }
+    expect(missing.code).toBe(1);
+    expect(missing.errors.join("\n")).toMatch(/no such project/);
+  });
+
+  it("should refuse outside a pod, and an unknown subcommand, with exit 2 or 1", async () => {
+    const outside = await run(["feedback", "scenarios", "get", PROJECT], { AGENT_HUB_LAUNCH_TOKEN: "" });
+    const unknown = await run(["feedback", "scenarios", "nope"]);
+    const area = await run(["feedback", "nope"]);
+    const noProject = await run(["feedback", "scenarios", "get"]);
+
+    expect(outside.code).toBe(1);
+    expect(outside.errors.join("\n")).toMatch(/AGENT_HUB_LAUNCH_TOKEN is not set/);
+    expect([unknown.code, area.code, noProject.code]).toEqual([2, 2, 2]);
+  });
+
+  it("should rethrow a failure that is not one the hub explains", async () => {
+    const r = await run(["feedback", "scenarios", "get", PROJECT], { AGENT_HUB_URL: "http://127.0.0.1:9" });
+
+    expect(r.code).toBe(1);
+    expect(r.errors.join("\n")).toMatch(/^agent-hub feedback:/);
+  });
+});

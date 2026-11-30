@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import type { ScenarioGroupView, ScenarioView } from "@/feedback/scenario-store";
 import type { ScenarioTestResult } from "@/feedback/scenario-test";
 import type { ActionResult } from "@/web/action";
 import type { FeedbackScenariosPageData } from "@/web/feedback-data";
-import { Badge, DANGER, FIELD, PRIMARY, plural, SECONDARY, when } from "./look";
+import { Badge, DANGER, FIELD, LINK, PRIMARY, plural, SECONDARY, when } from "./look";
 import { call } from "./parts";
+import { draftError, draftInput, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
 
 /** What the scenarios page does, each handed down from the server so this stays a client component of one page. */
 export interface ScenarioActions {
@@ -18,6 +20,13 @@ export interface ScenarioActions {
   test: (input: { scenarioId: unknown }) => Promise<ActionResult<{ result: ScenarioTestResult }>>;
   setSecret: (input: { projectId: unknown; name: unknown; value: unknown }) => Promise<ActionResult<{ names: string[] }>>;
   clearSecret: (input: { projectId: unknown; name: unknown }) => Promise<ActionResult<{ names: string[] }>>;
+  generate: (input: {
+    projectId: unknown;
+    jiraKeys: unknown;
+    stories: unknown;
+    linkLabel?: unknown;
+    sources?: unknown;
+  }) => Promise<ActionResult<{ id: string }>>;
 }
 
 const EXAMPLE = `{
@@ -51,6 +60,10 @@ export function ScenariosView({ data, actions }: Readonly<{ data: FeedbackScenar
         groups.map((group) => <Group key={group.id} group={group} actions={actions} editable={editable} />)
       )}
       {editable ? <Secrets projectId={project.id} names={data.secretNames} actions={actions} /> : null}
+      {editable ? (
+        <Generate projectId={project.id} links={project.links.filter((link) => link.revokedAt === null).map((link) => link.label)} actions={actions} />
+      ) : null}
+      <Generations generations={data.generations} />
       {editable ? <Import projectId={project.id} actions={actions} replaces={groups.length > 0} /> : null}
     </div>
   );
@@ -442,4 +455,112 @@ function Secrets({ projectId, names, actions }: Readonly<{ projectId: string; na
       )}
     </section>
   );
+}
+
+/** Starts an Assistant conversation that writes scenarios from epics and stories, and goes to it. */
+function Generate({ projectId, links, actions }: Readonly<{ projectId: string; links: string[]; actions: ScenarioActions }>) {
+  const router = useRouter();
+  const ids = useId();
+  const [draft, setDraft] = useState<GenerationDraft>(EMPTY_DRAFT);
+  const [linkLabel, setLinkLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(): Promise<void> {
+    const problem = draftError(draft);
+    if (problem !== null) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const result = await call(() => actions.generate({ projectId, ...draftInput(draft, linkLabel) }));
+    if (result.ok) {
+      router.push(`/assistant/${result.id}`);
+      return;
+    }
+    setBusy(false);
+    setError(result.error);
+  }
+
+  return (
+    <form
+      method="post"
+      className="flex flex-col gap-3"
+      aria-labelledby={`${ids}-heading`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <h2 id={`${ids}-heading`} className="text-[15px] font-semibold">
+        Generate with the Assistant
+      </h2>
+      <p className="text-[13px] text-asst-muted">
+        The Assistant writes a scenario for each story, replaces the scenarios above with them, tries each one and reports the stories it could not script. It
+        opens as a chat you can follow.
+      </p>
+      <ScenarioGenerationFields draft={draft} onChange={setDraft} disabled={busy} />
+      {links.length < 2 ? null : (
+        <div className="flex flex-col gap-1 text-[13px]">
+          <label htmlFor={`${ids}-link`}>Link to write them for</label>
+          <select id={`${ids}-link`} value={linkLabel} disabled={busy} onChange={(event) => setLinkLabel(event.target.value)} className={`${FIELD} max-w-xs`}>
+            <option value="">The first link</option>
+            {links.map((label) => (
+              <option key={label} value={label}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {error === null ? null : (
+        <p role="alert" className="whitespace-pre-wrap text-[13px] text-asst-error">
+          {error}
+        </p>
+      )}
+      <div>
+        <button type="submit" className={PRIMARY} disabled={busy}>
+          {busy ? "Starting…" : "Generate scenarios"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The conversations that were started to write this project's scenarios, newest first. */
+function Generations({ generations }: Readonly<{ generations: FeedbackScenariosPageData["generations"] }>) {
+  const ids = useId();
+  if (generations.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-labelledby={`${ids}-heading`} className="flex flex-col gap-2">
+      <h2 id={`${ids}-heading`} className="text-[15px] font-semibold">
+        Past generations
+      </h2>
+      <ul className="flex flex-col divide-y divide-asst-line rounded-xl border border-asst-line">
+        {generations.map((generation) => (
+          <li key={generation.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
+            <Link href={`/assistant/${generation.conversationId}`} className={LINK}>
+              {generation.title ?? "Untitled conversation"}
+            </Link>
+            <span className="text-asst-muted">{when(generation.createdAt)}</span>
+            <span className="text-asst-muted">{described(generation.inputs)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function described(inputs: FeedbackScenariosPageData["generations"][number]["inputs"]): string {
+  const parts = [];
+  if (inputs.jiraKeys.length > 0) {
+    parts.push(inputs.jiraKeys.join(", "));
+  }
+  if (inputs.sources.length > 0) {
+    parts.push(inputs.sources.join(", "));
+  }
+  return parts.join(" · ");
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { createFeedbackProject, probeFeedbackLink } from "@/app/_actions/feedback";
+import { createFeedbackProject, generateFeedbackScenarios, probeFeedbackLink } from "@/app/_actions/feedback";
 import { AssistantFrame, loadFrame } from "@/app/assistant/frame";
 import { FeedbackWizard, type WizardActions } from "@/components/feedback/dev/FeedbackWizard";
 import { FeedbackHeader } from "@/components/feedback/dev/ProjectList";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "New feedback project" };
 
-const ACTIONS: WizardActions = { probe: probeFeedbackLink, create: createFeedbackProject };
+const ACTIONS: WizardActions = { probe: probeFeedbackLink, create: createFeedbackProject, generate: generateFeedbackScenarios };
 
 /** Setting up a new feedback project, which ends with the links to send to reviewers. */
 export default async function NewFeedbackProjectPage() {

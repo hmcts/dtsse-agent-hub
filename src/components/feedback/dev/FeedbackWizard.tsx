@@ -7,6 +7,7 @@ import type { FeedbackProjectView } from "@/feedback/store";
 import type { ActionResult } from "@/web/action";
 import { FIELD, isTargetUrl, LINK, PRIMARY, plural, reviewPath, SECONDARY } from "./look";
 import { CopyField, call, PeoplePicker, type PickedPerson, useOrigin } from "./parts";
+import { draftError, draftInput, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
 
 /**
  * Setting up a feedback project in three steps: the prototype (its name and the links reviewers open), the people and
@@ -16,6 +17,9 @@ import { CopyField, call, PeoplePicker, type PickedPerson, useOrigin } from "./p
  * A link row left wholly blank is dropped rather than refused, so an extra "Add another link" costs nothing, and a
  * link given no label is named after its address.
  *
+ * The last step can also ask the Assistant to write the project's scenarios from Jira epics and stories once it is
+ * created. The project is made first and stands whatever becomes of that: a refusal is shown beside the share links.
+ *
  * Each link is checked as it is entered (`probeFeedbackLink`): an address no link may point at stops the wizard, and
  * one the hub could not reach just now is a warning the owner can carry on past.
  */
@@ -23,6 +27,7 @@ import { CopyField, call, PeoplePicker, type PickedPerson, useOrigin } from "./p
 export interface WizardActions {
   probe: (input: { url: unknown }) => Promise<ActionResult<{ probe: ProbeOutcome }>>;
   create: (input: unknown) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
+  generate: (input: { projectId: unknown; jiraKeys: unknown; stories: unknown; sources?: unknown }) => Promise<ActionResult<{ id: string }>>;
 }
 
 interface LinkRow {
@@ -102,6 +107,9 @@ export function FeedbackWizard({
   const [warned, setWarned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<FeedbackProjectView | null>(null);
+  const [draft, setDraft] = useState<GenerationDraft>(EMPTY_DRAFT);
+  const [generate, setGenerate] = useState(false);
+  const [generation, setGeneration] = useState<{ id: string } | { error: string } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
 
@@ -188,6 +196,11 @@ export function FeedbackWizard({
   }
 
   async function create(): Promise<void> {
+    const problem = generate ? draftError(draft) : null;
+    if (problem !== null) {
+      setError(problem);
+      return;
+    }
     setBusy(true);
     setError(null);
     const result = await call(() =>
@@ -203,11 +216,16 @@ export function FeedbackWizard({
         retention_days: Number(retention)
       })
     );
-    setBusy(false);
     if (!result.ok) {
+      setBusy(false);
       setError(result.error);
       return;
     }
+    if (generate) {
+      const started = await call(() => actions.generate({ projectId: result.project.id, ...draftInput(draft) }));
+      setGeneration(started.ok ? { id: started.id } : { error: started.error });
+    }
+    setBusy(false);
     setCreated(result.project);
     go(DONE);
   }
@@ -381,6 +399,18 @@ export function FeedbackWizard({
             <dt className="text-asst-muted">Kept for</dt>
             <dd>{plural(Number(retention), "day")}</dd>
           </dl>
+          <fieldset className="flex flex-col gap-3 rounded-xl border border-asst-line px-4 py-3">
+            <legend className="px-1 text-sm font-semibold">Scenarios (optional)</legend>
+            <p className="text-pretty text-[13px] text-asst-body">
+              Scenarios are the user stories reviewers try, each with the steps that set its case up. The Assistant can write them from Jira epics and stories,
+              push them to the project and try each one.
+            </p>
+            <ScenarioGenerationFields draft={draft} onChange={setDraft} disabled={busy} />
+            <div className="flex items-start gap-2 text-[13px]">
+              <input id={`${ids}-generate`} type="checkbox" checked={generate} onChange={(event) => setGenerate(event.target.checked)} className="mt-0.5" />
+              <label htmlFor={`${ids}-generate`}>Generate scenarios after creating</label>
+            </div>
+          </fieldset>
           <Problem error={error} />
           <div className="flex gap-2">
             {back}
@@ -406,6 +436,18 @@ export function FeedbackWizard({
               </li>
             ))}
           </ul>
+          {generation === null ? null : "id" in generation ? (
+            <p role="status" className="text-[13px] text-asst-body">
+              The Assistant is writing the scenarios.{" "}
+              <Link href={`/assistant/${generation.id}`} className={LINK}>
+                Follow the conversation
+              </Link>
+            </p>
+          ) : (
+            <p role="alert" className="text-[13px] text-asst-warn">
+              The project is made, but the Assistant could not be started: {generation.error}. You can generate the scenarios from the project's Scenarios page.
+            </p>
+          )}
           <div>
             <Link href={`/assistant/feedback/${created.id}`} className={PRIMARY}>
               Go to project

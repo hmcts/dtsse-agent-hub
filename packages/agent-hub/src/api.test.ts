@@ -1131,3 +1131,48 @@ describe("createApi stream", () => {
     expect(error.message).toBe(`GET /api/agent/${agentId}/stream failed: 404`);
   });
 });
+
+describe("createApi feedback scenarios", () => {
+  const PROJECT = "3f8a6a1e-1234-4000-8000-00000000000b";
+
+  it("should read, replace and try a project's scenarios through the pod's routes, with the launch token", async () => {
+    // Arrange
+    hub.feedbackProjects.set(PROJECT, { generating: true, groups: [], scenarios: [], outcomes: new Map() });
+    const body = { groups: [{ title: "Epic", scenarios: [{ title: "A" }] }] };
+
+    // Act
+    const put = await pod.putFeedbackScenarios(VID, PROJECT, body);
+    const read = await pod.feedbackScenarios(VID, PROJECT);
+    hub.feedbackProjects.get(PROJECT)?.outcomes.set("scenario-0-0", { status: "passed", steps_completed: 1, step_count: 1, duration_ms: 5, error: null });
+    const tried = await pod.testFeedbackScenario(VID, PROJECT, "scenario-0-0");
+
+    // Assert
+    expect(put).toEqual({ groups: 1, scenarios: 1 });
+    expect(read.groups).toEqual(body.groups);
+    expect(read.scenarios).toEqual([expect.objectContaining({ id: "scenario-0-0", title: "A", group_title: "Epic" })]);
+    expect(tried).toMatchObject({ scenario_id: "scenario-0-0", status: "passed" });
+  });
+
+  it("should throw an ApiError carrying the hub's lines when a put is refused", async () => {
+    // Arrange
+    hub.feedbackProjects.set(PROJECT, { generating: true, groups: [], scenarios: [], outcomes: new Map() });
+
+    // Act
+    const error = await pod.putFeedbackScenarios(VID, PROJECT, { groups: [{ title: "" }] }).catch((e) => e);
+
+    // Assert
+    expect(error.status).toBe(400);
+    expect(error.body.error).toContain("groups.0.title");
+  });
+
+  it("should answer 404 for a scenario the project does not have, on a try", async () => {
+    // Arrange
+    hub.feedbackProjects.set(PROJECT, { generating: true, groups: [], scenarios: [], outcomes: new Map() });
+
+    // Act
+    const error = await pod.testFeedbackScenario(VID, PROJECT, "nope").catch((e) => e);
+
+    // Assert
+    expect(error.status).toBe(404);
+  });
+});

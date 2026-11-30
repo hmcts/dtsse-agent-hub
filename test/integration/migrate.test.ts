@@ -201,6 +201,7 @@ describe("migrate", () => {
       "feedback_refinement",
       "feedback_refinement_thread",
       "feedback_scenario",
+      "feedback_scenario_generation",
       "feedback_scenario_group",
       "feedback_scenario_run",
       "feedback_thread",

@@ -13,11 +13,12 @@ import {
 } from "./plugins.ts";
 
 describe("ALWAYS_ON_PLUGINS", () => {
-  it("should hold slides and the Microsoft 365 plugins and not welsh", () => {
-    expect(ALWAYS_ON_PLUGINS).toEqual(["slides", "m365", "m365-files"]);
+  it("should hold slides, the Microsoft 365 plugins and feedback scenarios, and not welsh", () => {
+    expect(ALWAYS_ON_PLUGINS).toEqual(["slides", "m365", "m365-files", "feedback-scenarios"]);
     expect(isAlwaysOn("slides")).toBe(true);
     expect(isAlwaysOn("m365")).toBe(true);
     expect(isAlwaysOn("m365-files")).toBe(true);
+    expect(isAlwaysOn("feedback-scenarios")).toBe(true);
     expect(isAlwaysOn("welsh")).toBe(false);
   });
 
@@ -155,8 +156,8 @@ describe("tickedPlugins", () => {
 
 describe("podPlugins", () => {
   it("should add the always-on plugins to what is stored, once and in code-point order", () => {
-    expect(podPlugins([])).toEqual(["m365", "m365-files", "slides"]);
-    expect(podPlugins(["pcs", "welsh"])).toEqual(["m365", "m365-files", "pcs", "slides", "welsh"]);
+    expect(podPlugins([])).toEqual(["feedback-scenarios", "m365", "m365-files", "slides"]);
+    expect(podPlugins(["pcs", "welsh"])).toEqual(["feedback-scenarios", "m365", "m365-files", "pcs", "slides", "welsh"]);
   });
 
   it("should give the same list when a row still holds slides", () => {

@@ -531,3 +531,21 @@ export type VideoResponse = {
   /** Where the MP4 can be downloaded from, for a limited time. */
   download_url: string;
 };
+
+/** A project's scenarios as the hub's import takes them, and where each is, for choosing one to try. */
+export type FeedbackScenariosResponse = {
+  groups: unknown[];
+  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; last_run_status: string | null }[];
+};
+
+export type FeedbackScenariosPut = { groups: number; scenarios: number };
+
+/** How one try of a scenario on the runner ended. */
+export type FeedbackScenarioTest = {
+  scenario_id: string;
+  status: "passed" | "failed";
+  steps_completed: number;
+  step_count: number;
+  duration_ms: number;
+  error: string | null;
+};

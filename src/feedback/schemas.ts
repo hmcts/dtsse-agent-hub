@@ -338,3 +338,6 @@ export function issueLines(error: z.ZodError, max = 10): string[] {
   const lines = error.issues.slice(0, max).map((issue) => (issue.path.length === 0 ? issue.message : `${issue.path.join(".")}: ${issue.message}`));
   return error.issues.length > max ? [...lines, `and ${error.issues.length - max} more`] : lines;
 }
+
+/** A pod's request to try one of the project's scenarios. */
+export const testScenarioBody = z.strictObject({ scenario_id: z.uuid() });

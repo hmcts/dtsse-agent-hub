@@ -4,6 +4,7 @@ import { type FeedbackMentionView, listMentions } from "../feedback/mention-stor
 import type { MentionablePerson } from "../feedback/mentions.ts";
 import { projectsLastActive } from "../feedback/nav-store.ts";
 import { type FeedbackRecordingDetail, type FeedbackRecordingView, getRecording, listRecordings, recordingPages } from "../feedback/recording-store.ts";
+import { type GenerationView, listGenerations } from "../feedback/scenario-generation-store.ts";
 import { listScenarioSecretNames } from "../feedback/scenario-run-store.ts";
 import { listScenarioGroups, type ScenarioGroupView } from "../feedback/scenario-store.ts";
 import { type FeedbackProjectSummary, type FeedbackProjectView, getProject, listProjects, mentionablePeople } from "../feedback/store.ts";
@@ -112,6 +113,8 @@ export interface FeedbackScenariosPageData {
   groups: ScenarioGroupView[];
   /** The names of the recipe secrets set, never their values. */
   secretNames: string[];
+  /** The conversations started to write the scenarios, newest first. */
+  generations: GenerationView[];
 }
 
 export async function feedbackScenariosPage(viewer: Identity, projectId: string): Promise<FeedbackScenariosPageData | undefined> {
@@ -120,7 +123,8 @@ export async function feedbackScenariosPage(viewer: Identity, projectId: string)
     return {
       project,
       groups: await listScenarioGroups(prisma, viewer.oid, project.id),
-      secretNames: await listScenarioSecretNames(prisma, viewer.oid, project.id)
+      secretNames: await listScenarioSecretNames(prisma, viewer.oid, project.id),
+      generations: await listGenerations(prisma, viewer.oid, project.id)
     };
   });
 }

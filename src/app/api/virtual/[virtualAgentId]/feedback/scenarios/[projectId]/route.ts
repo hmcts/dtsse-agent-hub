@@ -1,0 +1,32 @@
+import { HttpError, json, readJson } from "@/agent-api/http";
+import { virtualRoute } from "@/agent-api/route";
+import { scenarioImportJson, scenarioIndex } from "@/feedback/scenario-export";
+import { podScenarioOwner } from "@/feedback/scenario-generation-store";
+import { requireFeedbackOn } from "@/feedback/scenario-pod";
+import { listScenarioGroups, replaceScenarios } from "@/feedback/scenario-store";
+import { issueLines, scenarioImportBody } from "@/feedback/schemas";
+import { prisma } from "@/store/prisma";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Params = { virtualAgentId: string; projectId: string };
+
+/** The project's scenarios as the import takes them (`groups`), and where each is (`scenarios`), for the pod writing them. */
+export const GET = virtualRoute<Params>(async ({ virtualAgent, params }) => {
+  requireFeedbackOn();
+  const ownerOid = await podScenarioOwner(prisma, virtualAgent, params.projectId);
+  const groups = await listScenarioGroups(prisma, ownerOid, params.projectId);
+  return json({ ...scenarioImportJson(groups), scenarios: scenarioIndex(groups) });
+});
+
+/** Replaces the project's scenarios with the import in the body, refused whole with every issue, one to a line. */
+export const PUT = virtualRoute<Params>(async ({ virtualAgent, request, params }) => {
+  requireFeedbackOn();
+  const ownerOid = await podScenarioOwner(prisma, virtualAgent, params.projectId);
+  const parsed = scenarioImportBody.safeParse(await readJson(request));
+  if (!parsed.success) {
+    throw new HttpError(400, issueLines(parsed.error).join("\n"));
+  }
+  return json(await replaceScenarios(prisma, ownerOid, params.projectId, parsed.data));
+});
