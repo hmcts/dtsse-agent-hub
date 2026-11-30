@@ -1,0 +1,19 @@
+{
+  // Run by Node directly, with nothing from the Next app reachable: `nodenext` resolution, no DOM, and relative imports
+  // that carry `.ts`, which `tsconfig.build.json` rewrites for the emitted JavaScript.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["esnext"],
+    "types": ["node"],
+    "allowJs": false,
+    "noEmit": true,
+    "verbatimModuleSyntax": true,
+    "incremental": false,
+    "plugins": [],
+    "paths": {}
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

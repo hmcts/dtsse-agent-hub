@@ -1,6 +1,7 @@
 import {
   addFeedbackLink,
   archiveFeedbackProject,
+  clearFeedbackScenarioSecret,
   deleteFeedbackScenario,
   importFeedbackScenarios,
   moveFeedbackScenario,
@@ -10,8 +11,10 @@ import {
   revokeFeedbackLink,
   rotateFeedbackLink,
   setFeedbackMembers,
+  setFeedbackScenarioSecret,
   setFeedbackTheme,
   setFeedbackThreadStatus,
+  testFeedbackScenario,
   updateFeedbackScenario,
   updateFeedbackSettings
 } from "@/app/_actions/feedback";
@@ -38,5 +41,8 @@ export const SCENARIO_ACTIONS: ScenarioActions = {
   import: importFeedbackScenarios,
   update: updateFeedbackScenario,
   remove: deleteFeedbackScenario,
-  move: moveFeedbackScenario
+  move: moveFeedbackScenario,
+  test: testFeedbackScenario,
+  setSecret: setFeedbackScenarioSecret,
+  clearSecret: clearFeedbackScenarioSecret
 };

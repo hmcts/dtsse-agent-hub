@@ -22,7 +22,12 @@ function actions(): Mocked {
     import: vi.fn().mockResolvedValue({ ok: true, groups: 1, scenarios: 2 }),
     update: vi.fn().mockResolvedValue({ ok: true }),
     remove: vi.fn().mockResolvedValue({ ok: true }),
-    move: vi.fn().mockResolvedValue({ ok: true })
+    move: vi.fn().mockResolvedValue({ ok: true }),
+    test: vi
+      .fn()
+      .mockResolvedValue({ ok: true, result: { status: "passed", stepsCompleted: 2, stepCount: 2, durationMs: 4321, error: null, startPath: "/begin" } }),
+    setSecret: vi.fn().mockResolvedValue({ ok: true, names: ["PASSWORD", "TOKEN"] }),
+    clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] })
   } as unknown as Mocked;
 }
 
@@ -46,13 +51,14 @@ function scenario(id: string, title: string): ScenarioView {
   };
 }
 
-function data(archived = false, withGroups = true) {
+function data(archived = false, withGroups = true, lastRun: Partial<ScenarioView> = {}) {
   const base = pageData();
   return {
     project: { ...base.project, archivedAt: archived ? "2026-01-01T00:00:00Z" : null },
     groups: withGroups
-      ? [{ id: "g1", title: "Make a claim", jiraKey: "HDPI-1", position: 0, scenarios: [scenario("s1", "First"), scenario("s2", "Second")] }]
-      : []
+      ? [{ id: "g1", title: "Make a claim", jiraKey: "HDPI-1", position: 0, scenarios: [{ ...scenario("s1", "First"), ...lastRun }, scenario("s2", "Second")] }]
+      : [],
+    secretNames: ["PASSWORD"]
   };
 }
 
@@ -166,5 +172,121 @@ describe("ScenariosView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
 
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("{{x}} is not defined"));
+  });
+
+  it("should show how the last try went, and why it failed", () => {
+    render(
+      <ScenariosView
+        data={data(false, true, { lastRunStatus: "failed", lastRunAt: "2026-01-02T10:03:00Z", lastRunError: "click Continue: timed out" })}
+        actions={actions()}
+      />
+    );
+
+    expect(screen.getByText(/^Failed /).textContent).toContain("2 Jan");
+    expect(screen.getByText("click Continue: timed out")).toBeTruthy();
+    expect(screen.getAllByText("Not tested")).toHaveLength(1);
+  });
+
+  it("should show a passed try", () => {
+    render(<ScenariosView data={data(false, true, { lastRunStatus: "passed", lastRunAt: "2026-01-02T10:03:00Z" })} actions={actions()} />);
+
+    expect(screen.getByText(/^Passed /)).toBeTruthy();
+  });
+
+  it("should test a scenario, showing it pending and then what the runner found", async () => {
+    const a = actions();
+    let finish: (value: unknown) => void = () => undefined;
+    a.test.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    render(<ScenariosView data={data(false, true, { lastRunStatus: "passed", lastRunAt: "2026-01-02T10:03:00Z" })} actions={a} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[0] as HTMLElement);
+    expect(await screen.findByRole("button", { name: "Testing…" })).toBeTruthy();
+    expect(screen.getByText("Testing…", { selector: "span" })).toBeTruthy();
+    expect(a.test).toHaveBeenCalledWith({ scenarioId: "s1" });
+
+    finish({ ok: true, result: { status: "passed", stepsCompleted: 2, stepCount: 2, durationMs: 4321, error: null, startPath: "/begin" } });
+    expect(await screen.findByText(/2 of 2 steps in 4.3s · lands at \/begin/)).toBeTruthy();
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("should show a first test as the badge, not as Not tested, and a fresh result over the recorded one", async () => {
+    const a = actions();
+    a.test.mockResolvedValueOnce({ ok: true, result: { status: "passed", stepsCompleted: 1, stepCount: 1, durationMs: 100, error: null, startPath: null } });
+    a.test.mockResolvedValueOnce({ ok: true, result: { status: "failed", stepsCompleted: 0, stepCount: 1, durationMs: 100, error: "boom", startPath: null } });
+    render(<ScenariosView data={data(false, true, { lastRunStatus: "failed", lastRunAt: "2026-01-02T10:03:00Z", lastRunError: "old" })} actions={a} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[1] as HTMLElement);
+    expect(await screen.findByText(/^Passed /)).toBeTruthy();
+    expect(screen.queryAllByText("Not tested")).toHaveLength(0);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[0] as HTMLElement);
+    expect(await screen.findByText("boom")).toBeTruthy();
+    expect(screen.queryByText("old")).toBeNull();
+    expect(screen.getByText(/^Failed /).textContent).not.toContain("2 Jan");
+  });
+
+  it("should show the error of a try that failed, and one the runner could not make", async () => {
+    const a = actions();
+    a.test.mockResolvedValueOnce({
+      ok: true,
+      result: { status: "failed", stepsCompleted: 1, stepCount: 3, durationMs: 900, error: "expected h1 to be visible", startPath: null }
+    });
+    a.test.mockResolvedValueOnce({ ok: false, error: "the scenario runner is not configured" });
+    render(<ScenariosView data={data(false, true, { lastRunStatus: "failed", lastRunAt: "2026-01-02T10:03:00Z", lastRunError: "old" })} actions={a} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[0] as HTMLElement);
+    expect(await screen.findByText("expected h1 to be visible")).toBeTruthy();
+    expect(screen.getByText(/1 of 3 steps in 0.9s/)).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[1] as HTMLElement);
+    expect((await screen.findByRole("alert")).textContent).toBe("the scenario runner is not configured");
+  });
+
+  it("should offer no Test button on an archived project", () => {
+    render(<ScenariosView data={data(true)} actions={actions()} />);
+
+    expect(screen.queryByRole("button", { name: "Test" })).toBeNull();
+    expect(screen.queryByText("Secrets")).toBeNull();
+  });
+
+  it("should list the secret names and never a value, and clear one", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    expect(screen.getByText("PASSWORD")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear PASSWORD" }));
+    await waitFor(() => expect(a.clearSecret).toHaveBeenCalledWith({ projectId: "p1", name: "PASSWORD" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+  });
+
+  it("should set a secret with a hidden value, then empty the form", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    const set = screen.getByRole("button", { name: "Set secret" }) as HTMLButtonElement;
+    expect(set.disabled).toBe(true);
+    const value = screen.getByLabelText("Secret value") as HTMLInputElement;
+    expect(value.type).toBe("password");
+    fireEvent.change(screen.getByLabelText("Secret name"), { target: { value: "TOKEN" } });
+    fireEvent.change(value, { target: { value: "s3cret" } });
+    fireEvent.click(set);
+
+    await waitFor(() => expect(a.setSecret).toHaveBeenCalledWith({ projectId: "p1", name: "TOKEN", value: "s3cret" }));
+    await waitFor(() => expect(value.value).toBe(""));
+    expect((screen.getByLabelText("Secret name") as HTMLInputElement).value).toBe("");
+  });
+
+  it("should keep what was typed and show the refusal when a secret is refused", async () => {
+    const a = actions();
+    a.setSecret.mockResolvedValueOnce({ ok: false, error: "name: must be 1 to 60 letters" });
+    render(<ScenariosView data={{ ...data(), secretNames: [] }} actions={a} />);
+
+    expect(screen.getByText("None set.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Secret name"), { target: { value: "bad name" } });
+    fireEvent.change(screen.getByLabelText("Secret value"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set secret" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("name: must be 1 to 60 letters");
+    expect((screen.getByLabelText("Secret name") as HTMLInputElement).value).toBe("bad name");
   });
 });

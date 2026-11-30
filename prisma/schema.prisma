@@ -1202,6 +1202,8 @@ model FeedbackProject {
   maskInputs    Boolean   @default(false) @map("mask_inputs")
   /// 1–365 days a thread or recording is kept.
   retentionDays Int       @default(90) @map("retention_days")
+  /// The sealed map of recipe secrets by name (src/feedback/scenario-secrets.ts); null is none.
+  scenarioSecrets String? @map("scenario_secrets")
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
