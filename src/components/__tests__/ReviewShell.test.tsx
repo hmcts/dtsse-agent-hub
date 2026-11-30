@@ -236,6 +236,30 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function startRecording({ hangOnComplete = false }: { hangOnComplete?: boolean } = {}): Promise<string[]> {
+  const completes: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      if (url.endsWith("/complete")) {
+        completes.push(url);
+        if (hangOnComplete) {
+          return await new Promise<Response>(() => undefined);
+        }
+      }
+      return answer(url, method, typeof init.body === "string" ? JSON.parse(init.body) : init.body);
+    })
+  );
+  shell();
+  await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+  fireEvent.click(screen.getByRole("button", { name: "Record" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+  await settle();
+  await settle();
+  return completes;
+}
+
 describe("ReviewShell", () => {
   it("should frame the prototype sandboxed and without top navigation", () => {
     shell();
@@ -275,23 +299,7 @@ describe("ReviewShell", () => {
     });
 
     it("should ask before leaving while recording and stop the recording when the page is hidden", async () => {
-      const completes: string[] = [];
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (url: string, init: RequestInit = {}) => {
-          const method = init.method ?? "GET";
-          if (url.endsWith("/complete")) {
-            completes.push(url);
-          }
-          return answer(url, method, typeof init.body === "string" ? JSON.parse(init.body) : init.body);
-        })
-      );
-      shell();
-      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-      fireEvent.click(screen.getByRole("button", { name: "Record" }));
-      fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
-      await settle();
-      await settle();
+      const completes = await startRecording();
       expect(leave()).toBe(true);
 
       window.dispatchEvent(new Event("pagehide"));
@@ -426,24 +434,7 @@ describe("ReviewShell", () => {
 
   it("should stop once at the time limit when finishing the recording takes longer than a tick", async () => {
     vi.setSystemTime(new Date("2026-11-13T10:00:00.000Z"));
-    const completes: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init: RequestInit = {}) => {
-        const method = init.method ?? "GET";
-        if (url.endsWith("/complete")) {
-          completes.push(url);
-          return await new Promise<Response>(() => undefined);
-        }
-        return answer(url, method, typeof init.body === "string" ? JSON.parse(init.body) : init.body);
-      })
-    );
-    shell();
-    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
-    fireEvent.click(screen.getByRole("button", { name: "Record" }));
-    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
-    await settle();
-    await settle();
+    const completes = await startRecording({ hangOnComplete: true });
 
     vi.setSystemTime(Date.now() + MAX_RECORDING_MS);
     await settle(1000);
