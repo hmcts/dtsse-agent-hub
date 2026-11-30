@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { z } from "zod";
+import { canEditFeedbackScenarios } from "@/access/rules";
 import { HttpError, parse } from "@/agent-api/http";
 import { deleteConversation, startConversation } from "@/app/_actions/assistant";
 import { markMentionsSeen } from "@/feedback/mention-store";
@@ -9,7 +10,9 @@ import { markProjectSeen, pinProject } from "@/feedback/nav-store";
 import { type ProbeOutcome, probeTarget } from "@/feedback/probe";
 import { checkTheme, isRefineMode, MAX_THEME, refinementRequest } from "@/feedback/refinement";
 import { recordRefinement, refinableThreads, setThreadsTheme } from "@/feedback/refinement-store";
-import { changeScenarioSecret, recordScenarioTest, scenarioForTest } from "@/feedback/scenario-run-store";
+import { generateScenariosBody, generationRequest, inputsOf } from "@/feedback/scenario-generation";
+import { recordGeneration } from "@/feedback/scenario-generation-store";
+import { changeScenarioSecret, listScenarioSecretNames, recordScenarioTest, scenarioForTest } from "@/feedback/scenario-run-store";
 import { scenarioSecretBody, scenarioSecretNameBody } from "@/feedback/scenario-secrets";
 import { deleteScenario, moveScenario, replaceScenarios, updateScenario } from "@/feedback/scenario-store";
 import { type ScenarioTestResult, testScenario } from "@/feedback/scenario-test";
@@ -24,7 +27,7 @@ import {
   scenarioImportBody,
   updateScenarioBody
 } from "@/feedback/schemas";
-import { feedbackEnabled } from "@/feedback/settings";
+import { feedbackEnabled, feedbackSignInOrigins } from "@/feedback/settings";
 import {
   addLink,
   archiveProject,
@@ -313,6 +316,66 @@ export async function refineFeedback(input: { projectId: unknown; threadIds: unk
       // and a second click would only start another, so it goes.
       await deleteConversation({ conversationId: started.id });
       throw error;
+    }
+    revalidatePath(PAGES, "layout");
+    return { ok: true, id: started.id };
+  });
+}
+
+/**
+ * Starts a conversation that writes the project's scenarios from Jira epics and pasted stories, and records that it
+ * does, which is what lets its pod push and try them. The conversation is started as any is, so it is refused the same
+ * way while the Workspace is off or the person has accounts still to connect.
+ */
+export async function generateFeedbackScenarios(input: {
+  projectId: unknown;
+  jiraKeys: unknown;
+  stories: unknown;
+  linkLabel?: unknown;
+  sources?: unknown;
+}): Promise<ActionResult<{ id: string }>> {
+  return await runAction<{ id: string }>("generate feedback scenarios", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const body = parseLines(generateScenariosBody, {
+      jiraKeys: strings(input.jiraKeys),
+      stories: typeof input.stories === "string" ? input.stories : "",
+      ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
+      sources: strings(input.sources)
+    });
+    const projectId = text(input.projectId);
+    const project = await getProject(prisma, viewer.oid, projectId);
+    if (!canEditFeedbackScenarios(project.access)) {
+      throw new HttpError(403, "only the project's team can write its scenarios");
+    }
+    if (project.archivedAt !== null) {
+      throw new HttpError(409, "that project is archived");
+    }
+    const links = project.links.filter((link) => link.revokedAt === null).map((link) => ({ label: link.label, origin: link.origin }));
+    if (body.linkLabel !== null && !links.some((link) => link.label === body.linkLabel)) {
+      return { ok: false, error: `linkLabel: no live link is labelled "${body.linkLabel}"` };
+    }
+    const request = generationRequest({
+      projectId: project.id,
+      projectName: project.name,
+      links,
+      signInOrigins: feedbackSignInOrigins(),
+      secretNames: await listScenarioSecretNames(prisma, viewer.oid, project.id),
+      input: body,
+      now: new Date()
+    });
+    if ("error" in request) {
+      return { ok: false, error: request.error };
+    }
+    // Recorded before the first message is sent, so the pod's first command already has its grant.
+    const started = await startConversation({
+      ...request,
+      beforeSend: (conversationId) => recordGeneration(prisma, viewer.oid, project.id, conversationId, inputsOf(body))
+    });
+    if (!started.ok) {
+      return started;
     }
     revalidatePath(PAGES, "layout");
     return { ok: true, id: started.id };

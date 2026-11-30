@@ -1,0 +1,40 @@
+import type { ScenarioGroupView } from "./scenario-store.ts";
+
+/**
+ * A project's scenarios as the import takes them, so a file written out can be edited and put back unchanged in
+ * everything it did not touch. Empty optional fields are left out. A scenario names its link only when that link is
+ * live and no other live link has its label: the import refuses a label no live link has, or more than one does, and
+ * leaves it out to mean the first live link.
+ */
+export function scenarioImportJson(groups: readonly ScenarioGroupView[], liveLinks: readonly { id: string; label: string }[]) {
+  const nameable = (scenario: { linkId: string; linkLabel: string }) =>
+    liveLinks.some((link) => link.id === scenario.linkId) && liveLinks.filter((link) => link.label === scenario.linkLabel).length === 1;
+  return {
+    groups: groups.map((group) => ({
+      title: group.title,
+      ...(group.jiraKey === null ? {} : { jiraKey: group.jiraKey }),
+      scenarios: group.scenarios.map((scenario) => ({
+        title: scenario.title,
+        ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }),
+        ...(nameable(scenario) ? { linkLabel: scenario.linkLabel } : {}),
+        story: scenario.story,
+        ...(scenario.background === "" ? {} : { background: scenario.background }),
+        ...(scenario.acceptanceCriteria.length === 0 ? {} : { acceptanceCriteria: scenario.acceptanceCriteria }),
+        recipe: scenario.recipe
+      }))
+    }))
+  };
+}
+
+/** Where each scenario is, for choosing one to try: its id, its title, its group's and how it last fared. */
+export function scenarioIndex(groups: readonly ScenarioGroupView[]) {
+  return groups.flatMap((group) =>
+    group.scenarios.map((scenario) => ({
+      id: scenario.id,
+      title: scenario.title,
+      group_title: group.title,
+      jira_key: scenario.jiraKey,
+      last_run_status: scenario.lastRunStatus
+    }))
+  );
+}

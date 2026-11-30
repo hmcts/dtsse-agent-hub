@@ -117,6 +117,16 @@ export async function listScenarioGroups(db: Database, viewerOid: string, projec
   return groups.map((group) => ({ ...group, scenarios: group.scenarios.map(scenarioView) }));
 }
 
+/** The project's live links, first made first, which is the order an import without a `linkLabel` picks the first of. */
+export async function listLiveLinks(db: Database, viewerOid: string, projectId: string): Promise<{ id: string; label: string }[]> {
+  await teamProject(db, viewerOid, projectId);
+  return await db.feedbackLink.findMany({
+    where: { projectId, revokedAt: null },
+    select: { id: true, label: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }]
+  });
+}
+
 /** The scenarios written for the link a token names, which is all a reviewer holding it may read; the team reads that link's too. */
 export async function listScenariosForLink(db: Database, viewerOid: string, token: string): Promise<ScenarioView[]> {
   const { link } = await openFeedbackLink(db, viewerOid, token);

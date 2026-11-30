@@ -51,7 +51,9 @@ import {
   MAX_PEOPLE_SUGGESTIONS,
   type MessageRef,
   MIN_PEOPLE_QUERY,
+  POD_SCENARIO_GRANT_MS,
   peopleLookup,
+  podScenarioGrant,
   replyRoute,
   type SharedConversationRef,
   tagRefusal,
@@ -1159,6 +1161,42 @@ describe("prototype feedback", () => {
     it("should show a reviewer, and anyone with no access, neither", () => {
       expect(canSeeFeedbackTeamNotes("reviewer")).toBe(false);
       expect(canSeeFeedbackTeamNotes("none")).toBe(false);
+    });
+  });
+
+  describe("podScenarioGrant", () => {
+    const NOW = new Date("2026-12-01T12:00:00.000Z");
+    const generation = { conversationId: "c1", virtualAgentId: "va-1", createdAt: new Date("2026-12-01T09:00:00.000Z") };
+    const caller = { conversationId: "c1", virtualAgentId: "va-1" };
+
+    it("should grant the conversation the project was started for, on its virtual agent, to an owner or a member", () => {
+      expect(podScenarioGrant("owner", generation, caller, NOW)).toBe("granted");
+      expect(podScenarioGrant("member", generation, caller, NOW)).toBe("granted");
+    });
+
+    it("should report the project as not found when its owner is not on the team", () => {
+      expect(podScenarioGrant("none", generation, caller, NOW)).toBe("not_found");
+    });
+
+    it("should refuse a conversation with no generation, and a pod that names no conversation", () => {
+      expect(podScenarioGrant("owner", null, caller, NOW)).toBe("not_generating");
+      expect(podScenarioGrant("owner", generation, { ...caller, conversationId: null }, NOW)).toBe("not_generating");
+    });
+
+    it("should refuse another conversation of the same virtual agent", () => {
+      expect(podScenarioGrant("owner", generation, { ...caller, conversationId: "c2" }, NOW)).toBe("not_generating");
+    });
+
+    it("should refuse a generation whose conversation is on another virtual agent", () => {
+      expect(podScenarioGrant("owner", { ...generation, virtualAgentId: "va-2" }, caller, NOW)).toBe("not_generating");
+      expect(podScenarioGrant("owner", { ...generation, virtualAgentId: null }, caller, NOW)).toBe("not_generating");
+    });
+
+    it("should refuse a generation seven days old or more, and grant one just inside", () => {
+      const at = (ms: number) => ({ ...generation, createdAt: new Date(NOW.getTime() - ms) });
+
+      expect(podScenarioGrant("owner", at(POD_SCENARIO_GRANT_MS - 1), caller, NOW)).toBe("granted");
+      expect(podScenarioGrant("owner", at(POD_SCENARIO_GRANT_MS), caller, NOW)).toBe("not_generating");
     });
   });
 });

@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
+import { jiraKey } from "./jira-key.ts";
 import {
   DEFAULT_RETENTION_DAYS,
   MAX_ACCEPTANCE_CRITERIA,
   MAX_BROWSER_ACTIONS,
   MAX_COMMENT,
-  MAX_JIRA_KEY,
   MAX_LINK_LABEL,
   MAX_LINKS_PER_PROJECT,
   MAX_MEMBERS,
@@ -266,11 +266,6 @@ export const scenarioRecipe = recipeBase
 
 export type ScenarioRecipe = z.output<typeof scenarioRecipe>;
 
-const jiraKey = z
-  .string()
-  .trim()
-  .max(MAX_JIRA_KEY)
-  .regex(/^[A-Z][A-Z0-9]+-\d+$/, "must be a Jira key such as HDPI-123");
 const scenarioTitle = z.string().trim().min(1).max(MAX_SCENARIO_TITLE);
 const markdown = z.string().max(MAX_SCENARIO_TEXT);
 
@@ -338,3 +333,6 @@ export function issueLines(error: z.ZodError, max = 10): string[] {
   const lines = error.issues.slice(0, max).map((issue) => (issue.path.length === 0 ? issue.message : `${issue.path.join(".")}: ${issue.message}`));
   return error.issues.length > max ? [...lines, `and ${error.issues.length - max} more`] : lines;
 }
+
+/** A pod's request to try one of the project's scenarios. */
+export const testScenarioBody = z.strictObject({ scenario_id: z.uuid() });

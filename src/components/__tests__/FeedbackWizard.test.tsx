@@ -11,15 +11,17 @@ const PASS: ProbeOutcome = { result: "pass", status: 200, reason: "it answered 2
 
 let probe: ReturnType<typeof vi.fn>;
 let create: ReturnType<typeof vi.fn>;
+let generate: ReturnType<typeof vi.fn>;
 let writeText: ReturnType<typeof vi.fn>;
 
 function actions(): WizardActions {
-  return { probe, create } as unknown as WizardActions;
+  return { probe, create, generate } as unknown as WizardActions;
 }
 
 beforeEach(() => {
   probe = vi.fn().mockResolvedValue({ ok: true, probe: PASS });
   create = vi.fn().mockResolvedValue({ ok: true, project: project() });
+  generate = vi.fn().mockResolvedValue({ ok: true, id: "conv-1" });
   writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   vi.stubGlobal(
@@ -304,5 +306,69 @@ describe("blank and labelOf", () => {
     const long = labelOf({ label: "", url: `https://x.example.com/${"a".repeat(100)}` });
     expect(long).toHaveLength(80);
     expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("FeedbackWizard scenarios", () => {
+  async function toLastStep(): Promise<void> {
+    nameIt();
+    await fillLink(1, "Round 1", "https://proto.example.com/start");
+    await next();
+    await next();
+  }
+
+  async function press(): Promise<void> {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    });
+  }
+
+  it("should start no generation when the epics and stories are both empty", async () => {
+    render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
+    await toLastStep();
+
+    await press();
+
+    expect(create).toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(heading()).toBe("Ready to share");
+    expect(screen.queryByText("The Assistant is writing the scenarios.")).toBeNull();
+  });
+
+  it("should create the project, then generate its scenarios and link to the conversation, when epics and stories are filled in", async () => {
+    render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
+    await toLastStep();
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "hdpi-100 HDPI-200" } });
+    fireEvent.change(screen.getByLabelText("Stories (.feature or Markdown)"), { target: { value: "Rule: start" } });
+    await press();
+
+    expect(generate).toHaveBeenCalledWith({ projectId: project().id, jiraKeys: ["HDPI-100", "HDPI-200"], stories: "Rule: start", sources: [] });
+    expect(heading()).toBe("Ready to share");
+    expect(screen.getByRole("link", { name: "Follow the conversation" }).getAttribute("href")).toBe("/assistant/conv-1");
+  });
+
+  it("should create nothing, and say what is wrong, when the epics are not Jira keys", async () => {
+    render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
+    await toLastStep();
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "nope" } });
+    await press();
+
+    expect(screen.getByRole("alert").textContent).toBe("nope is not a Jira key; use keys such as HDPI-123");
+    expect(create).not.toHaveBeenCalled();
+    expect(heading()).toBe("Step 3 of 3: Check and create");
+  });
+
+  it("should still show the share links, and say why, when the generation is refused", async () => {
+    generate.mockResolvedValue({ ok: false, error: "Connect GitHub and Claude to start chatting" });
+    render(<FeedbackWizard actions={actions()} origin="https://hub.example.com" />);
+    await toLastStep();
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "HDPI-1" } });
+    await press();
+
+    expect(heading()).toBe("Ready to share");
+    expect(screen.getByRole("alert").textContent).toContain("Connect GitHub and Claude to start chatting");
   });
 });

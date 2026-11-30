@@ -33,6 +33,9 @@ import type {
   DocmosisList,
   DocmosisResponse,
   DocmosisWritten,
+  FeedbackScenariosPut,
+  FeedbackScenariosResponse,
+  FeedbackScenarioTest,
   FeedResponse,
   GithubExportReport,
   HeartbeatBody,
@@ -72,6 +75,10 @@ import type {
 
 export const DEFAULT_URL = "https://agent-hub.aat.platform.hmcts.net";
 const REQUEST_TIMEOUT_MS = 15000;
+/** A scenario replace rewrites every row of the project in one transaction. */
+const SCENARIO_PUT_TIMEOUT_MS = 60_000;
+/** The runner bounds a run at 120 seconds; the call waits a little longer for its answer. */
+const SCENARIO_TEST_TIMEOUT_MS = 150_000;
 /** One attachment part is up to 4 MiB, which a slow pod connection will not pull inside the JSON timeout. */
 const PART_TIMEOUT_MS = 60000;
 /** How much of a body that is not the contract's `{ error }` object is worth keeping, and saying. */
@@ -146,6 +153,7 @@ export function trimTrailingSlashes(url: string): string {
 
 export type RequestOptions = {
   timeoutMs?: number;
+  headers?: Record<string, string>;
 };
 
 export type FeedParams = { since?: string | number; limit?: number };
@@ -201,6 +209,12 @@ export type Api = {
   putUploads: (virtualId: string, body: UploadsReportBody) => Promise<null>;
   /** What this container's memory cgroup says, which the hub has no way to see for itself either. */
   putMemory: (virtualId: string, body: MemoryReportBody) => Promise<null>;
+  /** A feedback project's scenarios, as the import takes them, for the pod of a conversation writing them. */
+  feedbackScenarios: (virtualId: string, projectId: string) => Promise<FeedbackScenariosResponse>;
+  /** Replaces the project's scenarios with an import; a body the hub refuses is a `400` listing what is wrong. */
+  putFeedbackScenarios: (virtualId: string, projectId: string, body: unknown) => Promise<FeedbackScenariosPut>;
+  /** Tries one scenario on the hub's runner, which can take a couple of minutes. */
+  testFeedbackScenario: (virtualId: string, projectId: string, scenarioId: string) => Promise<FeedbackScenarioTest>;
   getArtefact: (agentId: string) => Promise<Artefact>;
   putArtefact: (agentId: string, body: ArtefactBody) => Promise<ArtefactResponse>;
   /** Every document of the conversation, oldest first, without their markdown. A hub older than several documents answers 404. */
@@ -317,6 +331,8 @@ export function createApi({
   fetchImpl = globalThis.fetch
 }: CreateApiOptions = {}): Api {
   const base = trimTrailingSlashes(baseUrl);
+  // The conversation this session is, which the hub's scenario routes grant by: a pod's other conversations get nothing.
+  const conversationHeader: Record<string, string> = env.AGENT_HUB_CONVERSATION_ID ? { "X-Agent-Hub-Conversation": env.AGENT_HUB_CONVERSATION_ID } : {};
 
   async function headers(extra: Record<string, string> = {}): Promise<Record<string, string>> {
     const h: Record<string, string> = { ...extra };
@@ -330,10 +346,15 @@ export function createApi({
     return h;
   }
 
-  async function request<T>(method: string, path: string, body?: unknown, { timeoutMs = REQUEST_TIMEOUT_MS }: RequestOptions = {}): Promise<T> {
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    { timeoutMs = REQUEST_TIMEOUT_MS, headers: extra = {} }: RequestOptions = {}
+  ): Promise<T> {
     const init: RequestInit = {
       method,
-      headers: await headers(body === undefined ? {} : { "Content-Type": "application/json" }),
+      headers: await headers({ ...extra, ...(body === undefined ? {} : { "Content-Type": "application/json" }) }),
       signal: AbortSignal.timeout(timeoutMs)
     };
     if (body !== undefined) {
@@ -483,6 +504,22 @@ export function createApi({
     conversations: (virtualId) => request<ConversationsResponse>("GET", v(virtualId, "conversations")),
     putUploads: (virtualId, body) => request<null>("PUT", v(virtualId, "uploads"), body),
     putMemory: (virtualId, body) => request<null>("PUT", v(virtualId, "memory"), body),
+    feedbackScenarios: (virtualId, projectId) =>
+      request<FeedbackScenariosResponse>("GET", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`), undefined, {
+        headers: conversationHeader
+      }),
+    putFeedbackScenarios: (virtualId, projectId, body) =>
+      request<FeedbackScenariosPut>("PUT", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`), body, {
+        timeoutMs: SCENARIO_PUT_TIMEOUT_MS,
+        headers: conversationHeader
+      }),
+    testFeedbackScenario: (virtualId, projectId, scenarioId) =>
+      request<FeedbackScenarioTest>(
+        "POST",
+        v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}/test`),
+        { scenario_id: scenarioId },
+        { timeoutMs: SCENARIO_TEST_TIMEOUT_MS, headers: conversationHeader }
+      ),
     getArtefact: (agentId) => request<Artefact>("GET", `${a(agentId)}/artefact`),
     putArtefact: (agentId, body) => request<ArtefactResponse>("PUT", `${a(agentId)}/artefact`, body),
     listArtefacts: (agentId) => request<ArtefactList>("GET", `${a(agentId)}/artefacts`),

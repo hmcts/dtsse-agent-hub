@@ -16,6 +16,8 @@ const refinements = { setThreadsTheme: vi.fn(), refinableThreads: vi.fn(), recor
 const startConversation = vi.fn();
 const deleteConversation = vi.fn();
 const mentions = { markMentionsSeen: vi.fn() };
+const generation = { recordGeneration: vi.fn() };
+const runStore = { listScenarioSecretNames: vi.fn() };
 const probeTarget = vi.fn();
 let enabled = true;
 let resolves = true;
@@ -23,10 +25,12 @@ let resolves = true;
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/viewer/current", () => ({ requireViewer: async () => ({ oid: "alice-oid" }) }));
 vi.mock("@/store/prisma", () => ({ prisma: {} }));
-vi.mock("@/feedback/settings", () => ({ feedbackEnabled: () => enabled }));
+vi.mock("@/feedback/settings", () => ({ feedbackEnabled: () => enabled, feedbackSignInOrigins: () => ["https://idam-sim.example.com"] }));
 vi.mock("@/feedback/store", () => store);
 vi.mock("@/feedback/thread-store", () => threads);
 vi.mock("@/feedback/mention-store", () => mentions);
+vi.mock("@/feedback/scenario-generation-store", () => generation);
+vi.mock("@/feedback/scenario-run-store", () => runStore);
 vi.mock("@/feedback/refinement-store", () => refinements);
 vi.mock("@/app/_actions/assistant", () => ({
   startConversation: (...args: unknown[]) => startConversation(...args),
@@ -315,6 +319,132 @@ describe("refineFeedback", () => {
     enabled = false;
 
     expect((await actions.refineFeedback({ projectId: "p1", threadIds: ["t1"], mode: "each" })).ok).toBe(false);
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+});
+
+describe("generateFeedbackScenarios", () => {
+  const PROJECT = {
+    id: "p1",
+    name: "Claims",
+    access: "member",
+    archivedAt: null,
+    links: [
+      { id: "l1", label: "Version 1", origin: "https://claims.example.com", revokedAt: null },
+      { id: "l2", label: "Old", origin: "https://old.example.com", revokedAt: "2026-11-01T00:00:00.000Z" }
+    ]
+  };
+
+  beforeEach(() => {
+    enabled = true;
+    store.getProject.mockReset().mockResolvedValue(PROJECT);
+    generation.recordGeneration.mockReset().mockResolvedValue(undefined);
+    runStore.listScenarioSecretNames.mockReset().mockResolvedValue(["PASSWORD"]);
+    startConversation.mockReset().mockImplementation(async ({ beforeSend }: { beforeSend: (id: string) => Promise<void> }) => {
+      await beforeSend("conv-1");
+      return { ok: true, id: "conv-1" };
+    });
+    deleteConversation.mockReset().mockResolvedValue({ ok: true });
+  });
+
+  it("should start a conversation from the epics and stories, record it, and answer its id", async () => {
+    const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-10", 4], stories: "Rule: start", sources: ["a.feature"] });
+
+    expect(result).toEqual({ ok: true, id: "conv-1" });
+    const [[request]] = startConversation.mock.calls as [[{ title: string; body: string }]];
+    expect(request.title).toMatch(/^Write scenarios: Claims, /);
+    expect(request.body).toContain("Jira epics: HDPI-10");
+    expect(request.body).toContain("Rule: start");
+    expect(request.body).toContain("- Version 1: https://claims.example.com");
+    expect(request.body).not.toContain("old.example.com");
+    expect(request.body).toContain("- https://idam-sim.example.com");
+    expect(request.body).toContain("- PASSWORD");
+    expect(generation.recordGeneration).toHaveBeenCalledWith({}, "alice-oid", "p1", "conv-1", {
+      jiraKeys: ["HDPI-10"],
+      sources: ["a.feature"],
+      linkLabel: null
+    });
+  });
+
+  it("should refuse input the schema does not allow, before starting anything", async () => {
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "" })).toEqual({
+      ok: false,
+      error: "stories: give at least one Jira epic key or some stories"
+    });
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a link label no live link has", async () => {
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "", linkLabel: "Old" })).toEqual({
+      ok: false,
+      error: 'linkLabel: no live link is labelled "Old"'
+    });
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a viewer who is not on the team, and an archived project", async () => {
+    store.getProject.mockResolvedValue({ ...PROJECT, access: "none" });
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" })).toEqual({
+      ok: false,
+      error: "only the project's team can write its scenarios"
+    });
+
+    store.getProject.mockResolvedValue({ ...PROJECT, archivedAt: "2026-11-01T00:00:00.000Z" });
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" })).toEqual({
+      ok: false,
+      error: "that project is archived"
+    });
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a message too long to send, before starting anything", async () => {
+    runStore.listScenarioSecretNames.mockResolvedValue(Array.from({ length: 1000 }, (_, i) => `SECRET_${i}_${"x".repeat(40)}`));
+
+    const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" });
+
+    expect(result).toMatchObject({ ok: false });
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("should record the generation before the first message is sent", async () => {
+    const order: string[] = [];
+    generation.recordGeneration.mockImplementation(async () => {
+      order.push("recorded");
+    });
+    startConversation.mockImplementation(async ({ beforeSend }: { beforeSend: (id: string) => Promise<void> }) => {
+      await beforeSend("conv-1");
+      order.push("sent");
+      return { ok: true, id: "conv-1" };
+    });
+
+    await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" });
+
+    expect(order).toEqual(["recorded", "sent"]);
+  });
+
+  it("should pass on why the conversation could not start, and record nothing", async () => {
+    startConversation.mockResolvedValue({ ok: false, error: "Connect GitHub and Claude to start chatting" });
+
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" })).toEqual({
+      ok: false,
+      error: "Connect GitHub and Claude to start chatting"
+    });
+    expect(generation.recordGeneration).not.toHaveBeenCalled();
+  });
+
+  it("should say why when the generation cannot be recorded", async () => {
+    generation.recordGeneration.mockRejectedValue(new HttpError(409, "that project is archived"));
+
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" })).toEqual({
+      ok: false,
+      error: "that project is archived"
+    });
+  });
+
+  it("should refuse while prototype feedback is off", async () => {
+    enabled = false;
+
+    expect((await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: ["HDPI-1"], stories: "" })).ok).toBe(false);
     expect(startConversation).not.toHaveBeenCalled();
   });
 });

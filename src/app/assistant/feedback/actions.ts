@@ -3,6 +3,7 @@ import {
   archiveFeedbackProject,
   clearFeedbackScenarioSecret,
   deleteFeedbackScenario,
+  generateFeedbackScenarios,
   importFeedbackScenarios,
   moveFeedbackScenario,
   probeFeedbackLink,
@@ -44,5 +45,6 @@ export const SCENARIO_ACTIONS: ScenarioActions = {
   move: moveFeedbackScenario,
   test: testFeedbackScenario,
   setSecret: setFeedbackScenarioSecret,
-  clearSecret: clearFeedbackScenarioSecret
+  clearSecret: clearFeedbackScenarioSecret,
+  generate: generateFeedbackScenarios
 };

@@ -8,11 +8,13 @@ import type { ScenarioView } from "@/feedback/scenario-store";
 import { pageData } from "./feedback-fixtures";
 
 const refresh = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+const push = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push }) }));
 
 afterEach(() => {
   cleanup();
   refresh.mockReset();
+  push.mockReset();
 });
 
 type Mocked = { [K in keyof ScenarioActions]: ScenarioActions[K] & Mock };
@@ -27,7 +29,8 @@ function actions(): Mocked {
       .fn()
       .mockResolvedValue({ ok: true, result: { status: "passed", stepsCompleted: 2, stepCount: 2, durationMs: 4321, error: null, startPath: "/begin" } }),
     setSecret: vi.fn().mockResolvedValue({ ok: true, names: ["PASSWORD", "TOKEN"] }),
-    clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] })
+    clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] }),
+    generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9" })
   } as unknown as Mocked;
 }
 
@@ -58,7 +61,16 @@ function data(archived = false, withGroups = true, lastRun: Partial<ScenarioView
     groups: withGroups
       ? [{ id: "g1", title: "Make a claim", jiraKey: "HDPI-1", position: 0, scenarios: [{ ...scenario("s1", "First"), ...lastRun }, scenario("s2", "Second")] }]
       : [],
-    secretNames: ["PASSWORD"]
+    secretNames: ["PASSWORD"],
+    generations: [] as {
+      id: string;
+      authorName: string;
+      own: boolean;
+      conversationId: string | null;
+      title: string | null;
+      inputs: { jiraKeys: string[]; sources: string[]; linkLabel: string | null };
+      createdAt: string;
+    }[]
   };
 }
 
@@ -288,5 +300,133 @@ describe("ScenariosView", () => {
 
     expect((await screen.findByRole("alert")).textContent).toBe("name: must be 1 to 60 letters");
     expect((screen.getByLabelText("Secret name") as HTMLInputElement).value).toBe("bad name");
+  });
+});
+
+describe("ScenariosView generation", () => {
+  it("should start a generation from the epics and stories typed, and go to its conversation", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "hdpi-100, HDPI-200" } });
+    fireEvent.change(screen.getByLabelText("Stories (.feature or Markdown)"), { target: { value: "Rule: start" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate scenarios" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: ["HDPI-100", "HDPI-200"], stories: "Rule: start", sources: [] }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
+  });
+
+  it("should read story files into the stories and name them to the assistant", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    const file = new File(["Feature: claims"], "claims.feature", { type: "text/plain" });
+    Object.defineProperty(file, "text", { value: async () => "Feature: claims" });
+    fireEvent.change(screen.getByLabelText("Or add story files"), { target: { files: [file] } });
+
+    await waitFor(() => expect((screen.getByLabelText("Stories (.feature or Markdown)") as HTMLTextAreaElement).value).toBe("Feature: claims"));
+    fireEvent.click(screen.getByRole("button", { name: "Generate scenarios" }));
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith(expect.objectContaining({ sources: ["claims.feature"] })));
+  });
+
+  it("should skip a story file that cannot be read, say which, and keep what was typed meanwhile", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    const good = new File(["Feature: claims"], "claims.feature", { type: "text/plain" });
+    Object.defineProperty(good, "text", { value: async () => "Feature: claims" });
+    const bad = new File(["x"], "broken.feature", { type: "text/plain" });
+    Object.defineProperty(bad, "text", { value: async () => Promise.reject(new Error("unreadable")) });
+    fireEvent.change(screen.getByLabelText("Or add story files"), { target: { files: [bad, good] } });
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "HDPI-5" } });
+
+    await waitFor(() => expect((screen.getByLabelText("Stories (.feature or Markdown)") as HTMLTextAreaElement).value).toBe("Feature: claims"));
+    expect((screen.getByLabelText("Jira epic keys") as HTMLInputElement).value).toBe("HDPI-5");
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not read broken.feature; it was left out.");
+    expect(screen.getByText("From claims.feature")).toBeTruthy();
+  });
+
+  it("should say what is wrong, and send nothing, when a key is not a Jira key or nothing was given", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate scenarios" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Give at least one Jira epic key or some stories");
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate scenarios" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("nope is not a Jira key; use keys such as HDPI-123"));
+    expect(a.generate).not.toHaveBeenCalled();
+  });
+
+  it("should show the refusal and stay on the page when the generation is refused", async () => {
+    const a = actions();
+    a.generate.mockResolvedValueOnce({ ok: false, error: "Connect GitHub and Claude to start chatting" });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "HDPI-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate scenarios" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Connect GitHub and Claude to start chatting");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("should offer the project's links to choose from when it has more than one", async () => {
+    const a = actions();
+    const base = data();
+    const link = base.project.links[0] as (typeof base.project.links)[number];
+    render(
+      <ScenariosView data={{ ...base, project: { ...base.project, links: [link, { ...link, id: "l9", label: "Round 2", revokedAt: null }] } }} actions={a} />
+    );
+
+    fireEvent.change(screen.getByLabelText("Jira epic keys"), { target: { value: "HDPI-1" } });
+    fireEvent.change(screen.getByLabelText("Link to write them for"), { target: { value: "Round 2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate scenarios" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith(expect.objectContaining({ linkLabel: "Round 2" })));
+  });
+
+  it("should list past generations with a link to each conversation, and offer none on an archived project", () => {
+    const generations = [
+      {
+        id: "g1",
+        authorName: "Alice",
+        own: true,
+        conversationId: "c1",
+        title: "Write scenarios: Claims",
+        inputs: { jiraKeys: ["HDPI-10"], sources: ["a.feature"], linkLabel: null },
+        createdAt: "2026-11-30T10:00:00Z"
+      },
+      {
+        id: "g2",
+        authorName: "Alice",
+        own: true,
+        conversationId: "c2",
+        title: null,
+        inputs: { jiraKeys: [], sources: [], linkLabel: null },
+        createdAt: "2026-11-29T10:00:00Z"
+      },
+      {
+        id: "g3",
+        authorName: "Bob",
+        own: false,
+        conversationId: null,
+        title: null,
+        inputs: { jiraKeys: ["HDPI-30"], sources: [], linkLabel: null },
+        createdAt: "2026-11-28T10:00:00Z"
+      }
+    ];
+    const { unmount } = render(<ScenariosView data={{ ...data(), generations }} actions={actions()} />);
+
+    expect(screen.getByRole("link", { name: "Write scenarios: Claims" }).getAttribute("href")).toBe("/assistant/c1");
+    expect(screen.getByText("HDPI-10 · a.feature")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Untitled conversation" }).getAttribute("href")).toBe("/assistant/c2");
+    expect(screen.getByText("Started by Bob")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /conversation|Write scenarios/ })).toHaveLength(2);
+    unmount();
+
+    render(<ScenariosView data={{ ...data(true), generations }} actions={actions()} />);
+    expect(screen.queryByRole("button", { name: "Generate scenarios" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Write scenarios: Claims" })).toBeTruthy();
   });
 });

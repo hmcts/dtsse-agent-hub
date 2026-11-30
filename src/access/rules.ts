@@ -688,3 +688,39 @@ export function canSeeFeedbackTeamNotes(access: FeedbackLinkAccess): boolean {
 export function canEditFeedbackScenarios(access: FeedbackProjectAccess): boolean {
   return access === "owner" || access === "member";
 }
+
+/** How long a conversation started to write a project's scenarios keeps its pod's reach into them. */
+export const POD_SCENARIO_GRANT_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type PodScenarioGrant = "granted" | "not_found" | "not_generating";
+
+/** The generation row a pod names by its conversation id, and the conversation's virtual agent. */
+export interface PodScenarioGeneration {
+  conversationId: string;
+  virtualAgentId: string | null;
+  createdAt: Date;
+}
+
+/**
+ * Whether a pod may act as its owner on a project's scenarios. The owner must be on the project's team (anyone else's
+ * project is `not_found`), and the pod must name the very conversation that was started for the project, on this
+ * virtual agent, no more than a week ago: all of a person's conversations share one virtual agent, so the agent alone
+ * would grant every one of them for good.
+ */
+export function podScenarioGrant(
+  ownerAccess: FeedbackProjectAccess,
+  generation: PodScenarioGeneration | null,
+  caller: { conversationId: string | null; virtualAgentId: string },
+  now: Date
+): PodScenarioGrant {
+  if (ownerAccess === "none") {
+    return "not_found";
+  }
+  const granted =
+    generation !== null &&
+    caller.conversationId !== null &&
+    generation.conversationId === caller.conversationId &&
+    generation.virtualAgentId === caller.virtualAgentId &&
+    now.getTime() - generation.createdAt.getTime() < POD_SCENARIO_GRANT_MS;
+  return granted ? "granted" : "not_generating";
+}

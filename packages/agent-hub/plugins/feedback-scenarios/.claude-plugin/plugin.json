@@ -1,0 +1,6 @@
+{
+  "name": "feedback-scenarios",
+  "description": "Write, push and try the scenarios of a prototype feedback project: user stories and the recipes that set their cases up",
+  "version": "0.1.0",
+  "author": { "name": "DTSSE team" }
+}

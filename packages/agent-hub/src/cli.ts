@@ -14,6 +14,7 @@ import { credentials } from "./cli/credentials.ts";
 import { deck } from "./cli/deck.ts";
 import { reply, send } from "./cli/directs.ts";
 import { docmosis } from "./cli/docmosis.ts";
+import { feedback } from "./cli/feedback.ts";
 import { m365 } from "./cli/m365.ts";
 import { notify } from "./cli/notify.ts";
 import { disable, enable, setup, status, transcript } from "./cli/session.ts";
@@ -137,6 +138,15 @@ export const USAGE = `usage: ${CLI} <command> [args]
                               .chapters.txt, coverage.md and content-mismatches.md) as the
                               conversation's video; the MP4 goes straight to storage; --jira is the
                               issue the user will most likely post it to
+  feedback scenarios put <projectId> <file.json>
+                              in a conversation started to write a feedback project's scenarios: replace
+                              the project's scenarios with the file ({"groups":[…]}); the hub refuses it
+                              whole, one problem to a line, or says how many it holds
+  feedback scenarios get <projectId>
+                              print the project's scenarios as that file, to edit and put back
+  feedback scenarios test <projectId> [--scenario <id|title|jira key>]
+                              try the project's scenarios, or one, on the hub's runner and print each as
+                              PASS or FAIL with the steps it got through and its error; exits 1 if any failed
   jira export <export-id> --project P --type T [--labels a,b] [--document ID]
                               in a CFT Workspace conversation: create the Jira ticket for an export the
                               user asked for with twg, signing in first if it is not, and report it; run
@@ -200,6 +210,7 @@ export const COMMANDS: Record<string, Command> = {
   docmosis,
   notify,
   video,
+  feedback,
   jira,
   github,
   confluence,
@@ -223,6 +234,8 @@ export type RunCliOptions = {
   /** The running Node version, so the "needs Node 22" refusal is testable on a newer one. */
   nodeVersion?: string;
   bridgeStopWaitMs?: number;
+  /** Waits between a command's retries; a test passes one that does not sleep. */
+  wait?: (ms: number) => Promise<void>;
 };
 
 /** Entry point for `agent-hub …`; returns the exit code. */
@@ -236,9 +249,10 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
     readStdin = readStdinText,
     cwd = process.cwd,
     nodeVersion = process.versions.node,
-    bridgeStopWaitMs
+    bridgeStopWaitMs,
+    wait
   } = options;
-  const cli: Cli = { env, api: () => api ?? createApi({ env }), stdout, print, printError, readStdin, cwd, bridgeStopWaitMs };
+  const cli: Cli = { env, api: () => api ?? createApi({ env }), stdout, print, printError, readStdin, cwd, bridgeStopWaitMs, wait };
   const [command, ...args] = argv;
   if (!command || command === "help" || command === "--help" || command === "-h") {
     print(USAGE);
