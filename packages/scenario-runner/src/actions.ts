@@ -36,6 +36,19 @@ async function click(page: Page, target: string, timeout: number): Promise<void>
   }
 }
 
+/** Waits for the expected element, with the expected text when given, to be visible. */
+async function expectVisible(page: Page, scope: Scope, action: { expect: string; text?: string }, timeoutMs: number): Promise<void> {
+  const selector = scope.render(action.expect);
+  const text = action.text === undefined ? undefined : scope.render(action.text);
+  const found = text === undefined ? page.locator(selector) : page.locator(selector).filter({ hasText: text });
+  try {
+    await found.first().waitFor({ state: "visible", timeout: timeoutMs });
+  } catch {
+    const detail = text === undefined ? "" : ` and contain "${text}"`;
+    throw new Error(`expected ${selector} to be visible${detail}`);
+  }
+}
+
 /** One browser action on the page, each given `timeoutMs` to complete. */
 export async function runBrowserAction(
   action: BrowserAction,
@@ -58,14 +71,7 @@ export async function runBrowserAction(
   } else if ("waitFor" in action) {
     await page.locator(scope.render(action.waitFor)).first().waitFor({ state: "visible", timeout: timeoutMs });
   } else {
-    const selector = scope.render(action.expect);
-    const text = action.text === undefined ? undefined : scope.render(action.text);
-    const found = text === undefined ? page.locator(selector) : page.locator(selector).filter({ hasText: text });
-    try {
-      await found.first().waitFor({ state: "visible", timeout: timeoutMs });
-    } catch {
-      throw new Error(`expected ${selector} to be visible${text === undefined ? "" : ` and contain "${text}"`}`);
-    }
+    await expectVisible(page, scope, action, timeoutMs);
   }
 }
 
