@@ -152,8 +152,16 @@ describe("createFeedbackThreadBody", () => {
       body: "Hard to find",
       snapshot: false,
       recordingId: null,
-      offsetMs: null
+      offsetMs: null,
+      scenarioId: null
     });
+  });
+
+  it("should keep the scenario the thread was raised on, and refuse one that is not a uuid", () => {
+    const base = { page_path: "/", anchor: ANCHOR, body: "x" };
+
+    expect(createFeedbackThreadBody.parse({ ...base, scenario_id: RECORDING }).scenarioId).toBe(RECORDING);
+    expect(createFeedbackThreadBody.safeParse({ ...base, scenario_id: "nope" }).success).toBe(false);
   });
 
   it("should keep the page's title with its whitespace run together", () => {
@@ -209,8 +217,10 @@ describe("patchFeedbackThreadBody", () => {
 });
 
 describe("startFeedbackRecordingBody", () => {
-  it("should take nothing", () => {
-    expect(startFeedbackRecordingBody.parse({})).toEqual({});
+  it("should take only the scenario the recording is made on", () => {
+    expect(startFeedbackRecordingBody.parse({})).toEqual({ scenarioId: null });
+    expect(startFeedbackRecordingBody.parse({ scenario_id: RECORDING })).toEqual({ scenarioId: RECORDING });
+    expect(startFeedbackRecordingBody.safeParse({ scenario_id: "nope" }).success).toBe(false);
     expect(startFeedbackRecordingBody.safeParse({ author_oid: "x" }).success).toBe(false);
   });
 });

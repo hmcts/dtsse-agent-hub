@@ -391,7 +391,7 @@ describe("sweepFeedback", () => {
     const result = await sweepFeedback(prisma, blobs);
 
     // Assert
-    expect(result).toEqual({ projects: 0, recordings: 1, threads: 1, abandoned: 0, kept: 0 });
+    expect(result).toEqual({ projects: 0, recordings: 1, threads: 1, abandoned: 0, scenarioRuns: 0, kept: 0 });
     expect(deleted.sort(byCodePoint)).toEqual([`${made.id}/recordings/${recording.id}/`, old.snapshotBlob as string].sort(byCodePoint));
     expect(await prisma.feedbackRecording.count()).toBe(0);
     expect((await prisma.feedbackThread.findMany({ select: { id: true } })).map((row) => row.id)).toEqual([fresh.id]);
@@ -417,7 +417,7 @@ describe("sweepFeedback", () => {
 
     const result = await sweepFeedback(prisma, blobStub(() => true).blobs);
 
-    expect(result).toEqual({ projects: 0, recordings: 0, threads: 0, abandoned: 0, kept: 2 });
+    expect(result).toEqual({ projects: 0, recordings: 0, threads: 0, abandoned: 0, scenarioRuns: 0, kept: 2 });
     expect(await prisma.feedbackRecording.count()).toBe(1);
     expect(await prisma.feedbackThread.count()).toBe(1);
   });
@@ -434,7 +434,7 @@ describe("sweepFeedback", () => {
     const result = await sweepFeedback(prisma, blobStub(failing).blobs);
 
     // Assert
-    expect(result).toEqual({ projects: 1, recordings: 1, threads: 1, abandoned: 0, kept: 2 });
+    expect(result).toEqual({ projects: 1, recordings: 1, threads: 1, abandoned: 0, scenarioRuns: 0, kept: 2 });
     expect((await prisma.feedbackRecording.findMany({ select: { id: true } })).map((row) => row.id)).toEqual([first.recording.id]);
     expect((await prisma.feedbackThread.findMany({ select: { id: true } })).map((row) => row.id)).toEqual([second.thread.id]);
     expect(await prisma.feedbackProject.count({ where: { id: archived.id } })).toBe(0);

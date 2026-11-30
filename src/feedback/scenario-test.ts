@@ -61,32 +61,44 @@ async function refusalFor(origin: string, deps: TestDependencies): Promise<strin
   return (await deps.publicAddresses(checked.hostname)).length === 0 ? `${origin} has no address the hub may connect to` : undefined;
 }
 
-export async function testScenario(scenario: TestableScenario, overrides: Partial<TestDependencies> = {}): Promise<ScenarioTestResult> {
+/**
+ * Runs the recipe on the runner after holding its target and sign-in services to the rules a link's address is, and
+ * answers how it ended: a refusal is a failed run that got no further than its first step.
+ */
+export async function runRecipe(
+  scenario: TestableScenario,
+  onProgress: (step: { index: number; label: string }) => void,
+  overrides: Partial<TestDependencies> = {}
+): Promise<RunOutcome> {
   const deps = { ...defaults(), ...overrides };
-  const stepCount = scenario.recipe.steps.length;
-  const began = deps.now();
-  const result = (status: "passed" | "failed", stepsCompleted: number, error: string | null, startPath: string | null): ScenarioTestResult => ({
-    status,
-    stepsCompleted,
-    stepCount,
-    durationMs: deps.now() - began,
-    error,
-    startPath
-  });
-
   const signIn = usedSignIn(scenario.recipe, signInOrigins(deps.env));
   const refusals = await Promise.all([scenario.target, ...Object.values(signIn)].map((origin) => refusalFor(origin, deps)));
   const refusal = refusals.find((reason) => reason !== undefined);
   if (refusal !== undefined) {
-    return result("failed", 0, refusal, null);
+    return { status: "failed", index: null, error: refusal };
   }
+  return await deps.run({ recipe: scenario.recipe, target: scenario.target, signIn, secrets: usedSecrets(scenario.recipe, scenario.secrets) }, onProgress);
+}
 
+export async function testScenario(scenario: TestableScenario, overrides: Partial<TestDependencies> = {}): Promise<ScenarioTestResult> {
+  const now = overrides.now ?? Date.now;
+  const stepCount = scenario.recipe.steps.length;
+  const began = now();
   let started = 0;
-  const outcome = await deps.run(
-    { recipe: scenario.recipe, target: scenario.target, signIn, secrets: usedSecrets(scenario.recipe, scenario.secrets) },
+  const outcome = await runRecipe(
+    scenario,
     ({ index }) => {
       started = index;
-    }
+    },
+    overrides
   );
+  const result = (status: "passed" | "failed", stepsCompleted: number, error: string | null, startPath: string | null): ScenarioTestResult => ({
+    status,
+    stepsCompleted,
+    stepCount,
+    durationMs: now() - began,
+    error,
+    startPath
+  });
   return outcome.status === "done" ? result("passed", stepCount, null, outcome.startPath) : result("failed", outcome.index ?? started, outcome.error, null);
 }

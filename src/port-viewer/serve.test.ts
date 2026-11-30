@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { RunCookies } from "../feedback/reviewer-run-store.ts";
 import { type Fetch, PROXY_BODY_LIMIT_BYTES } from "./forward.ts";
 import {
   cookieValue,
@@ -318,6 +319,8 @@ describe("feedback links on the viewer", () => {
       publicAddresses: async () => [{ address: "8.8.8.8", family: 4 }],
       fetch: vi.fn<Fetch>(async () => new Response("prototype")),
       readWidget: async () => ({ body: new TextEncoder().encode("widget();"), etag: '"abc"' }),
+      readScenarioRun: async () => undefined,
+      consumeScenarioRun: async () => undefined,
       nonce: () => "n0nce",
       env: { NODE_ENV: "production" },
       ...overrides
@@ -416,6 +419,206 @@ describe("feedback links on the viewer", () => {
 
     expect(response.headers.get("location")).toBe(`${PREFIX}/`);
     expect(response.headers.get("x-frame-options")).toBe("DENY");
+  });
+
+  describe("a scenario run's hand-off", () => {
+    const RUN = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const EPOCH = "Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    const IDAM = "https://idam.example";
+    const OTHER = "https://other.example:8443";
+    const START = `${FPREFIX}/_scenario/${RUN}`;
+    const hopPath = (host: string): string => `${FPREFIX}/_sign-in/${host}/_scenario-clear/${RUN}`;
+    const cookieOf = (name: string, value: string, domain: string) => ({
+      name,
+      value,
+      domain,
+      path: "/",
+      expires: -1,
+      httpOnly: true,
+      secure: true,
+      sameSite: "Lax" as const
+    });
+    const run: RunCookies = {
+      startPath: "/case/1?tab=2",
+      cookies: [cookieOf("session", "s1", "prototype.example")],
+      signInCookies: { [IDAM]: [cookieOf("idam", "i1", "idam.example")], [OTHER]: [cookieOf("other", "o1", "other.example")] }
+    };
+    const read = () => vi.fn(async () => run as RunCookies | undefined);
+    const consume = () => vi.fn(async () => run as RunCookies | undefined);
+
+    /** A request the browser makes at `path`, carrying the link's cookie and `cookies`, which it sends there. */
+    async function browser(path: string, cookies: string[] = [], init: RequestInit = {}): Promise<Request> {
+      const request = await reviewing(path, init);
+      request.headers.set("cookie", [...cookies, request.headers.get("cookie")].join("; "));
+      return request;
+    }
+
+    it("should replace the prototype's cookies at the link's prefix, then send the reviewer to the first sign-in service's hop, without taking the run", async () => {
+      const readScenarioRun = read();
+      const consumeScenarioRun = consume();
+
+      const response = await serveViewer(
+        await browser(START, ["old=1"]),
+        START,
+        withFeedback({ readScenarioRun, consumeScenarioRun, signInOrigins: [IDAM, OTHER] })
+      );
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(hopPath("idam.example"));
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.getSetCookie()).toEqual([`old=; Path=${FPREFIX}/; ${EPOCH}`, `session=s1; Path=${FPREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+      expect(readScenarioRun).toHaveBeenCalledWith({ token: TOKEN, runId: RUN, oid: REVIEWER });
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+      expectHubFraming(response);
+    });
+
+    it("should expire the sign-in cookies a browser sends under a service's prefix and set the run's there, then go on to the next service", async () => {
+      const readScenarioRun = read();
+      const consumeScenarioRun = consume();
+      const path = hopPath("idam.example");
+
+      const response = await serveViewer(
+        await browser(path, ["ahv-si-idam=old", "session=s1"]),
+        path,
+        withFeedback({ readScenarioRun, consumeScenarioRun, signInOrigins: [IDAM, OTHER] })
+      );
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(hopPath("other.example:8443"));
+      expect(response.headers.getSetCookie()).toEqual([
+        `ahv-si-idam=; Path=${FPREFIX}/_sign-in/idam.example/; ${EPOCH}`,
+        `ahv-si-idam=i1; Path=${FPREFIX}/_sign-in/idam.example/; HttpOnly; Secure; SameSite=Lax`
+      ]);
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+    });
+
+    it("should take the run at the last hop and send the reviewer to where the scenario starts", async () => {
+      const readScenarioRun = read();
+      const consumeScenarioRun = consume();
+      const path = hopPath("other.example:8443");
+
+      const response = await serveViewer(
+        await browser(path, ["ahv-si-other=old"]),
+        path,
+        withFeedback({ readScenarioRun, consumeScenarioRun, signInOrigins: [IDAM, OTHER] })
+      );
+
+      expect(response.headers.get("location")).toBe(`${FPREFIX}/case/1?tab=2`);
+      expect(response.headers.getSetCookie()).toEqual([
+        `ahv-si-other=; Path=${FPREFIX}/_sign-in/other.example:8443/; ${EPOCH}`,
+        `ahv-si-other=o1; Path=${FPREFIX}/_sign-in/other.example:8443/; HttpOnly; Secure; SameSite=Lax`
+      ]);
+      expect(consumeScenarioRun).toHaveBeenCalledWith({ token: TOKEN, runId: RUN, oid: REVIEWER });
+      expect(readScenarioRun).not.toHaveBeenCalled();
+    });
+
+    it("should take the run and start the scenario at the first hop when no sign-in service is served", async () => {
+      const consumeScenarioRun = consume();
+
+      const response = await serveViewer(await browser(START), START, withFeedback({ consumeScenarioRun }));
+
+      expect(response.headers.get("location")).toBe(`${FPREFIX}/case/1?tab=2`);
+      expect(response.headers.getSetCookie()).toEqual([`session=s1; Path=${FPREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+      expect(consumeScenarioRun).toHaveBeenCalledOnce();
+    });
+
+    it("should answer 410 when the run is not the reviewer's to take, or has been taken or has expired", async () => {
+      const none = vi.fn(async () => undefined);
+
+      for (const path of [START, hopPath("idam.example")]) {
+        const response = await serveViewer(
+          await browser(path),
+          path,
+          withFeedback({ readScenarioRun: none, consumeScenarioRun: none, signInOrigins: [IDAM, OTHER] })
+        );
+
+        expect(response.status).toBe(410);
+        expect(response.headers.getSetCookie()).toEqual([]);
+        expectHubFraming(response);
+      }
+    });
+
+    it("should take the run for the person the link's cookie names, whoever else asks", async () => {
+      const consumeScenarioRun = consume();
+
+      await serveViewer(
+        await reviewing(START, {}, { oid: "someone-else", token: TOKEN }),
+        START,
+        withFeedback({ consumeScenarioRun, findLink: async () => ({ ...LINK, memberOids: ["someone-else"] }) })
+      );
+
+      expect(consumeScenarioRun).toHaveBeenCalledWith({ token: TOKEN, runId: RUN, oid: "someone-else" });
+    });
+
+    it("should not read or take the run for a request without the link's cookie, or while the link is no longer open", async () => {
+      const readScenarioRun = read();
+      const consumeScenarioRun = consume();
+
+      for (const path of [START, hopPath("idam.example")]) {
+        const anonymous = await serveViewer(
+          new Request(`https://agent-hub-viewer.example${path}`),
+          path,
+          withFeedback({ readScenarioRun, consumeScenarioRun, signInOrigins: [IDAM] })
+        );
+        const revoked = await serveViewer(
+          await reviewing(path),
+          path,
+          withFeedback({ readScenarioRun, consumeScenarioRun, signInOrigins: [IDAM], findLink: async () => ({ ...LINK, revokedAt: new Date() }) })
+        );
+
+        expect(anonymous.status).toBe(303);
+        expect(revoked.status).toBe(404);
+      }
+      expect(readScenarioRun).not.toHaveBeenCalled();
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+    });
+
+    it.each(["POST", "PUT", "DELETE"])("should refuse a %s without reading or taking the run", async (method) => {
+      const readScenarioRun = read();
+      const consumeScenarioRun = consume();
+
+      for (const path of [START, hopPath("idam.example")]) {
+        const response = await serveViewer(
+          await reviewing(path, { method, body: "x" }),
+          path,
+          withFeedback({ readScenarioRun, consumeScenarioRun, signInOrigins: [IDAM] })
+        );
+
+        expect(response.status).toBe(405);
+        expect(response.headers.get("allow")).toBe("GET");
+      }
+      expect(readScenarioRun).not.toHaveBeenCalled();
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+    });
+
+    it("should forward a path that is not a run's, or a hop under a host the hub does not serve, to the prototype", async () => {
+      const readScenarioRun = read();
+      const consumeScenarioRun = consume();
+      const fetch = vi.fn<Fetch>(async () => new Response("prototype"));
+
+      await serveViewer(
+        await reviewing(`${FPREFIX}/_scenario/other`),
+        `${FPREFIX}/_scenario/other`,
+        withFeedback({ readScenarioRun, consumeScenarioRun, fetch })
+      );
+      await serveViewer(
+        await reviewing(hopPath("evil.example")),
+        hopPath("evil.example"),
+        withFeedback({ readScenarioRun, consumeScenarioRun, fetch, signInOrigins: [IDAM] })
+      );
+
+      expect(readScenarioRun).not.toHaveBeenCalled();
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("should send a start path that could leave the viewer's host to the prefix's root", async () => {
+      const consumeScenarioRun = vi.fn(async () => ({ ...run, startPath: "//evil.example/" }));
+
+      const response = await serveViewer(await browser(START), START, withFeedback({ consumeScenarioRun }));
+
+      expect(response.headers.get("location")).toBe(`${FPREFIX}/`);
+    });
   });
 
   it("should answer 404 for every feedback path and the widget while feedback is off", async () => {

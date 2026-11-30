@@ -31,7 +31,7 @@ function teamMayEdit(access: Parameters<typeof canEditFeedbackScenarios>[0], arc
   }
 }
 
-function requiredSessionSecret(): string {
+export function requiredSessionSecret(): string {
   const secret = sessionSecret();
   if (secret === undefined) {
     throw new HttpError(503, NO_SECRET);
@@ -39,7 +39,7 @@ function requiredSessionSecret(): string {
   return secret;
 }
 
-async function projectSecrets(db: Database, projectId: string): Promise<Record<string, string>> {
+export async function projectSecrets(db: Database, projectId: string): Promise<Record<string, string>> {
   const row = await db.feedbackProject.findUniqueOrThrow({ where: { id: projectId }, select: { scenarioSecrets: true } });
   const secret = sessionSecret();
   return row.scenarioSecrets === null || secret === undefined ? {} : await openScenarioSecrets(row.scenarioSecrets, secret);

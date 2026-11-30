@@ -8,7 +8,7 @@ import { Timestamp } from "@/components/time/Timestamp";
 import { describeElement } from "@/feedback/anchor-words";
 import { MAX_REFINE_THREADS, MAX_THEME, type RefineMode } from "@/feedback/refinement";
 import type { FeedbackLinkView } from "@/feedback/store";
-import { filterThreads, marginOrder, NO_FILTER, type PageGroup, pageName, pagesOf, type ThreadFilter } from "@/feedback/team-views";
+import { filterThreads, marginOrder, NO_FILTER, type PageGroup, pageName, pagesOf, scenariosOf, type ThreadFilter } from "@/feedback/team-views";
 import type { FeedbackThreadStatus, FeedbackThreadView } from "@/feedback/thread-store";
 import { FIELD, LINK, PRIMARY, plural, reviewPath, SECONDARY } from "./look";
 import { type Highlight, SnapshotView } from "./SnapshotView";
@@ -73,6 +73,7 @@ export function CommentsView({
     }
     return [...seen].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   }, [threads]);
+  const scenarios = useMemo(() => scenariosOf(threads), [threads]);
   const narrowed = filterThreads(threads, { ...filter, pagePath: null });
   const pages = pagesOf(narrowed);
   const page = pages.find((p) => keyOf(p) === pageKey) ?? pages[0];
@@ -150,6 +151,26 @@ export function CommentsView({
             </option>
           ))}
         </select>
+        {scenarios.length === 0 ? null : (
+          <>
+            <label className="pt-1.5 text-xs text-asst-faint" htmlFor={`${ids}-scenario`}>
+              Scenario
+            </label>
+            <select
+              id={`${ids}-scenario`}
+              value={filter.scenarioId ?? ""}
+              onChange={(event) => change({ scenarioId: event.target.value || null })}
+              className={FIELD}
+            >
+              <option value="">Any scenario</option>
+              {scenarios.map((scenario) => (
+                <option key={scenario.id} value={scenario.id}>
+                  {scenario.title}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <label className="pt-1.5 text-xs text-asst-faint" htmlFor={`${ids}-status`}>
           Status
         </label>

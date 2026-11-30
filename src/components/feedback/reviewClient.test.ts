@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gzipJson, putBlob, RETRY_DELAYS_MS, ReviewRequestFailed, reviewApi, UploadFailed, withRetries } from "./reviewClient.ts";
+import { gzipJson, putBlob, RETRY_DELAYS_MS, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, UploadFailed, withRetries } from "./reviewClient.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,6 +43,54 @@ describe("reviewApi", () => {
     const created = await reviewApi("tok").createThread({ pagePath: "/", anchor, body: "Hi", snapshot: false, recording: { id: "r", offsetMs: 42 } });
     expect(created.snapshotUrl).toBeNull();
     expect(JSON.parse(fetched.mock.calls[0]?.[1]?.body as string)).toMatchObject({ recording_id: "r", offset_ms: 42 });
+  });
+});
+
+describe("reviewApi's scenarios", () => {
+  function stub(body: unknown, status = 200) {
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(body, { status }));
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  }
+
+  it("should read the link's scenario groups", async () => {
+    const fetched = stub({ groups: [{ id: "g" }] });
+
+    expect(await reviewApi("tok").scenarios()).toEqual([{ id: "g" }]);
+    expect(fetched.mock.calls[0]?.[0]).toBe("/api/ui/feedback/review/tok/scenarios");
+  });
+
+  it("should start a scenario's run with a POST and read it with a GET", async () => {
+    const started = stub({ run: { id: "r1", status: "queued" } }, 202);
+    expect(await reviewApi("tok").startScenarioRun("s/1")).toEqual({ id: "r1", status: "queued" });
+    expect(started.mock.calls[0]?.[0]).toBe("/api/ui/feedback/review/tok/scenarios/s%2F1/runs");
+    expect(started.mock.calls[0]?.[1]?.method).toBe("POST");
+
+    const read = stub({ run: { id: "r1", status: "running" } });
+    expect(await reviewApi("tok").scenarioRun("s1", "r1")).toEqual({ id: "r1", status: "running" });
+    expect(read.mock.calls[0]?.[0]).toBe("/api/ui/feedback/review/tok/scenarios/s1/runs/r1");
+  });
+
+  it("should tag a thread and a recording with the scenario", async () => {
+    const fetched = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({ thread: { id: "t" }, recording: { id: "r" }, snapshot_url: null }, { status: 201 })
+    );
+    vi.stubGlobal("fetch", fetched);
+    const anchor = { selector: "#a", text: "", tag: "a", rect: { x: 0, y: 0, width: 1, height: 1 }, viewport: { width: 1, height: 1 } };
+
+    await reviewApi("tok").createThread({ pagePath: "/", anchor, body: "Hi", snapshot: false, scenarioId: "s1" });
+    await reviewApi("tok").startRecording("s1");
+    await reviewApi("tok").startRecording();
+
+    expect(JSON.parse(fetched.mock.calls[0]?.[1]?.body as string)).toMatchObject({ scenario_id: "s1" });
+    expect(JSON.parse(fetched.mock.calls[1]?.[1]?.body as string)).toEqual({ scenario_id: "s1" });
+    expect(JSON.parse(fetched.mock.calls[2]?.[1]?.body as string)).toEqual({});
+  });
+});
+
+describe("scenarioHandoffUrl", () => {
+  it("should name the run's hand-off under the link's prefix on the viewer's origin", () => {
+    expect(scenarioHandoffUrl("https://viewer.example", "tok", "run")).toBe("https://viewer.example/f/tok/_scenario/run");
   });
 });
 

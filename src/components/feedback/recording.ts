@@ -42,6 +42,8 @@ export function browserRecorder(stream: MediaStream): MediaRecorderLike {
 
 export interface RecordingDependencies {
   api: Pick<ReviewApi, "startRecording" | "requestUpload" | "completeRecording">;
+  /** The scenario the reviewer is working through, which the recording is made on. */
+  scenarioId?: string;
   stream: MediaStream;
   createRecorder?: (stream: MediaStream) => MediaRecorderLike;
   now?: () => number;
@@ -72,7 +74,7 @@ function clampOffset(ms: number): number {
 export async function startRecordingSession(deps: RecordingDependencies): Promise<RecordingSession> {
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? sleep;
-  const recording = await deps.api.startRecording();
+  const recording = await deps.api.startRecording(deps.scenarioId);
   const recorder = (deps.createRecorder ?? browserRecorder)(deps.stream);
 
   let t0 = now();

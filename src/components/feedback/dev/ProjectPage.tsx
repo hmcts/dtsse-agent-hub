@@ -327,6 +327,7 @@ function Recordings({
               <span className="flex flex-col gap-0.5">
                 <span className="font-medium">{recordingTitle(recording)}</span>
                 <span className="text-asst-muted">{recording.author.name}</span>
+                {recording.scenario === null ? null : <span className="text-asst-muted">Scenario: {recording.scenario.title}</span>}
               </span>
             </td>
             <td className="py-2.5 pr-3">{links.find((link) => link.id === recording.linkId)?.label ?? ""}</td>

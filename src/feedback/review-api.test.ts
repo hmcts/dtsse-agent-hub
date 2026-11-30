@@ -104,11 +104,12 @@ describe("threadQuery", () => {
 
 describe("teamThreadQuery", () => {
   it("should read every filter it is given", () => {
-    expect(teamThreadQuery(new URLSearchParams({ link: "l", page: "/start", status: "resolved", author: "a" }))).toEqual({
+    expect(teamThreadQuery(new URLSearchParams({ link: "l", page: "/start", status: "resolved", author: "a", scenario: "s" }))).toEqual({
       linkId: "l",
       pagePath: "/start",
       status: "resolved",
-      authorOid: "a"
+      authorOid: "a",
+      scenarioId: "s"
     });
   });
 
@@ -117,7 +118,8 @@ describe("teamThreadQuery", () => {
       linkId: undefined,
       pagePath: undefined,
       status: undefined,
-      authorOid: undefined
+      authorOid: undefined,
+      scenarioId: undefined
     });
   });
 

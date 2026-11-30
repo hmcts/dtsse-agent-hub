@@ -1,5 +1,6 @@
 import { canOpenVirtualAgentPort, feedbackLinkAccess } from "../access/rules.ts";
 import type { Environment } from "../auth/settings.ts";
+import type { RunCookies } from "../feedback/reviewer-run-store.ts";
 import { checkTargetUrl, type Resolve } from "../feedback/targets.ts";
 import { publicUrl } from "../virtual-agents/ports.ts";
 import { declaresTooLongBody, type Fetch, type ForwardRoute, forward, isRewritableHtml, PROXY_BODY_LIMIT_BYTES, UpstreamUnreachable } from "./forward.ts";
@@ -17,6 +18,9 @@ import {
   refererTarget,
   reviewPath,
   SIGN_IN_GRANT_COOKIE,
+  scenarioClearOf,
+  scenarioClearPath,
+  scenarioRunOf,
   signInPathOf,
   signInPrefix,
   TICKET_PARAMETER,
@@ -24,6 +28,7 @@ import {
   viewerCookieName,
   viewerPrefix
 } from "./paths.ts";
+import { prototypeHandoffCookies, signInHandoffCookies } from "./scenario-handoff.ts";
 import { type ViewerSettings, viewerSettings } from "./settings.ts";
 import {
   openFeedbackCookie,
@@ -74,6 +79,10 @@ export interface FeedbackDependencies {
   /** Every prototype is fetched with this, which connects only to addresses `publicAddresses` passed (`pinnedFetch`). */
   fetch: Fetch;
   readWidget: () => Promise<WidgetBundle | undefined>;
+  /** The person's ready scenario run on the link, left in place (`readScenarioRun`): `undefined` when there is none. */
+  readScenarioRun: (run: { token: string; runId: string; oid: string }) => Promise<RunCookies | undefined>;
+  /** Takes the person's ready scenario run on the link, once (`consumeScenarioRun`): `undefined` when there is none to take. */
+  consumeScenarioRun: (run: { token: string; runId: string; oid: string }) => Promise<RunCookies | undefined>;
   /** A fresh nonce for each page's widget script. */
   nonce?: () => string;
   /** `FEEDBACK_SIGN_IN_ORIGINS` (`feedbackSignInOrigins`): the sign-in services served under every link's prefix. */
@@ -423,12 +432,20 @@ async function serveFeedback(
   if (!stillLive(link, grant.oid)) {
     return text(404, "This feedback link is no longer open.");
   }
+  const runId = scenarioRunOf(rest);
+  if (runId !== undefined) {
+    return await serveScenarioHandoff(request, { token, runId, oid: grant.oid, origin: link.origin }, deps, feedback);
+  }
+  const signIn = signInPathOf(rest);
+  const clearRunId = signIn === undefined ? undefined : scenarioClearOf(signIn.rest);
+  if (signIn !== undefined && clearRunId !== undefined && signInHostsOf(feedback).includes(signIn.host)) {
+    return await serveScenarioHandoff(request, { token, runId: clearRunId, oid: grant.oid, origin: link.origin, host: signIn.host }, deps, feedback);
+  }
   if (declaresTooLongBody(request.headers)) {
     return text(413, `The viewer cannot carry a request body larger than ${PROXY_BODY_LIMIT_BYTES / (1024 * 1024)} MiB.`);
   }
   const prefix = feedbackPrefix(token);
   const signInRoutes = signInRoutesOf(token, feedback);
-  const signIn = signInPathOf(rest);
   const signInRoute =
     signIn === undefined
       ? undefined
@@ -483,6 +500,50 @@ async function serveFeedback(
     }
     throw error;
   }
+}
+
+/** The sign-in services the hub serves under every link, each once, in the order configured. */
+function signInHostsOf(feedback: FeedbackDependencies): string[] {
+  return [...new Set((feedback.signInOrigins ?? []).filter((origin) => URL.canParse(origin)).map((origin) => new URL(origin).host))];
+}
+
+/**
+ * Where a reviewer's browser is handed the cookies of a scenario run they started. A browser sends a cookie only to a
+ * path inside the one it was set for, so the hand-off is a chain of redirects: the prototype's cookies are replaced at
+ * `/f/<token>/_scenario/<run>`, then each sign-in service's at that service's own `_scenario-clear/<run>`, in the order
+ * configured, and the last hop sends the browser to where the scenario starts. Every hop is for the person the link's
+ * cookie names and a run of theirs on this link, and the next hop is worked out here from the configured services,
+ * never from the request. The run is read at every hop but the last, which takes it: a second hand-off, or anyone
+ * else's, is 410, and a chain left unfinished can be started again until the run expires.
+ */
+async function serveScenarioHandoff(
+  request: Request,
+  target: { token: string; runId: string; oid: string; origin: string; host?: string },
+  deps: ViewerDependencies,
+  feedback: FeedbackDependencies
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...NO_STORE, allow: "GET" } });
+  }
+  const { token, runId, oid, host } = target;
+  const hosts = signInHostsOf(feedback);
+  const next = hosts[host === undefined ? 0 : hosts.indexOf(host) + 1];
+  const run = await (next === undefined ? feedback.consumeScenarioRun : feedback.readScenarioRun)({ token, runId, oid });
+  if (run === undefined) {
+    return text(410, "This scenario has already been opened or has expired. Start it again from the review page.");
+  }
+  const now = deps.now?.() ?? new Date();
+  const requestCookie = request.headers.get("cookie");
+  const cookies =
+    host === undefined
+      ? prototypeHandoffCookies({ token, requestCookie, target: { hostname: new URL(target.origin).hostname }, cookies: run.cookies, now })
+      : signInHandoffCookies({ token, host, requestCookie, signInOrigins: feedback.signInOrigins ?? [], signInCookies: run.signInCookies, now });
+  const location = next === undefined ? `${feedbackPrefix(token)}${landingPath(run.startPath)}` : scenarioClearPath(token, next, runId);
+  const headers = new Headers({ ...NO_STORE, location });
+  for (const cookie of cookies) {
+    headers.append("set-cookie", cookie);
+  }
+  return new Response(null, { status: 302, headers });
 }
 
 /**

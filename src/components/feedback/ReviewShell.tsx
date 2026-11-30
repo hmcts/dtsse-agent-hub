@@ -12,11 +12,15 @@ import {
   type WidgetAnchor,
   type WidgetMessage
 } from "@/feedback/protocol";
+import type { ReviewerScenario, ReviewerScenarioGroup } from "@/feedback/reviewer-run-store";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { MentionInput } from "./MentionInput";
 import { type RecordingSession, startRecordingSession } from "./recording";
-import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, withRetries } from "./reviewClient";
+import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, withRetries } from "./reviewClient";
+import { ScenarioNav } from "./ScenarioNav";
+import { ScenarioPanel } from "./ScenarioPanel";
 import { ThreadCard } from "./ThreadCard";
+import { useScenarioRun } from "./useScenarioRun";
 
 /**
  * The review page around a framed prototype: a bar with the reviewer's name, Add comment and Record, the frame, and a
@@ -58,6 +62,8 @@ interface Draft {
   title: string;
   anchor: WidgetAnchor;
   snapshot: RecordedEvent[];
+  /** The scenario on show when the comment was started, so one carried over a switch keeps what it was written about. */
+  scenarioId: string | null;
 }
 
 interface Recording {
@@ -78,9 +84,10 @@ function messageOf(error: unknown): string {
 export function ReviewShell(props: ReviewShellProps) {
   const { token, projectId, projectName, linkLabel, viewerName, access, maskInputs, retentionDays } = props;
   const api = useMemo(() => props.api ?? reviewApi(token), [props.api, token]);
-  // The first ticket only: the page mints a fresh one each time it renders, as a refresh does, and a new `src` would
-  // reload the prototype at the link's landing page, losing the reviewer's place and the page being recorded.
-  const [frameSrc] = useState(props.frameSrc);
+  // The first ticket until a scenario is set up: the page mints a fresh one each time it renders, as a refresh does,
+  // and a new `src` would reload the prototype at the link's landing page, losing the reviewer's place and the page
+  // being recorded. A scenario's hand-off is the one `src` that is meant to.
+  const [frameSrc, setFrameSrc] = useState(props.frameSrc);
   const frameOrigin = useMemo(() => new URL(frameSrc).origin, [frameSrc]);
   const frame = useRef<HTMLIFrameElement>(null);
   const recordButton = useRef<HTMLButtonElement>(null);
@@ -107,12 +114,39 @@ export function ReviewShell(props: ReviewShellProps) {
   const [elapsed, setElapsed] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [groups, setGroups] = useState<ReviewerScenarioGroup[]>([]);
+  const [navOpen, setNavOpen] = useState(true);
+  const [panelFor, setPanelFor] = useState<ReviewerScenario | null>(null);
+  const [active, setActive] = useState<ReviewerScenario | null>(null);
+  const [readyRun, setReadyRun] = useState<{ scenario: ReviewerScenario; runId: string } | null>(null);
 
   const recordingRef = useRef<Recording | null>(null);
   recordingRef.current = recording;
   const stopping = useRef(false);
   const pathRef = useRef<string | null>(null);
   pathRef.current = path;
+  const activeRef = useRef<ReviewerScenario | null>(null);
+  activeRef.current = active;
+  const panelForRef = useRef<ReviewerScenario | null>(null);
+  panelForRef.current = panelFor;
+
+  const switchTo = (scenario: ReviewerScenario, runId: string) => {
+    setActive(scenario);
+    setPanelFor(null);
+    setReadyRun(null);
+    setPath(null);
+    setFrameSrc(scenarioHandoffUrl(frameOrigin, token, runId));
+    setAnnouncement(`Scenario ready: ${scenario.title}`);
+  };
+
+  const scenarioRun = useScenarioRun(api, (scenario, runId) => {
+    if (panelForRef.current?.id === scenario.id) {
+      switchTo(scenario, runId);
+    } else {
+      setReadyRun({ scenario, runId });
+      setAnnouncement(`Scenario ready: ${scenario.title}`);
+    }
+  });
 
   const send = useCallback(
     (body: ShellMessageBody) => {
@@ -140,6 +174,7 @@ export function ReviewShell(props: ReviewShellProps) {
 
   useEffect(() => {
     api.people().then(setPeople, () => undefined);
+    api.scenarios().then(setGroups, () => undefined);
   }, [api]);
 
   const numbered = useMemo(() => threads.map((thread, index) => ({ thread, number: index + 1 })), [threads]);
@@ -237,7 +272,13 @@ export function ReviewShell(props: ReviewShellProps) {
           break;
         case "picked":
           setPicking(false);
-          setDraft({ path: message.path, title: message.title ?? "", anchor: message.anchor, snapshot: message.snapshot });
+          setDraft({
+            path: message.path,
+            title: message.title ?? "",
+            anchor: message.anchor,
+            snapshot: message.snapshot,
+            scenarioId: activeRef.current?.id ?? null
+          });
           setDraftBody("");
           setPanelOpen(true);
           break;
@@ -350,6 +391,7 @@ export function ReviewShell(props: ReviewShellProps) {
         anchor: draft.anchor,
         body,
         snapshot: draft.snapshot.length > 0,
+        ...(draft.scenarioId === null ? {} : { scenarioId: draft.scenarioId }),
         ...(current === null ? {} : { recording: { id: current.session.recordingId, offsetMs: current.session.elapsed() } })
       });
       setDraft(null);
@@ -384,7 +426,7 @@ export function ReviewShell(props: ReviewShellProps) {
       return;
     }
     try {
-      const session = await startRecordingSession({ api, stream, onUploadError: setNotice });
+      const session = await startRecordingSession({ api, stream, onUploadError: setNotice, scenarioId: activeRef.current?.id });
       setElapsed(0);
       setRecording({ session, startedAt: Date.now() });
       send({ type: "record-start", maskInputs });
@@ -440,6 +482,27 @@ export function ReviewShell(props: ReviewShellProps) {
   });
 
   const canComment = path !== null && !unavailable;
+  const hasScenarios = groups.some((group) => group.scenarios.length > 0);
+
+  const chooseScenario = (scenario: ReviewerScenario) => {
+    setPanelFor(scenario);
+  };
+
+  const settingUp = scenarioRun.state.phase === "running" ? scenarioRun.state.scenario : null;
+
+  const restartScenario = () => {
+    if (active !== null && settingUp === null) {
+      setPanelFor(active);
+      scenarioRun.start(active);
+    }
+  };
+
+  const closePanel = () => {
+    setPanelFor(null);
+    if (scenarioRun.state.phase === "failed") {
+      scenarioRun.reset();
+    }
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-asst-bg text-asst-text">
@@ -463,7 +526,52 @@ export function ReviewShell(props: ReviewShellProps) {
             {viewerName}
             <span className="ml-1.5 rounded-full border border-asst-strong px-1.5 py-0.5 text-[11px]">{access === "team" ? "Team" : "Reviewer"}</span>
           </span>
+          {active === null ? null : (
+            <span className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="truncate" title={active.title}>
+                Scenario: <span className="font-semibold">{active.title}</span>
+              </span>
+              <button
+                type="button"
+                onClick={restartScenario}
+                disabled={settingUp !== null}
+                className="shrink-0 rounded-lg border border-asst-strong px-2.5 py-0.5 text-[13px] hover:bg-asst-field disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Restart scenario
+              </button>
+            </span>
+          )}
+          {settingUp === null ? null : (
+            <span className="min-w-0 truncate text-sm text-asst-muted" title={settingUp.title}>
+              Setting up: {settingUp.title}…
+            </span>
+          )}
+          {readyRun === null ? null : (
+            <span className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="truncate" title={readyRun.scenario.title}>
+                Scenario ready — {readyRun.scenario.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => switchTo(readyRun.scenario, readyRun.runId)}
+                className="shrink-0 rounded-lg bg-asst-accent px-2.5 py-0.5 text-[13px] font-semibold text-asst-ink hover:bg-asst-accent-hover"
+              >
+                Open
+              </button>
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-2">
+            {hasScenarios ? (
+              <button
+                type="button"
+                onClick={() => setNavOpen((open) => !open)}
+                aria-expanded={navOpen}
+                aria-controls="review-scenarios"
+                className="rounded-lg border border-asst-strong px-3 py-1 text-sm hover:bg-asst-field"
+              >
+                Scenarios
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={togglePicking}
@@ -547,6 +655,7 @@ export function ReviewShell(props: ReviewShellProps) {
         </div>
       )}
       <div className="flex min-h-0 flex-1">
+        {hasScenarios && navOpen ? <ScenarioNav groups={groups} activeId={active?.id ?? null} onChoose={chooseScenario} /> : null}
         <div className="relative min-w-0 flex-1">
           <iframe
             ref={frame}
@@ -556,6 +665,9 @@ export function ReviewShell(props: ReviewShellProps) {
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
             className="h-full w-full border-0 bg-white"
           />
+          {panelFor === null ? null : (
+            <ScenarioPanel key={panelFor.id} scenario={panelFor} state={scenarioRun.state} onStart={() => scenarioRun.start(panelFor)} onClose={closePanel} />
+          )}
           {unavailable ? (
             <p role="status" className="absolute bottom-3 left-3 right-3 rounded-lg border border-asst-strong bg-asst-raised px-3 py-2 text-sm shadow-lg">
               Feedback is unavailable on this page. You can still use the prototype; comments work again on pages that support them.

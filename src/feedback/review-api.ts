@@ -80,13 +80,13 @@ export function threadQuery(params: URLSearchParams): Pick<FeedbackThreadFilter,
   return filter;
 }
 
-/** `?link=&page=&status=&author=` of the team's thread read, each optional and an empty one the same as none. */
+/** `?link=&page=&status=&author=&scenario=` of the team's thread read, each optional and an empty one the same as none. */
 export function teamThreadQuery(params: URLSearchParams): FeedbackThreadFilter {
   const value = (name: string) => {
     const raw = params.get(name);
     return raw === null || raw === "" ? undefined : raw;
   };
-  return { linkId: value("link"), pagePath: value("page"), authorOid: value("author"), status: threadStatus(value("status")) };
+  return { linkId: value("link"), pagePath: value("page"), authorOid: value("author"), status: threadStatus(value("status")), scenarioId: value("scenario") };
 }
 
 /** No answer of these routes is worth a cache keeping: each is one person's view of a live link. */

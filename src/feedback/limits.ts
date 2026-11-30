@@ -31,6 +31,8 @@ export const FEEDBACK_RATE_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_THREADS_PER_WINDOW = 60;
 export const MAX_COMMENTS_PER_WINDOW = 120;
 export const MAX_RECORDINGS_PER_WINDOW = 10;
+/** Scenario runs one person may start through one link in the window: each drives a browser on the runner. */
+export const MAX_RUNS_PER_WINDOW = 10;
 /** Segments one person may ask to upload through one link in the window: 10-second audio and replay chunks for it all. */
 export const MAX_SEGMENTS_PER_WINDOW = 400;
 

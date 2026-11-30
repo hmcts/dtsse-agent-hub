@@ -9,7 +9,7 @@ import { FEEDBACK_RATE_WINDOW_MS, MAX_COMMENTS_PER_WINDOW, MAX_THREADS_PER_WINDO
 import { mentionsIn } from "./mentions.ts";
 import type { CreateFeedbackThreadInput, FeedbackAnchor, PatchFeedbackThreadInput } from "./schemas.ts";
 import { type FeedbackScope, type ResolvedScope, resolveScope, scopeWhere, writableScope } from "./scope.ts";
-import { lockFeedbackLink, mentionablePeople, underLimit } from "./store.ts";
+import { checkLinkScenario, lockFeedbackLink, mentionablePeople, underLimit } from "./store.ts";
 
 /** Comment threads pinned to a prototype's pages, their comments and the people those name. */
 
@@ -18,6 +18,11 @@ export type FeedbackThreadStatus = "open" | "resolved" | "detached";
 export interface FeedbackAuthor {
   oid: string;
   name: string;
+}
+
+export interface FeedbackScenarioRef {
+  id: string;
+  title: string;
 }
 
 export interface FeedbackCommentView {
@@ -51,6 +56,8 @@ export interface FeedbackThreadView {
   snapshotBlob: string | null;
   recordingId: string | null;
   offsetMs: number | null;
+  /** The scenario the reviewer was working through when they raised it; null for none, or once it is deleted. */
+  scenario: FeedbackScenarioRef | null;
   prototypeVersion: string | null;
   createdAt: string;
   updatedAt: string;
@@ -60,6 +67,7 @@ export interface FeedbackThreadView {
 export interface FeedbackThreadFilter {
   /** One link of the project; ignored through a token, which is held to its own link. */
   linkId?: string;
+  scenarioId?: string;
   pagePath?: string;
   status?: FeedbackThreadStatus;
   authorOid?: string;
@@ -85,6 +93,7 @@ const THREAD_COLUMNS = {
   snapshotBlob: true,
   recordingId: true,
   offsetMs: true,
+  scenario: { select: { id: true, title: true } },
   prototypeVersion: true,
   createdAt: true,
   updatedAt: true,
@@ -144,9 +153,10 @@ export async function listThreads(db: Database, viewerOid: string, scope: Feedba
     ...(resolved.linkId === null && filter.linkId !== undefined ? { linkId: filter.linkId } : {}),
     ...(filter.pagePath === undefined ? {} : { pagePath: filter.pagePath }),
     ...(filter.status === undefined ? {} : { status: filter.status }),
-    ...(filter.authorOid === undefined ? {} : { authorOid: filter.authorOid })
+    ...(filter.authorOid === undefined ? {} : { authorOid: filter.authorOid }),
+    ...(filter.scenarioId === undefined ? {} : { scenarioId: filter.scenarioId })
   };
-  if (where.linkId !== undefined && !isUuid(where.linkId as string)) {
+  if ((where.linkId !== undefined && !isUuid(where.linkId as string)) || (filter.scenarioId !== undefined && !isUuid(filter.scenarioId))) {
     return [];
   }
   const rows = await db.feedbackThread.findMany({ where, select: THREAD_COLUMNS, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: MAX_THREADS_LISTED });
@@ -220,6 +230,7 @@ export async function createThread(
       tx.feedbackThread.count({ where: { linkId, authorOid: viewerOid, createdAt: { gte: new Date(now.getTime() - FEEDBACK_RATE_WINDOW_MS) } } }),
       MAX_THREADS_PER_WINDOW
     );
+    await checkLinkScenario(tx, linkId, input.scenarioId ?? null);
     if (input.recordingId !== null) {
       const recording = await tx.feedbackRecording.count({ where: { id: input.recordingId, linkId, authorOid: viewerOid } });
       if (recording === 0) {
@@ -238,6 +249,7 @@ export async function createThread(
         snapshotBlob: snapshot,
         recordingId: input.recordingId,
         offsetMs: input.offsetMs,
+        scenarioId: input.scenarioId ?? null,
         prototypeVersion: scope.prototypeVersion,
         createdAt: now,
         updatedAt: now

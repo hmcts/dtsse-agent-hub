@@ -140,6 +140,7 @@ export function ThreadCard({
             {first === undefined ? null : <Timestamp iso={first.createdAt} />}
             <span> · {STATUS_WORDS[thread.status]}</span>
             {resolved && thread.resolvedBy !== null ? <span> by {thread.resolvedBy.name}</span> : null}
+            {thread.scenario === null ? null : <span> · Scenario: {thread.scenario.title}</span>}
             {thread.jiraKeys.length === 0 ? null : <span> · In Jira {thread.jiraKeys.join(", ")}</span>}
           </p>
         </div>

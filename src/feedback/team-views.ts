@@ -27,9 +27,10 @@ export interface ThreadFilter {
   pagePath: string | null;
   authorOid: string | null;
   status: FeedbackThreadStatus | null;
+  scenarioId: string | null;
 }
 
-export const NO_FILTER: ThreadFilter = { linkId: null, pagePath: null, authorOid: null, status: null };
+export const NO_FILTER: ThreadFilter = { linkId: null, pagePath: null, authorOid: null, status: null, scenarioId: null };
 
 /** The threads the rail's filters leave. A page is matched only once a link is, since two links can share a path. */
 export function filterThreads<T extends FeedbackThreadView>(threads: readonly T[], filter: ThreadFilter): T[] {
@@ -38,8 +39,20 @@ export function filterThreads<T extends FeedbackThreadView>(threads: readonly T[
       (filter.linkId === null || thread.linkId === filter.linkId) &&
       (filter.pagePath === null || thread.pagePath === filter.pagePath) &&
       (filter.authorOid === null || thread.author.oid === filter.authorOid) &&
-      (filter.status === null || thread.status === filter.status)
+      (filter.status === null || thread.status === filter.status) &&
+      (filter.scenarioId === null || thread.scenario?.id === filter.scenarioId)
   );
+}
+
+/** The scenarios the threads were raised on, each once, by title. */
+export function scenariosOf(threads: readonly Pick<FeedbackThreadView, "scenario">[]): { id: string; title: string }[] {
+  const found = new Map<string, string>();
+  for (const { scenario } of threads) {
+    if (scenario !== null) {
+      found.set(scenario.id, scenario.title);
+    }
+  }
+  return [...found].map(([id, title]) => ({ id, title })).sort((a, b) => byCodePoint(a.title, b.title) || byCodePoint(a.id, b.id));
 }
 
 export interface PageGroup {

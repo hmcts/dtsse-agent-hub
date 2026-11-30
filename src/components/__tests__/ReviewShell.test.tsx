@@ -37,6 +37,7 @@ function thread(id: string, status: FeedbackThreadView["status"] = "open", body 
     snapshotBlob: null,
     recordingId: null,
     offsetMs: null,
+    scenario: null,
     prototypeVersion: null,
     createdAt: "2026-11-13T10:00:00.000Z",
     updatedAt: "2026-11-13T10:00:00.000Z",
@@ -54,6 +55,22 @@ interface Call {
 let calls: Call[];
 let threads: FeedbackThreadView[];
 let blobStatus: number;
+let groups: unknown[];
+let runAnswers: Array<{ status: string; steps?: string[]; error?: string | null }>;
+
+const SCENARIO = {
+  id: "s1",
+  title: "Start a claim",
+  jiraKey: "HDPI-1",
+  story: "As a landlord I want to start a claim.",
+  background: "",
+  acceptanceCriteria: [{ title: "AC1", gherkin: "Given a start page" }]
+};
+const GROUPS = [{ id: "g1", title: "Make a claim", jiraKey: null, scenarios: [SCENARIO] }];
+
+function runView(answer: { status: string; steps?: string[]; error?: string | null }) {
+  return { id: "r1", scenarioId: "s1", status: answer.status, steps: answer.steps ?? [], stepCount: 3, error: answer.error ?? null };
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -71,6 +88,15 @@ function answer(url: string, method: string, body: unknown): Response {
     const created = thread("new", "open", (body as { body: string }).body);
     threads = [...threads, created];
     return json({ thread: created, snapshot_url: "https://blob.example/snapshot?sas" }, 201);
+  }
+  if (path === "/scenarios") {
+    return json({ groups });
+  }
+  if (path === "/scenarios/s1/runs" && method === "POST") {
+    return json({ run: runView({ status: "queued" }) }, 202);
+  }
+  if (path === "/scenarios/s1/runs/r1") {
+    return json({ run: runView(runAnswers.shift() ?? { status: "failed", error: "no answer" }) });
   }
   if (path === "/people") {
     return json({ people: [{ oid: "o2", name: "Bob Builder" }] });
@@ -188,6 +214,8 @@ beforeEach(() => {
   calls = [];
   threads = [thread("t1")];
   blobStatus = 201;
+  groups = [];
+  runAnswers = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -671,5 +699,204 @@ describe("ReviewShell's refusals and dialogs", () => {
     shell();
     fireEvent.keyDown(window, { altKey: true, code: "KeyC" });
     expect(posted).toHaveLength(0);
+  });
+
+  describe("scenarios", () => {
+    async function startScenario(): Promise<void> {
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      await settle();
+    }
+
+    it("should show no scenarios, and no button for them, when the link has none", async () => {
+      shell();
+      await settle();
+
+      expect(screen.queryByRole("navigation", { name: "Scenarios" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Scenarios" })).toBeNull();
+    });
+
+    it("should show no scenarios when they cannot be read", async () => {
+      groups = [{ id: "g2", title: "Empty", jiraKey: null, scenarios: [] }];
+      shell();
+      await settle();
+
+      expect(screen.queryByRole("navigation", { name: "Scenarios" })).toBeNull();
+    });
+
+    it("should list the link's scenarios and collapse the list from the bar", async () => {
+      groups = GROUPS;
+      shell();
+      await settle();
+
+      expect(screen.getByRole("navigation", { name: "Scenarios" })).toBeTruthy();
+      const toggle = screen.getByRole("button", { name: "Scenarios" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(toggle);
+      expect(screen.queryByRole("navigation", { name: "Scenarios" })).toBeNull();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("should open a scenario over the frame and close it again", async () => {
+      groups = GROUPS;
+      shell();
+      await settle();
+
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      expect(screen.getByRole("region", { name: /Start a claim/ })).toBeTruthy();
+      expect(screen.getByText("As a landlord I want to start a claim.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("region")).toBeNull();
+    });
+
+    it("should set the scenario up, list its steps, then load the hand-off in the frame and name the scenario in the bar", async () => {
+      groups = GROUPS;
+      runAnswers = [
+        { status: "running", steps: ["Sign in"] },
+        { status: "ready", steps: ["Sign in", "Open"] }
+      ];
+      shell();
+      await settle();
+
+      await startScenario();
+      await settle(1000);
+      expect(screen.getByText("Sign in")).toBeTruthy();
+      await settle(1000);
+
+      expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/_scenario/r1`);
+      expect(screen.queryByRole("region")).toBeNull();
+      expect(screen.getByText("Start a claim", { selector: "span.font-semibold" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Restart scenario" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /Start a claim/ }).getAttribute("aria-current")).toBe("true");
+      expect(screen.getByText("Scenario ready: Start a claim")).toBeTruthy();
+    });
+
+    it("should say why a scenario could not be set up, keep the frame where it was, and let the reviewer try again", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "failed", error: "click Continue: timed out" }];
+      shell();
+      await settle();
+
+      await startScenario();
+      await settle(1000);
+
+      expect(screen.getByRole("alert").textContent).toBe("Click Continue: timed out");
+      expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("should tag a comment and a recording with the scenario being worked through", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "ready" }];
+      shell();
+      await settle();
+      await startScenario();
+      await settle(1000);
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Where is the fee?" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save comment" })));
+      fireEvent.click(screen.getByRole("button", { name: "Record" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+      await settle();
+      await settle();
+
+      expect(calls.find((call) => call.url.endsWith("/threads") && call.method === "POST")?.body).toMatchObject({ scenario_id: "s1" });
+      expect(calls.find((call) => call.url.endsWith("/recordings") && call.method === "POST")?.body).toEqual({ scenario_id: "s1" });
+    });
+
+    it("should leave a comment untagged until a scenario is set up", async () => {
+      groups = GROUPS;
+      shell();
+      await settle();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Where is the fee?" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save comment" })));
+
+      expect(calls.find((call) => call.url.endsWith("/threads") && call.method === "POST")?.body).not.toHaveProperty("scenario_id");
+    });
+
+    it("should run the scenario again from Restart scenario", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "ready" }, { status: "running", steps: ["Sign in"] }];
+      shell();
+      await settle();
+      await startScenario();
+      await settle(1000);
+
+      fireEvent.click(screen.getByRole("button", { name: "Restart scenario" }));
+      await settle(1000);
+
+      expect(calls.filter((call) => call.url.endsWith("/scenarios/s1/runs") && call.method === "POST")).toHaveLength(2);
+      expect(screen.getByRole("region", { name: /Start a claim/ })).toBeTruthy();
+      expect(screen.getByText("Sign in")).toBeTruthy();
+    });
+
+    it("should disable Restart scenario and Start, and name the scenario, while one is being set up", async () => {
+      groups = [{ ...GROUPS[0], scenarios: [SCENARIO, { ...SCENARIO, id: "s2", title: "Add a defendant" }] }];
+      runAnswers = [{ status: "ready" }, { status: "running", steps: ["Sign in"] }];
+      shell();
+      await settle();
+      await startScenario();
+      await settle(1000);
+      fireEvent.click(screen.getByRole("button", { name: "Restart scenario" }));
+      await settle(1000);
+
+      expect((screen.getByRole("button", { name: "Restart scenario" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText("Setting up: Start a claim…")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: /Add a defendant/ }));
+      expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText(/Setting up “Start a claim”/)).toBeTruthy();
+    });
+
+    it("should leave the frame alone and offer to open a scenario that became ready after its panel was closed", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "ready" }];
+      shell();
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await settle(1000);
+
+      expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+      expect(screen.queryByText("Scenario: Start a claim")).toBeNull();
+      expect(screen.getByText("Scenario ready — Start a claim")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+      expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/_scenario/r1`);
+      expect(screen.queryByText("Scenario ready — Start a claim")).toBeNull();
+      expect(screen.getByText("Start a claim", { selector: "span.font-semibold" })).toBeTruthy();
+    });
+
+    it("should keep a comment started before the switch untagged, and tag only the ones made after it", async () => {
+      groups = GROUPS;
+      runAnswers = [{ status: "ready" }];
+      shell();
+      await settle();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await settle(1000);
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+      fireEvent.change(screen.getByRole("combobox", { name: "Your comment" }), { target: { value: "Before" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save comment" })));
+
+      expect(calls.find((call) => call.url.endsWith("/threads") && call.method === "POST")?.body).not.toHaveProperty("scenario_id");
+    });
   });
 });
