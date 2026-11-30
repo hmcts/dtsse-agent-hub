@@ -16,6 +16,7 @@
       "!**/build",
       "!**/node_modules",
       "!**/generated",
+      "!**/charts/*/templates",
       "!**/.yarn",
       "!**/.next",
       "!**/test-results",
