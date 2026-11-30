@@ -65,8 +65,7 @@ care.
 
 The team adds epics and stories on the Scenarios page, or imports an epic's stories from Jira, before anyone writes a
 recipe, so `recipe` is optional and a story without one is "not set up yet". `get` prints such a story with no `recipe`
-key and `scenarios test` skips it; the `scenarios` index in the same output has `has_set_up` for each story, so a story is
-without one when it has no `recipe` there or `has_set_up` is false. When you are asked to write set-ups for an epic's stories, fill them in: `get` the
+key and `scenarios test` skips it, so a story is without one when its scenario has no `recipe` in the `get` output. When you are asked to write set-ups for an epic's stories, fill them in: `get` the
 project, and for each story with no `recipe` push the same group (`title` and `jiraKey`) and the same scenario (`title` and
 `jiraKey`) with its new `recipe` and nothing else: leave out `story`, `background` and `acceptanceCriteria`, which the project keeps. You need push only those
 stories, because a push never deletes what it leaves out and never removes the recipe a story already has. Do not add

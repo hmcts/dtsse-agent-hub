@@ -178,7 +178,8 @@ describe("generationRequest", () => {
 
     expect(body).toContain('under the epic "Claims", Jira key HDPI-1');
     expect(body).toContain("feedback scenarios get p1");
-    expect(body).toContain("has_set_up");
+    expect(body).toContain('A scenario without a "recipe" there has no set-up.');
+    expect(body).not.toContain("has_set_up");
     expect(body).toContain("Do not add or remove stories");
     expect(body).toContain("- HDPI-2\n- No key");
     expect(body).not.toContain("(link:");
@@ -205,7 +206,7 @@ describe("generationRequest", () => {
     expect("error" in made).toBe(false);
     const body = "body" in made ? made.body : "";
     for (let i = 0; i < 40; i += 1) {
-      expect(body).toContain(`- HDPI-${i + 100}\n`.replace(/\n$/, ""));
+      expect(body).toMatch(new RegExp(`- HDPI-${i + 100}(\\n|$)`));
     }
     expect(body).not.toContain("long long");
     expect(body.length).toBeLessThanOrEqual(MAX_BODY);
@@ -226,10 +227,47 @@ describe("generationRequest", () => {
     expect(body).toContain("do every story in that epic that has no `recipe`, whether or not it is listed here");
   });
 
+  it("should list the most stories that fit, never more than the limit, as the secrets grow a character at a time", () => {
+    const stories = Array.from({ length: 100 }, (_, i) => ({ title: `Story ${i}`, jiraKey: `HDPI-${i + 100}`, linkLabel: null }));
+    const withSecret = (length: number) =>
+      request({ secretNames: ["x".repeat(length)], input: input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories } }) });
+    const all = withSecret(1);
+    const allLength = "body" in all ? all.body.length : 0;
+    const base = MAX_BODY - allLength + 300;
+
+    for (let length = base; length < base + 15; length += 1) {
+      const made = withSecret(length);
+      expect("error" in made).toBe(false);
+      const body = "body" in made ? made.body : "";
+      const shown = body.split("\n").filter((line) => /^- HDPI-\d{3}$/.test(line)).length;
+      expect(body.length).toBeLessThanOrEqual(MAX_BODY);
+      expect(shown).toBeLessThan(100);
+      expect(MAX_BODY - body.length).toBeLessThan("- HDPI-100".length + 1);
+    }
+  });
+
+  it("should refuse an epic whose message is too long for its links and secrets, without asking for fewer stories", () => {
+    const made = request({
+      secretNames: Array.from({ length: 1000 }, (_, i) => `SECRET_${i}_${"x".repeat(40)}`),
+      input: input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories: [{ title: "S", jiraKey: null, linkLabel: null }] } })
+    });
+
+    expect(made).toEqual({ error: expect.stringContaining("remove unused secrets or links") });
+  });
+
+  it("should refuse an epic with no stories", () => {
+    expect(generateScenariosBody.safeParse({ epic: { title: "Claims", stories: [] } }).success).toBe(false);
+  });
+
   it("should list the epic's key with the keys a generation was started from", () => {
-    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories: [] } })).jiraKeys).toEqual(["HDPI-1"]);
-    expect(inputsOf(input({ jiraKeys: ["HDPI-1"], epic: { title: "Claims", jiraKey: "HDPI-1", stories: [] } })).jiraKeys).toEqual(["HDPI-1"]);
-    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: null, stories: [] } })).jiraKeys).toEqual([]);
+    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: "HDPI-1", stories: [{ title: "S", jiraKey: null, linkLabel: null }] } })).jiraKeys).toEqual([
+      "HDPI-1"
+    ]);
+    expect(
+      inputsOf(input({ jiraKeys: ["HDPI-1"], epic: { title: "Claims", jiraKey: "HDPI-1", stories: [{ title: "S", jiraKey: null, linkLabel: null }] } }))
+        .jiraKeys
+    ).toEqual(["HDPI-1"]);
+    expect(inputsOf(input({ epic: { title: "Claims", jiraKey: null, stories: [{ title: "S", jiraKey: null, linkLabel: null }] } })).jiraKeys).toEqual([]);
   });
 
   it("should take an epic without a key in the request body", () => {

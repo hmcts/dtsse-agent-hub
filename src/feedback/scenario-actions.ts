@@ -6,6 +6,7 @@ import type { ActionResult } from "../web/action.ts";
 import { text } from "../web/action.ts";
 import { jiraLookupFor } from "./jira-lookup-store.ts";
 import { jiraKeyFrom, readEpic, readIssue, storyFromJira } from "./jira-source.ts";
+import { nameableLink } from "./scenario-export.ts";
 import { generateScenariosBody, generationRequest, inputsOf } from "./scenario-generation.ts";
 import { listScenarioSecretNames } from "./scenario-run-store.ts";
 import { addScenarioGroup, addScenarios, listScenarioGroups, scenarioGroupDetails } from "./scenario-store.ts";
@@ -52,15 +53,20 @@ async function storiesWithoutSetUp(
   db: PrismaClient,
   viewerOid: string,
   projectId: string,
-  groupId: string
-): Promise<{ epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel: string }[] } } | { error: string }> {
+  groupId: string,
+  liveLinks: readonly { id: string; label: string }[]
+): Promise<{ epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel?: string }[] } } | { error: string }> {
   const group = (await listScenarioGroups(db, viewerOid, projectId)).find((candidate) => candidate.id === groupId);
   if (group === undefined) {
     return { error: "that epic is not in this project" };
   }
   const stories = group.scenarios
     .filter((scenario) => scenario.recipe === null)
-    .map((scenario) => ({ title: scenario.title, ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }), linkLabel: scenario.linkLabel }));
+    .map((scenario) => ({
+      title: scenario.title,
+      ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }),
+      ...(nameableLink(scenario, liveLinks) ? { linkLabel: scenario.linkLabel } : {})
+    }));
   if (stories.length === 0) {
     return { error: "every story in that epic already has a set-up" };
   }
@@ -211,7 +217,7 @@ export function scenarioPatchFrom(patch: unknown): z.output<typeof updateScenari
 /** What a generation form gives, or the stories of the epic it is scoped to, as the fields `generateScenariosBody` takes. */
 function generationFields(
   input: { jiraKeys: unknown; stories: unknown; linkLabel?: unknown; sources?: unknown },
-  scoped: { epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel: string }[] } } | null
+  scoped: { epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel?: string }[] } } | null
 ): Record<string, unknown> {
   const pasted = typeof input.stories === "string" ? input.stories : "";
   return {
@@ -240,26 +246,27 @@ export async function prepareGeneration(
 ): Promise<{ ok: true; prepared: PreparedGeneration } | { ok: false; error: string }> {
   const projectId = text(input.projectId);
   const groupId = typeof input.groupId === "string" ? input.groupId : "";
-  const scoped = groupId === "" ? null : await storiesWithoutSetUp(db, viewerOid, projectId, groupId);
+  const project = await getProject(db, viewerOid, projectId);
+  const links = project.links.filter((link) => link.revokedAt === null);
+  const scoped = groupId === "" ? null : await storiesWithoutSetUp(db, viewerOid, projectId, groupId, links);
   if (scoped !== null && "error" in scoped) {
     return { ok: false, error: scoped.error };
   }
   const body = parseLines(generateScenariosBody, generationFields(input, scoped));
-  const project = await getProject(db, viewerOid, projectId);
   if (!canEditFeedbackScenarios(project.access)) {
     throw new HttpError(403, "only the project's team can write its scenarios");
   }
   if (project.archivedAt !== null) {
     throw new HttpError(409, "that project is archived");
   }
-  const links = project.links.filter((link) => link.revokedAt === null).map((link) => ({ label: link.label, origin: link.origin }));
-  if (body.linkLabel !== null && !links.some((link) => link.label === body.linkLabel)) {
+  const liveLinks = links.map((link) => ({ label: link.label, origin: link.origin }));
+  if (body.linkLabel !== null && !liveLinks.some((link) => link.label === body.linkLabel)) {
     return { ok: false, error: `linkLabel: no live link is labelled "${body.linkLabel}"` };
   }
   const request = generationRequest({
     projectId: project.id,
     projectName: project.name,
-    links,
+    links: liveLinks,
     signInOrigins: feedbackSignInOrigins(),
     secretNames: await listScenarioSecretNames(db, viewerOid, project.id),
     input: body,

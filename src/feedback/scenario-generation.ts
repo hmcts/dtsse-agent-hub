@@ -35,7 +35,10 @@ const setUpStory = z.strictObject({ title: z.string().min(1).max(MAX_SCENARIO_TI
 const epicScope = z.strictObject({
   title: z.string().trim().min(1).max(MAX_SOURCE_NAME),
   jiraKey: jiraKey.optional(),
-  stories: boundedArray(setUpStory, MAX_SCENARIOS_PER_GROUP, { message: `at most ${MAX_SCENARIOS_PER_GROUP} stories` }).default([])
+  stories: boundedArray(setUpStory, MAX_SCENARIOS_PER_GROUP, {
+    message: `at most ${MAX_SCENARIOS_PER_GROUP} stories`,
+    refine: { check: (stories) => stories.length > 0, message: "the epic has no stories to write set-ups for" }
+  })
 });
 
 /** What the team gives a generation. At least one of the epics and the stories is needed. */
@@ -145,7 +148,7 @@ function storyLine(story: EpicScope["stories"][number], withLink: boolean): stri
 }
 
 /**
- * The epic's request names its stories rather than quoting them: the project holds their text and the pod reads it with
+ * The epic's request names its stories and does not quote them: the project holds their text and the pod reads it with
  * `get`. Only the first `shown` are listed; when that is not all of them, the Assistant is told to find the rest itself.
  */
 function epicSection(epic: EpicScope, projectId: string, withLink: boolean, shown: number): string {
@@ -157,7 +160,7 @@ function epicSection(epic: EpicScope, projectId: string, withLink: boolean, show
   const stories = all
     ? `These stories have no set-up yet:\n${listed.join("\n")}`
     : `${listed.length === 0 ? "" : `These stories have no set-up yet (the list is not complete):\n${listed.join("\n")}\n\n`}${rest}`;
-  return `Write the set-ups for the stories under the epic "${epic.title}"${key} in project ${projectId} that have none yet. The project already holds each story's text: run \`scripts/agent-hub feedback scenarios get ${projectId}\`, and for each story below read its "story", "background" and "acceptanceCriteria" from the group ${JSON.stringify(epic.title)} in that output. A scenario without a "recipe" there has no set-up, and \`has_set_up\` says the same in the output's \`scenarios\` index. Do not add or remove stories: write the recipe for each one, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as \`get\` gives them so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. A story's Background is the state its recipe sets up, and its "linkLabel" is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n${stories}`;
+  return `Write the set-ups for the stories under the epic "${epic.title}"${key} in project ${projectId} that have none yet. The project already holds each story's text: run \`scripts/agent-hub feedback scenarios get ${projectId}\`, and for each story below read its "story", "background" and "acceptanceCriteria" from the group ${JSON.stringify(epic.title)} in that output. A scenario without a "recipe" there has no set-up. Do not add or remove stories: write the recipe for each one, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as \`get\` gives them so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. A story's Background is the state its recipe sets up, and its "linkLabel" is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n${stories}`;
 }
 
 function sourcesSection(input: GenerateScenariosInput): string {
@@ -195,7 +198,9 @@ function body(input: GenerationRequestInput, shown: number): string {
   return [
     `I'm writing the test scenarios for the prototype "${projectName}", which I share with reviewers through the agent hub's feedback projects. Its project id is ${projectId}.`,
     "",
-    "Please write them from the stories below, push them to the project with the agent-hub CLI, and try every one.",
+    input.input.epic === null
+      ? "Please write them from the stories below, push them to the project with the agent-hub CLI, and try every one."
+      : `Please write them for the epic's stories that you read with \`get\`${shown === 0 ? "" : " (listed below)"}, push them to the project with the agent-hub CLI, and try every one.`,
     "",
     input.input.epic === null ? sourcesSection(input.input) : epicSection(input.input.epic, projectId, links.length > 1, shown),
     "",
@@ -223,10 +228,12 @@ export function generationRequest(input: GenerationRequestInput): { product: str
   let shown = stories.length;
   let text = body(input, shown);
   if (text.length > MAX_BODY && input.input.epic !== null) {
-    let room = MAX_BODY - body(input, 0).length;
+    const lines = stories.map((story) => storyLine(story, input.links.length > 1));
+    // What is left once the partial list's header, separators and intro are counted, and the first line is taken out of them.
+    let room = MAX_BODY - body(input, 1).length + (lines[0]?.length ?? 0);
     shown = 0;
-    for (const story of stories) {
-      room -= storyLine(story, input.links.length > 1).length + 1;
+    for (const line of lines) {
+      room -= line.length + (shown === 0 ? 0 : 1);
       if (room < 0) {
         break;
       }
@@ -235,7 +242,12 @@ export function generationRequest(input: GenerationRequestInput): { product: str
     text = body(input, shown);
   }
   if (text.length > MAX_BODY) {
-    return { error: "the stories and the project's links and secrets are too long for one message; generate from fewer stories at a time" };
+    return {
+      error:
+        input.input.epic === null
+          ? "the stories and the project's links and secrets are too long for one message; generate from fewer stories at a time"
+          : "the project's links and secrets are too long for one message; remove unused secrets or links and try again"
+    };
   }
   return { product: DEFAULT_PRODUCT, title: `Write scenarios: ${input.projectName}, ${ukLongDate(input.now)}`, body: text };
 }
