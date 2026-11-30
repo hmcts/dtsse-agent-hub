@@ -116,6 +116,26 @@ function Export({ json }: Readonly<{ json: string }>) {
   );
 }
 
+/** The buttons that move an epic up or down the project, each off where there is nowhere to go. */
+function MoveEpic({
+  title,
+  busy,
+  first,
+  last,
+  onMove
+}: Readonly<{ title: string; busy: boolean; first: boolean; last: boolean; onMove: (direction: "up" | "down") => void }>) {
+  return (
+    <>
+      <button type="button" className={SECONDARY} disabled={busy || first} aria-label={`Move ${title} up`} onClick={() => onMove("up")}>
+        Move up
+      </button>
+      <button type="button" className={SECONDARY} disabled={busy || last} aria-label={`Move ${title} down`} onClick={() => onMove("down")}>
+        Move down
+      </button>
+    </>
+  );
+}
+
 /** One epic as a disclosure: its name and Jira key, what can be done with it, and its stories. */
 function Epic({
   projectId,
@@ -218,24 +238,13 @@ function Epic({
             <button type="button" className={SECONDARY} disabled={busy !== null} aria-expanded={renaming} onClick={() => setRenaming(!renaming)}>
               Rename
             </button>
-            <button
-              type="button"
-              className={SECONDARY}
-              disabled={busy !== null || first}
-              aria-label={`Move ${group.title} up`}
-              onClick={() => void run("other", () => actions.moveEpic({ groupId: group.id, direction: "up" }))}
-            >
-              Move up
-            </button>
-            <button
-              type="button"
-              className={SECONDARY}
-              disabled={busy !== null || last}
-              aria-label={`Move ${group.title} down`}
-              onClick={() => void run("other", () => actions.moveEpic({ groupId: group.id, direction: "down" }))}
-            >
-              Move down
-            </button>
+            <MoveEpic
+              title={group.title}
+              busy={busy !== null}
+              first={first}
+              last={last}
+              onMove={(direction) => void run("other", () => actions.moveEpic({ groupId: group.id, direction }))}
+            />
             <DeleteEpic
               group={group}
               confirming={confirming}

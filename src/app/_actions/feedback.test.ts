@@ -671,6 +671,45 @@ describe("the epic and story actions", () => {
     expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: false, error: "that epic has no Jira key to import stories from" });
   });
 
+  it("should add nothing, and say why, when Jira cannot be read for an epic that is imported again", async () => {
+    scenarioStore.scenarioGroupDetails.mockResolvedValueOnce({ projectId: "p1", title: "Claims", jiraKey: "HDPI-1" });
+    jiraLookup.mockResolvedValue({ status: "timeout" });
+
+    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: false, error: expect.stringContaining("did not answer in time") });
+    expect(scenarioStore.addScenarios).not.toHaveBeenCalled();
+  });
+
+  it("should change a scenario with its recipe and criteria as JSON text, and refuse text that is not JSON or a patch that changes nothing", async () => {
+    scenarioStore.updateScenario.mockResolvedValue({});
+
+    expect(
+      await actions.updateFeedbackScenario({
+        scenarioId: "s1",
+        patch: { title: "New", acceptanceCriteria: JSON.stringify([{ title: "AC1", gherkin: "Given x" }]) }
+      })
+    ).toEqual({
+      ok: true
+    });
+    expect(scenarioStore.updateScenario).toHaveBeenCalledWith({}, "alice-oid", "s1", {
+      title: "New",
+      acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }]
+    });
+    expect(await actions.updateFeedbackScenario({ scenarioId: "s1", patch: { recipe: "{nope" } })).toEqual({
+      ok: false,
+      error: expect.stringContaining("recipe: that is not valid JSON")
+    });
+    expect(await actions.updateFeedbackScenario({ scenarioId: "s1", patch: "nothing" })).toEqual({
+      ok: false,
+      error: expect.stringContaining("nothing to change")
+    });
+    expect(scenarioStore.updateScenario).toHaveBeenCalledTimes(1);
+  });
+
+  it("should refuse an import that is not JSON text", async () => {
+    expect(await actions.importFeedbackScenarios({ projectId: "p1", json: 5 })).toEqual({ ok: false, error: "import: must be JSON text" });
+    expect(scenarioStore.replaceScenarios).not.toHaveBeenCalled();
+  });
+
   it("should rename, move and delete an epic as the viewer, and refuse a bad direction or title", async () => {
     expect(await actions.renameFeedbackEpic({ groupId: "g1", title: " New " })).toEqual({ ok: true });
     expect(scenarioStore.renameScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "g1", "New");

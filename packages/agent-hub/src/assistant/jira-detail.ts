@@ -146,8 +146,36 @@ export function descriptionText(description: unknown): string {
 export type Criterion = { title: string; gherkin: string };
 
 const CRITERIA_HEADING = /^(?:#{1,6}\s*)?\**acceptance criteria\**:?\s*$/i;
-const CRITERION_START = /^(?:#{1,6}\s*)?\**(AC\s?\d+|scenario(?: outline)?(?:\s+\d+)?)\**(.*)$/i;
+const CRITERION_LABEL = /^(?:AC\s?\d+|scenario(?: outline)?(?:\s+\d+)?)/i;
 const LEADING_SEPARATORS = /^[\s:.\-–—)]+/;
+
+/**
+ * The label and the rest of a line that starts a criterion, such as `AC01: Title`, `**Scenario 2**: Title` or
+ * `### Scenario Outline`: any markdown heading marks and bold asterisks around the label are skipped. Null for any other line.
+ */
+function criterionStart(line: string): { label: string; rest: string } | null {
+  let at = 0;
+  while (at < 6 && line[at] === "#") {
+    at++;
+  }
+  if (at > 0) {
+    while (/\s/.test(line[at] ?? "")) {
+      at++;
+    }
+  }
+  while (line[at] === "*") {
+    at++;
+  }
+  const label = CRITERION_LABEL.exec(line.slice(at))?.[0];
+  if (label === undefined) {
+    return null;
+  }
+  at += label.length;
+  while (line[at] === "*") {
+    at++;
+  }
+  return { label, rest: line.slice(at) };
+}
 
 /** `text` without the horizontal rules, and blank lines, that end it: a line scan, since a pattern for them backtracks. */
 function withoutTrailingRules(text: string): string {
@@ -176,7 +204,7 @@ function trimmedBody(lines: readonly string[]): string {
 export function splitStory(text: string): { story: string; criteria: Criterion[] } {
   const lines = text.split("\n");
   const heading = lines.findIndex((line) => CRITERIA_HEADING.test(line.trim()));
-  const firstStart = lines.findIndex((line, index) => index > heading && CRITERION_START.test(line.trim()));
+  const firstStart = lines.findIndex((line, index) => index > heading && criterionStart(line.trim()) !== null);
   let storyEnd = heading;
   if (heading === -1) {
     storyEnd = firstStart === -1 ? lines.length : firstStart;
@@ -184,11 +212,11 @@ export function splitStory(text: string): { story: string; criteria: Criterion[]
   const story = withoutTrailingRules(lines.slice(0, storyEnd).join("\n")).trim();
   const found: { title: string; body: string[] }[] = [];
   for (const line of lines.slice(heading === -1 ? storyEnd : heading + 1)) {
-    const start = CRITERION_START.exec(line.trim());
+    const start = criterionStart(line.trim());
     const last = found.at(-1);
     if (start !== null) {
-      const rest = (start[2] ?? "").replace(LEADING_SEPARATORS, "").trim();
-      found.push({ title: rest === "" ? (start[1] ?? "").trim() : rest, body: [] });
+      const rest = start.rest.replace(LEADING_SEPARATORS, "").trim();
+      found.push({ title: rest === "" ? start.label.trim() : rest, body: [] });
     } else if (last !== undefined) {
       last.body.push(line);
     } else if (line.trim() !== "") {

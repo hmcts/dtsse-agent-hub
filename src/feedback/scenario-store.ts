@@ -243,7 +243,7 @@ export async function replaceScenarios(
       return id;
     };
 
-    const keptScenarios: string[] = [];
+    const writes: (() => Promise<{ id: string }>)[] = [];
     let nextGroupPosition = lastPosition(existing) + 1;
     const nextScenarioPosition = new Map(existing.map((group) => [group.id, lastPosition(group.scenarios) + 1]));
     const keptGroups = await Promise.all(
@@ -278,19 +278,14 @@ export async function replaceScenarios(
           };
         };
         const scenarioId = take(scenariosByKey, scenarioKey(group, scenario));
-        let id: string;
         if (scenarioId === undefined) {
           const position = prune ? index : (nextScenarioPosition.get(groupId) ?? 0);
           nextScenarioPosition.set(groupId, position + 1);
-          id = (await tx.feedbackScenario.create({ data: { ...whole(), groupId, position }, select: { id: true } })).id;
+          const data = { ...whole(), groupId, position };
+          writes.push(() => tx.feedbackScenario.create({ data, select: { id: true } }));
         } else if (prune) {
-          id = (
-            await tx.feedbackScenario.update({
-              where: { id: scenarioId },
-              data: { ...whole(), groupId, position: index, updatedAt: new Date() },
-              select: { id: true }
-            })
-          ).id;
+          const data = { ...whole(), groupId, position: index, updatedAt: new Date() };
+          writes.push(() => tx.feedbackScenario.update({ where: { id: scenarioId }, data, select: { id: true } }));
         } else {
           const data = {
             linkId: linkId ?? undefined,
@@ -302,11 +297,11 @@ export async function replaceScenarios(
             recipe,
             updatedAt: new Date()
           };
-          id = (await tx.feedbackScenario.update({ where: { id: scenarioId }, data, select: { id: true } })).id;
+          writes.push(() => tx.feedbackScenario.update({ where: { id: scenarioId }, data, select: { id: true } }));
         }
-        keptScenarios.push(id);
       }
     }
+    const keptScenarios = (await Promise.all(writes.map((write) => write()))).map((row) => row.id);
     if (prune) {
       await tx.feedbackScenario.deleteMany({ where: { group: { projectId }, id: { notIn: keptScenarios } } });
       await tx.feedbackScenarioGroup.deleteMany({ where: { projectId, id: { notIn: keptGroups } } });
@@ -396,11 +391,13 @@ export async function moveScenario(prisma: PrismaClient, viewerOid: string, id: 
         }
         const order = siblings.map((sibling) => sibling.id);
         [order[from], order[to]] = [order[to] as string, order[from] as string];
-        for (const [position, scenarioId] of order.entries()) {
-          if (siblings.find((sibling) => sibling.id === scenarioId)?.position !== position) {
-            await tx.feedbackScenario.update({ where: { id: scenarioId }, data: { position } });
-          }
-        }
+        await Promise.all(
+          order.flatMap((scenarioId, position) =>
+            siblings.find((sibling) => sibling.id === scenarioId)?.position === position
+              ? []
+              : [tx.feedbackScenario.update({ where: { id: scenarioId }, data: { position } })]
+          )
+        );
         await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
         return true;
       }),
@@ -529,11 +526,13 @@ export async function moveScenarioGroup(prisma: PrismaClient, viewerOid: string,
         }
         const order = siblings.map((sibling) => sibling.id);
         [order[from], order[to]] = [order[to] as string, order[from] as string];
-        for (const [position, groupId] of order.entries()) {
-          if (siblings.find((sibling) => sibling.id === groupId)?.position !== position) {
-            await tx.feedbackScenarioGroup.update({ where: { id: groupId }, data: { position } });
-          }
-        }
+        await Promise.all(
+          order.flatMap((groupId, position) =>
+            siblings.find((sibling) => sibling.id === groupId)?.position === position
+              ? []
+              : [tx.feedbackScenarioGroup.update({ where: { id: groupId }, data: { position } })]
+          )
+        );
         await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
         return true;
       }),
@@ -542,7 +541,7 @@ export async function moveScenarioGroup(prisma: PrismaClient, viewerOid: string,
 }
 
 export interface NewStory extends Omit<AddScenarioInput, "linkId"> {
-  linkId?: string | undefined;
+  linkId?: string;
 }
 
 /**

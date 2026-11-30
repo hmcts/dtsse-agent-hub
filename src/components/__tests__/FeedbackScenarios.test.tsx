@@ -498,6 +498,41 @@ describe("ScenariosView epics and stories", () => {
     await waitFor(() => expect(a.removeEpic).toHaveBeenCalledWith({ groupId: "g1" }));
   });
 
+  it("should move an epic down, show why a move was refused, and keep an epic when the delete is called off", async () => {
+    const a = actions();
+    a.moveEpic.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, error: "that epic is gone" });
+    const base = data();
+    const second = { id: "g2", title: "Second epic", jiraKey: null, position: 1, scenarios: [] };
+    render(<ScenariosView data={{ ...base, groups: [...base.groups, second] }} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move Make a claim down" }));
+    await waitFor(() => expect(a.moveEpic).toHaveBeenCalledWith({ groupId: "g1", direction: "down" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Move Make a claim down" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("that epic is gone");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Make a claim" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.getByRole("button", { name: "Delete Make a claim" })).toBeTruthy();
+    expect(a.removeEpic).not.toHaveBeenCalled();
+  });
+
+  it("should add a story to the epic chosen in the form, with its background", async () => {
+    const a = actions();
+    const base = data();
+    const second = { id: "g2", title: "Second epic", jiraKey: null, position: 1, scenarios: [] };
+    render(<ScenariosView data={{ ...base, groups: [...base.groups, second] }} actions={a} />);
+
+    const form = within(screen.getByRole("heading", { name: "Add a user story" }).closest("form") as HTMLElement);
+    fireEvent.change(form.getByLabelText("Epic (required)"), { target: { value: "g2" } });
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "T" } });
+    fireEvent.change(form.getByLabelText("Story"), { target: { value: "S" } });
+    fireEvent.change(form.getByLabelText("Background"), { target: { value: "Given a claim" } });
+    fireEvent.click(form.getByRole("button", { name: "Add story" }));
+
+    await waitFor(() => expect(a.addScenario).toHaveBeenCalledWith({ groupId: "g2", scenario: expect.objectContaining({ background: "Given a claim" }) }));
+  });
+
   it("should add a story to a chosen epic with criteria rows, and clear the form", async () => {
     const a = actions();
     render(<ScenariosView data={data()} actions={a} />);

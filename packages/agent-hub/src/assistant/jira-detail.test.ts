@@ -58,6 +58,27 @@ describe("descriptionText", () => {
     expect(descriptionText(doc)).toBe("### Notes\n\n- one\n- two\n\n1. first\n\n```\na\nb\n```\n\nx | y\n\n@Sam see https://x.example/1\n\ninside a panel");
   });
 
+  it("should write an emoji, a nested list and a bare value in the content as text and skip what is not a node", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        paragraph({ type: "emoji", attrs: { text: ":)" } }, { type: "emoji", attrs: {} }, "stray", null, text(" ok")),
+        "stray",
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [paragraph(text("outer")), { type: "bulletList", content: [{ type: "listItem", content: [paragraph(text("inner"))] }] }]
+            }
+          ]
+        }
+      ]
+    };
+
+    expect(descriptionText(doc)).toBe(":) ok\n\n- outer\n  - inner");
+  });
+
   it("should take a plain string and read anything else as empty", () => {
     expect(descriptionText("  plain ")).toBe("plain");
     expect(descriptionText(null)).toBe("");
@@ -66,6 +87,16 @@ describe("descriptionText", () => {
 });
 
 describe("splitStory", () => {
+  it("should start a criterion at a bold or heading label, with or without a number, and at most six hashes", () => {
+    expect(splitStory("Story\n**Scenario 2**: Hides it\nGiven x\n##### Scenario Outline\nGiven y\n####### AC3: not one\nThen z")).toEqual({
+      story: "Story",
+      criteria: [
+        { title: "Hides it", gherkin: "Given x" },
+        { title: "Scenario Outline", gherkin: "Given y\n####### AC3: not one\nThen z" }
+      ]
+    });
+  });
+
   it("should end the story where the first AC line is, and make a criterion of each AC with its lines", () => {
     const { story, criteria } = splitStory(descriptionText(DESCRIPTION));
 

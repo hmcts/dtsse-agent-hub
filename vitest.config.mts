@@ -102,7 +102,6 @@ export default defineConfig({
         "src/feedback/recording-store.ts",
         "src/feedback/scope.ts",
         "src/feedback/scenario-store.ts",
-        "src/feedback/jira-lookup-store.ts",
         "src/feedback/scenario-run-store.ts",
         "src/feedback/reviewer-run-store.ts",
         "src/feedback/sweep.ts"
