@@ -277,7 +277,7 @@ const importedScenario = z
     title: scenarioTitle,
     jiraKey: jiraKey.optional(),
     linkLabel: z.string().trim().min(1).max(MAX_LINK_LABEL).optional(),
-    story: markdown.min(1),
+    story: markdown.min(1).optional(),
     background: markdown.optional(),
     acceptanceCriteria: acceptanceCriteria.optional(),
     recipe: scenarioRecipe.optional()
@@ -287,8 +287,8 @@ const importedScenario = z
     jiraKey: scenario.jiraKey ?? null,
     linkLabel: scenario.linkLabel ?? null,
     story: scenario.story,
-    background: scenario.background ?? "",
-    acceptanceCriteria: scenario.acceptanceCriteria ?? [],
+    background: scenario.background,
+    acceptanceCriteria: scenario.acceptanceCriteria,
     recipe: scenario.recipe ?? null
   }));
 

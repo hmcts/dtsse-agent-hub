@@ -26,6 +26,7 @@ import {
   moveScenarioGroup,
   renameScenarioGroup,
   replaceScenarios,
+  type ScenarioView,
   scenarioGroupDetails,
   updateScenario
 } from "@/feedback/scenario-store";
@@ -339,16 +340,20 @@ export async function refineFeedback(input: { projectId: unknown; threadIds: unk
   });
 }
 
-/** One story as the Assistant is given it: heading, text and acceptance criteria. */
-function storyBlock(story: { title: string; jiraKey: string | null; story: string; acceptanceCriteria: { title: string; gherkin: string }[] }): string {
-  const heading = `### ${story.title}${story.jiraKey === null ? "" : ` (${story.jiraKey})`}`;
+const JIRA_LINK_ERROR = "That is not a Jira link or key. Use a link such as https://hmcts.atlassian.net/browse/HDPI-123, or a key such as HDPI-123.";
+
+/** One story as the Assistant is given it: heading, link, background, text and acceptance criteria. */
+function storyBlock(story: ScenarioView): string {
+  const key = story.jiraKey === null ? "" : ` (${story.jiraKey})`;
+  const background = story.background === "" ? [] : [`Background:\n${story.background}`];
   const criteria = story.acceptanceCriteria.map((criterion) => `#### ${criterion.title}\n${criterion.gherkin}`);
-  return [heading, story.story, ...criteria].join("\n\n");
+  return [`### ${story.title}${key}`, `Link: ${story.linkLabel}`, ...background, story.story, ...criteria].join("\n\n");
 }
 
 /**
- * The stories of one epic that have no set-up, as the text a generation is given and the epic it is scoped to. As many
- * as fit in `MAX_STORIES` are included, the rest counted as `omitted` for the team to generate next.
+ * The stories of one epic that have no set-up, as the text a generation is given and the epic it is scoped to. A story
+ * is included whole or not at all: those that fit in `MAX_STORIES` are included, and the rest counted as `omitted` for
+ * the team to generate next.
  */
 async function storiesWithoutSetUp(
   viewerOid: string,
@@ -366,14 +371,17 @@ async function storiesWithoutSetUp(
   const included: string[] = [];
   let length = 0;
   for (const block of blocks) {
-    if (length + block.length > MAX_STORIES && included.length > 0) {
-      break;
+    const next = length + block.length + (included.length === 0 ? 0 : 2);
+    if (next <= MAX_STORIES) {
+      included.push(block);
+      length = next;
     }
-    included.push(block);
-    length += block.length + 2;
+  }
+  if (included.length === 0) {
+    return { error: "every story in that epic without a set-up is too long to include; shorten one, then generate again" };
   }
   return {
-    stories: included.join("\n\n").slice(0, MAX_STORIES),
+    stories: included.join("\n\n"),
     omitted: blocks.length - included.length,
     epic: { title: group.title, ...(group.jiraKey === null ? {} : { jiraKey: group.jiraKey }) }
   };
@@ -382,22 +390,34 @@ async function storiesWithoutSetUp(
 export interface StoriesAdded {
   added: number;
   skipped: number;
+  /** Stories that were new but would not fit in the epic or the project, which the team can import again after making room. */
+  left: number;
   truncated: boolean;
 }
 
-/** Reads an epic's stories from Jira as the viewer and adds those the project does not have to the epic. */
+/** Reads an epic's stories from Jira as the viewer and adds those the project does not have to the epic, as many as fit. */
 async function importStories(viewerOid: string, groupId: string, key: string): Promise<ActionResult<StoriesAdded>> {
   const epic = await readEpic(jiraLookupFor(prisma, viewerOid), key);
   if (!epic.ok) {
     return { ok: false, error: epic.error };
   }
-  const counts = await addScenarios(prisma, viewerOid, groupId, epic.value.stories.map(storyFromJira));
+  const counts = await addScenarios(prisma, viewerOid, groupId, epic.value.stories.map(storyFromJira), { partial: true });
   return { ok: true, ...counts, truncated: epic.value.truncated === true };
+}
+
+/** The Jira key a typed link or key names: none when nothing was typed, or the error to show when it is not one. */
+function epicKeyFrom(jira: unknown): { key: string | undefined } | { error: string } {
+  const link = typeof jira === "string" ? jira.trim() : "";
+  if (link === "") {
+    return { key: undefined };
+  }
+  const key = jiraKeyFrom(link);
+  return key === null ? { error: JIRA_LINK_ERROR } : { key };
 }
 
 /**
  * Adds an epic, named or by its Jira link or key; a key with no name takes the epic's summary, and with
- * `importStories` its stories are added in the same step. Nothing is added when Jira cannot be read.
+ * `importStories` the stories that fit are added in the same transaction. Nothing is added when Jira cannot be read.
  */
 export async function addFeedbackEpic(input: {
   projectId: unknown;
@@ -411,31 +431,23 @@ export async function addFeedbackEpic(input: {
     }
     const viewer = await requireViewer();
     const projectId = text(input.projectId);
-    const link = typeof input.jira === "string" ? input.jira.trim() : "";
-    const key = link === "" ? undefined : (jiraKeyFrom(link) ?? undefined);
-    if (link !== "" && key === undefined) {
-      return { ok: false, error: "That is not a Jira link or key. Use a link such as https://hmcts.atlassian.net/browse/HDPI-123, or a key such as HDPI-123." };
+    const parsedKey = epicKeyFrom(input.jira);
+    if ("error" in parsedKey) {
+      return { ok: false, error: parsedKey.error };
     }
+    const { key } = parsedKey;
     const typed = typeof input.title === "string" && input.title.trim() !== "" ? input.title : undefined;
     const body = parseLines(addScenarioGroupBody, { ...(typed === undefined ? {} : { title: typed }), ...(key === undefined ? {} : { jiraKey: key }) });
     const wantStories = key !== undefined && input.importStories === true;
-    let title = body.title;
-    let epic: Awaited<ReturnType<typeof readEpic>> | null = null;
-    if (key !== undefined && (wantStories || title === undefined)) {
-      epic = await readEpic(jiraLookupFor(prisma, viewer.oid), key);
-      if (!epic.ok) {
-        return { ok: false, error: epic.error };
-      }
-      title ??= epic.value.summary;
+    const read = key !== undefined && (wantStories || body.title === undefined) ? await readEpic(jiraLookupFor(prisma, viewer.oid), key) : null;
+    if (read !== null && !read.ok) {
+      return { ok: false, error: read.error };
     }
-    const { id } = await addScenarioGroup(prisma, viewer.oid, projectId, { ...body, title: title as string });
-    let imported: StoriesAdded | null = null;
-    if (wantStories && epic?.ok) {
-      const counts = await addScenarios(prisma, viewer.oid, id, epic.value.stories.map(storyFromJira));
-      imported = { ...counts, truncated: epic.value.truncated === true };
-    }
+    const epic = read?.ok ? read.value : null;
+    const stories = wantStories && epic !== null ? epic.stories.map(storyFromJira) : [];
+    const { id, ...counts } = await addScenarioGroup(prisma, viewer.oid, projectId, { ...body, title: (body.title ?? epic?.summary) as string }, stories);
     revalidatePath(PAGES, "layout");
-    return { ok: true, id, imported };
+    return { ok: true, id, imported: wantStories ? { ...counts, truncated: epic?.truncated === true } : null };
   });
 }
 
@@ -519,7 +531,7 @@ export async function fetchFeedbackStory(input: { projectId: unknown; jira: unkn
     }
     const key = typeof input.jira === "string" ? jiraKeyFrom(input.jira) : null;
     if (key === null) {
-      return { ok: false, error: "That is not a Jira link or key. Use a link such as https://hmcts.atlassian.net/browse/HDPI-123, or a key such as HDPI-123." };
+      return { ok: false, error: JIRA_LINK_ERROR };
     }
     const issue = await readIssue(jiraLookupFor(prisma, viewer.oid), key);
     if (!issue.ok) {
@@ -530,6 +542,29 @@ export async function fetchFeedbackStory(input: { projectId: unknown; jira: unkn
   });
 }
 
+/** What the add-story form holds as the fields the schema takes: JSON text parsed, blank fields left out and a Jira link made a key. */
+function scenarioFromForm(scenario: unknown): Record<string, unknown> {
+  const raw = typeof scenario === "object" && scenario !== null ? { ...(scenario as Record<string, unknown>) } : {};
+  for (const field of ["recipe", "acceptanceCriteria"]) {
+    if (typeof raw[field] === "string") {
+      raw[field] = (raw[field] as string).trim() === "" ? undefined : jsonText(raw[field], field);
+    }
+  }
+  for (const field of ["jiraKey", "linkId", "background"]) {
+    if (raw[field] === "") {
+      raw[field] = undefined;
+    }
+  }
+  if (typeof raw.jiraKey === "string") {
+    const key = jiraKeyFrom(raw.jiraKey);
+    if (key === null) {
+      throw new HttpError(400, "jiraKey: that is not a Jira link or key");
+    }
+    raw.jiraKey = key;
+  }
+  return raw;
+}
+
 /** Adds one story to an epic, with whatever recipe, background and criteria it is given; a Jira key already in the project is refused. */
 export async function addFeedbackScenario(input: { groupId: unknown; scenario: unknown }): Promise<ActionResult> {
   return await runAction("add feedback scenario", async () => {
@@ -537,25 +572,7 @@ export async function addFeedbackScenario(input: { groupId: unknown; scenario: u
       return OFF;
     }
     const viewer = await requireViewer();
-    const raw = typeof input.scenario === "object" && input.scenario !== null ? { ...(input.scenario as Record<string, unknown>) } : {};
-    for (const field of ["recipe", "acceptanceCriteria"]) {
-      if (typeof raw[field] === "string") {
-        raw[field] = (raw[field] as string).trim() === "" ? undefined : jsonText(raw[field], field);
-      }
-    }
-    for (const field of ["jiraKey", "linkId", "background"]) {
-      if (raw[field] === "") {
-        raw[field] = undefined;
-      }
-    }
-    if (typeof raw.jiraKey === "string") {
-      const key = jiraKeyFrom(raw.jiraKey);
-      if (key === null) {
-        return { ok: false, error: "jiraKey: that is not a Jira link or key" };
-      }
-      raw.jiraKey = key;
-    }
-    const body = parseLines(addScenarioBody, raw);
+    const body = parseLines(addScenarioBody, scenarioFromForm(input.scenario));
     const { added } = await addScenarios(prisma, viewer.oid, text(input.groupId), [body]);
     if (added === 0) {
       return { ok: false, error: `${body.jiraKey} is already a story in this project` };
@@ -563,6 +580,21 @@ export async function addFeedbackScenario(input: { groupId: unknown; scenario: u
     revalidatePath(PAGES, "layout");
     return { ok: true };
   });
+}
+
+/** What a generation form gives, or the stories of the epic it is scoped to, as the fields `generateScenariosBody` takes. */
+function generationFields(
+  input: { jiraKeys: unknown; stories: unknown; linkLabel?: unknown; sources?: unknown },
+  scoped: { stories: string; epic: { title: string; jiraKey?: string } } | null
+): Record<string, unknown> {
+  const pasted = typeof input.stories === "string" ? input.stories : "";
+  return {
+    jiraKeys: strings(input.jiraKeys),
+    stories: scoped === null ? pasted : scoped.stories,
+    ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
+    sources: strings(input.sources),
+    ...(scoped === null ? {} : { epic: scoped.epic })
+  };
 }
 
 /**
@@ -584,17 +616,12 @@ export async function generateFeedbackScenarios(input: {
     }
     const viewer = await requireViewer();
     const projectId = text(input.projectId);
-    const scoped = typeof input.groupId === "string" && input.groupId !== "" ? await storiesWithoutSetUp(viewer.oid, projectId, input.groupId) : null;
+    const groupId = typeof input.groupId === "string" ? input.groupId : "";
+    const scoped = groupId === "" ? null : await storiesWithoutSetUp(viewer.oid, projectId, groupId);
     if (scoped !== null && "error" in scoped) {
       return { ok: false, error: scoped.error };
     }
-    const body = parseLines(generateScenariosBody, {
-      jiraKeys: strings(input.jiraKeys),
-      stories: scoped === null ? (typeof input.stories === "string" ? input.stories : "") : scoped.stories,
-      ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
-      sources: strings(input.sources),
-      ...(scoped === null ? {} : { epic: scoped.epic })
-    });
+    const body = parseLines(generateScenariosBody, generationFields(input, scoped));
     const project = await getProject(prisma, viewer.oid, projectId);
     if (!canEditFeedbackScenarios(project.access)) {
       throw new HttpError(403, "only the project's team can write its scenarios");

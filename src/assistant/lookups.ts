@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
+import { jiraKey } from "../feedback/jira-key.ts";
 import { GITHUB_OWNER_RE, GITHUB_REPO_RE, GITHUB_SITE_URL } from "./github.ts";
 import { JIRA_SITE_URL, jiraIssueUrl } from "./jira.ts";
 
@@ -46,7 +47,6 @@ export const JIRA_PROJECT_RE = /^[A-Z][A-Z0-9_]{1,9}$/;
  * username, which can be an email address. None has a quote or a backslash, so a key is safe inside the CQL's quotes.
  */
 export const SPACE_KEY_RE = /^(?:[A-Za-z0-9_-]{1,100}|~[A-Za-z0-9_.@-]{1,100})$/;
-export const JIRA_ISSUE_KEY_RE = /^[A-Z][A-Z0-9]+-\d+$/;
 export const NUMERIC_ID_RE = /^[0-9]{1,20}$/;
 
 /** Whether a kind is searched in GitHub, with gh, rather than in Atlassian with twg. */
@@ -112,7 +112,7 @@ const criteriaAnswer = boundedArray(criterionAnswer, MAX_ISSUE_CRITERIA);
 
 /** A story under an epic, as the pod answers it: its description and the acceptance criteria found in it as plain text. */
 const jiraStoryAnswer = z.strictObject({
-  key: z.string().regex(JIRA_ISSUE_KEY_RE),
+  key: jiraKey,
   summary: text(MAX_ISSUE_TITLE),
   description: z.string().max(MAX_ISSUE_TEXT),
   acceptance_criteria: criteriaAnswer,
@@ -121,19 +121,19 @@ const jiraStoryAnswer = z.strictObject({
 
 /** An epic and its stories in Jira's order, `truncated` when it has more than the pod could carry. */
 const jiraEpicAnswer = z.strictObject({
-  key: z.string().regex(JIRA_ISSUE_KEY_RE),
+  key: jiraKey,
   summary: text(MAX_ISSUE_TITLE),
   stories: boundedArray(jiraStoryAnswer, MAX_EPIC_STORIES),
   truncated: z.boolean().optional()
 });
 
 const jiraIssueAnswer = z.strictObject({
-  key: z.string().regex(JIRA_ISSUE_KEY_RE),
+  key: jiraKey,
   summary: text(MAX_ISSUE_TITLE),
   type: text(100),
   description: z.string().max(MAX_ISSUE_TEXT),
   acceptance_criteria: criteriaAnswer,
-  parent_key: z.string().regex(JIRA_ISSUE_KEY_RE).nullable(),
+  parent_key: jiraKey.nullable(),
   status: text(100).nullable()
 });
 

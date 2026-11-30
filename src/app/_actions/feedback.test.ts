@@ -473,7 +473,17 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     archivedAt: null,
     links: [{ id: "l1", label: "Version 1", origin: "https://claims.example.com", revokedAt: null }]
   };
-  const story = (over: Record<string, unknown>) => ({ id: "s", title: "T", jiraKey: null, story: "As a clerk", acceptanceCriteria: [], recipe: null, ...over });
+  const story = (over: Record<string, unknown>) => ({
+    id: "s",
+    title: "T",
+    jiraKey: null,
+    story: "As a clerk",
+    background: "",
+    linkLabel: "Version 1",
+    acceptanceCriteria: [],
+    recipe: null,
+    ...over
+  });
   const group = (scenarios: unknown[]) => ({ id: "g1", title: "Assess risk", jiraKey: "HDPI-9", position: 0, scenarios });
 
   beforeEach(() => {
@@ -503,6 +513,8 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     expect(request.body).toContain("### Bare (HDPI-2)");
     expect(request.body).toContain("#### AC1\nGiven x");
     expect(request.body).not.toContain("### Done");
+    expect(request.body).toContain("Link: Version 1");
+    expect(request.body).toContain('Leave out "story", "background", "acceptanceCriteria" and "linkLabel"');
     expect(generation.recordGeneration).toHaveBeenCalledWith({}, "alice-oid", "p1", "conv-1", { jiraKeys: ["HDPI-9"], sources: [], linkLabel: null });
   });
 
@@ -513,6 +525,34 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
 
     expect(result).toEqual({ ok: true, id: "conv-1", omitted: 2 });
+  });
+
+  it("should include a story's background in what the assistant is given", async () => {
+    scenarioStore.listScenarioGroups.mockResolvedValue([group([story({ id: "a", title: "Bare", background: "Given a signed-in landlord" })])]);
+
+    await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
+
+    const [[request]] = startConversation.mock.calls as [[{ body: string }]];
+    expect(request.body).toContain("Background:\nGiven a signed-in landlord");
+  });
+
+  it("should leave out a story too long to include whole rather than cut it, and refuse when none fits", async () => {
+    const whole = story({ id: "a", title: "Fits", story: "x".repeat(100) });
+    const huge = story({ id: "b", title: "Huge", story: "y".repeat(20_000) });
+    scenarioStore.listScenarioGroups.mockResolvedValue([group([huge, whole])]);
+
+    const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" });
+
+    expect(result).toEqual({ ok: true, id: "conv-1", omitted: 1 });
+    const [[request]] = startConversation.mock.calls as [[{ body: string }]];
+    expect(request.body).toContain("### Fits");
+    expect(request.body).not.toContain("### Huge");
+    expect(request.body).not.toContain("yyyy");
+
+    startConversation.mockClear();
+    scenarioStore.listScenarioGroups.mockResolvedValue([group([huge])]);
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" })).toMatchObject({ ok: false });
+    expect(startConversation).not.toHaveBeenCalled();
   });
 
   it("should refuse an epic the project does not have, and one whose stories all have a set-up", async () => {
@@ -546,15 +586,15 @@ describe("the epic and story actions", () => {
     }
     jiraLookup.mockReset();
     store.getProject.mockReset().mockResolvedValue(PROJECT);
-    scenarioStore.addScenarioGroup.mockResolvedValue({ id: "g9" });
-    scenarioStore.addScenarios.mockResolvedValue({ added: 2, skipped: 0 });
+    scenarioStore.addScenarioGroup.mockResolvedValue({ id: "g9", added: 2, skipped: 0, left: 0 });
+    scenarioStore.addScenarios.mockResolvedValue({ added: 2, skipped: 0, left: 0 });
   });
 
   it("should add an epic by name without asking Jira", async () => {
     const result = await actions.addFeedbackEpic({ projectId: "p1", title: " Claims ", jira: "", importStories: false });
 
     expect(result).toEqual({ ok: true, id: "g9", imported: null });
-    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Claims" });
+    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Claims" }, []);
     expect(jiraLookup).not.toHaveBeenCalled();
   });
 
@@ -563,13 +603,22 @@ describe("the epic and story actions", () => {
 
     const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-1", importStories: true });
 
-    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 2, skipped: 0, truncated: false } });
+    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 2, skipped: 0, left: 0, truncated: false } });
     expect(jiraLookup).toHaveBeenCalledWith("jira_epic", "HDPI-1");
-    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Claims", jiraKey: "HDPI-1" });
-    expect(scenarioStore.addScenarios).toHaveBeenCalledWith({}, "alice-oid", "g9", [
+    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Claims", jiraKey: "HDPI-1" }, [
       { title: "Start", jiraKey: "HDPI-2", story: "As a landlord", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] },
       { title: "Pay", jiraKey: "HDPI-3", story: "Pay", acceptanceCriteria: [] }
     ]);
+    expect(scenarioStore.addScenarios).not.toHaveBeenCalled();
+  });
+
+  it("should report the stories of a new epic that did not fit", async () => {
+    answer([{ ...EPIC, stories }]);
+    scenarioStore.addScenarioGroup.mockResolvedValue({ id: "g9", added: 1, skipped: 0, left: 1 });
+
+    const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true });
+
+    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 1, skipped: 0, left: 1, truncated: false } });
   });
 
   it("should keep the typed name and read nothing from Jira when the box is not ticked", async () => {
@@ -579,7 +628,7 @@ describe("the epic and story actions", () => {
       imported: null
     });
 
-    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Mine", jiraKey: "HDPI-1" });
+    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Mine", jiraKey: "HDPI-1" }, []);
     expect(jiraLookup).not.toHaveBeenCalled();
   });
 
@@ -614,9 +663,10 @@ describe("the epic and story actions", () => {
   it("should import an epic's stories again from its key, and refuse an epic with none", async () => {
     scenarioStore.scenarioGroupDetails.mockResolvedValueOnce({ projectId: "p1", title: "Claims", jiraKey: "HDPI-1" });
     answer([{ ...EPIC, stories }]);
-    scenarioStore.addScenarios.mockResolvedValue({ added: 1, skipped: 1 });
+    scenarioStore.addScenarios.mockResolvedValue({ added: 1, skipped: 1, left: 0 });
 
-    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: true, added: 1, skipped: 1, truncated: false });
+    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: true, added: 1, skipped: 1, left: 0, truncated: false });
+    expect(scenarioStore.addScenarios.mock.calls[0]?.[4]).toEqual({ partial: true });
     scenarioStore.scenarioGroupDetails.mockResolvedValueOnce({ projectId: "p1", title: "Claims", jiraKey: null });
     expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: false, error: "that epic has no Jira key to import stories from" });
   });
@@ -698,7 +748,7 @@ describe("the epic and story actions", () => {
       ok: false,
       error: "jiraKey: that is not a Jira link or key"
     });
-    scenarioStore.addScenarios.mockResolvedValue({ added: 0, skipped: 1 });
+    scenarioStore.addScenarios.mockResolvedValue({ added: 0, skipped: 1, left: 0 });
     expect(await actions.addFeedbackScenario({ groupId: "g1", scenario: { title: "T", story: "S", jiraKey: "HDPI-2" } })).toEqual({
       ok: false,
       error: "HDPI-2 is already a story in this project"

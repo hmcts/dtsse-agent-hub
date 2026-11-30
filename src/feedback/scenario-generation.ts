@@ -122,7 +122,7 @@ function linksSection(links: readonly GenerationLink[], linkLabel: string | null
 function epicSection(epic: NonNullable<GenerateScenariosInput["epic"]>, stories: string): string {
   const key = epic.jiraKey === null ? "" : `, Jira key ${epic.jiraKey}`;
   const identity = epic.jiraKey === null ? "" : `, "jiraKey": ${JSON.stringify(epic.jiraKey)}`;
-  return `The project already has these stories under the epic "${epic.title}"${key}, with no set-up yet. Do not add or remove stories: write the recipe for each one that is here, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each story's "title", "jiraKey" (when it has one), "story" and "acceptanceCriteria" copied exactly as given so that the push fills the existing scenario in rather than adding another.\n\n<stories>\n${stories}\n</stories>`;
+  return `The project already has these stories under the epic "${epic.title}"${key}, with no set-up yet. Do not add or remove stories: write the recipe for each one that is here, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as given so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. Each story's Background is the state its recipe sets up, and its Link is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n<stories>\n${stories}\n</stories>`;
 }
 
 function sourcesSection(input: GenerateScenariosInput): string {

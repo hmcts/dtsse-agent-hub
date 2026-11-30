@@ -146,16 +146,25 @@ export function descriptionText(description: unknown): string {
 export type Criterion = { title: string; gherkin: string };
 
 const CRITERIA_HEADING = /^(?:#{1,6}\s*)?\**acceptance criteria\**:?\s*$/i;
-const CRITERION_START = /^(?:#{1,6}\s*)?\**(AC\s?\d+|scenario(?: outline)?(?:\s+\d+)?)\**\s*[:.\-–—)]*\s*(.*)$/i;
+const CRITERION_START = /^(?:#{1,6}\s*)?\**(AC\s?\d+|scenario(?: outline)?(?:\s+\d+)?)\**(.*)$/i;
+const LEADING_SEPARATORS = /^[\s:.\-–—)]+/;
+
+/** `text` without the horizontal rules, and blank lines, that end it: a line scan, since a pattern for them backtracks. */
+function withoutTrailingRules(text: string): string {
+  const lines = text.split("\n");
+  let end = lines.length;
+  while (end > 1) {
+    const line = (lines[end - 1] as string).trim();
+    if (line !== "" && line !== "---") {
+      break;
+    }
+    end--;
+  }
+  return lines.slice(0, end).join("\n");
+}
 
 function trimmedBody(lines: readonly string[]): string {
-  return cut(
-    lines
-      .join("\n")
-      .replace(/(\n\s*---\s*)+$/, "")
-      .trim(),
-    MAX_CRITERION
-  );
+  return cut(withoutTrailingRules(lines.join("\n")).trim(), MAX_CRITERION);
 }
 
 /**
@@ -168,18 +177,17 @@ export function splitStory(text: string): { story: string; criteria: Criterion[]
   const lines = text.split("\n");
   const heading = lines.findIndex((line) => CRITERIA_HEADING.test(line.trim()));
   const firstStart = lines.findIndex((line, index) => index > heading && CRITERION_START.test(line.trim()));
-  const storyEnd = heading !== -1 ? heading : firstStart === -1 ? lines.length : firstStart;
-  const story = lines
-    .slice(0, storyEnd)
-    .join("\n")
-    .replace(/(\n\s*---\s*)+$/, "")
-    .trim();
+  let storyEnd = heading;
+  if (heading === -1) {
+    storyEnd = firstStart === -1 ? lines.length : firstStart;
+  }
+  const story = withoutTrailingRules(lines.slice(0, storyEnd).join("\n")).trim();
   const found: { title: string; body: string[] }[] = [];
   for (const line of lines.slice(heading === -1 ? storyEnd : heading + 1)) {
     const start = CRITERION_START.exec(line.trim());
     const last = found.at(-1);
     if (start !== null) {
-      const rest = (start[2] ?? "").trim();
+      const rest = (start[2] ?? "").replace(LEADING_SEPARATORS, "").trim();
       found.push({ title: rest === "" ? (start[1] ?? "").trim() : rest, body: [] });
     } else if (last !== undefined) {
       last.body.push(line);

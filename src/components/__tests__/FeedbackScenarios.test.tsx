@@ -32,7 +32,7 @@ function actions(): Mocked {
     clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] }),
     generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9", omitted: 0 }),
     addEpic: vi.fn().mockResolvedValue({ ok: true, id: "g2", imported: null }),
-    importStories: vi.fn().mockResolvedValue({ ok: true, added: 3, skipped: 1, truncated: false }),
+    importStories: vi.fn().mockResolvedValue({ ok: true, added: 3, skipped: 1, left: 0, truncated: false }),
     renameEpic: vi.fn().mockResolvedValue({ ok: true }),
     removeEpic: vi.fn().mockResolvedValue({ ok: true }),
     moveEpic: vi.fn().mockResolvedValue({ ok: true }),
@@ -437,6 +437,28 @@ describe("ScenariosView epics and stories", () => {
 
     await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
+  });
+
+  it("should say how many stories were left out, and wait for a click before going to the conversation", async () => {
+    const a = actions();
+    a.generate.mockResolvedValueOnce({ ok: true, id: "conv-9", omitted: 7 });
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("7 stories did not fit in this message and were left out. Run it again after this one.");
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "Open the conversation" }).getAttribute("href")).toBe("/assistant/conv-9");
+  });
+
+  it("should say how many stories did not fit when an import leaves some out", async () => {
+    const a = actions();
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 100, skipped: 0, left: 5, truncated: false });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    expect((await screen.findByRole("status")).textContent).toContain("5 stories did not fit in the epic or the project");
   });
 
   it("should offer no Assistant set-ups when every story has one, and show a refusal when it is refused", async () => {

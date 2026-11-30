@@ -25,13 +25,20 @@ export interface ScenarioFormActions {
 export function importedText(counts: StoriesAdded): string {
   const added = counts.added === 0 ? "No new stories were found in Jira." : `Imported ${plural(counts.added, "story", "stories")} from Jira.`;
   const skipped = counts.skipped === 0 || counts.added === 0 ? "" : ` ${plural(counts.skipped, "story", "stories")} already here were left as they were.`;
+  const left = counts.left === 0 ? "" : ` ${plural(counts.left, "story", "stories")} did not fit in the epic or the project; make room, then import again.`;
   const cut = counts.truncated ? " The epic has more stories than could be read at once; import again for the rest." : "";
-  return `${added}${skipped}${cut}`;
+  return `${added}${skipped}${left}${cut}`;
 }
 
-function Message({ id, ok, children }: Readonly<{ id: string; ok: boolean; children: React.ReactNode }>) {
-  return (
-    <p id={id} role={ok ? "status" : "alert"} className={`whitespace-pre-wrap text-[13px] ${ok ? "text-asst-ok" : "text-asst-error"}`}>
+/** What an action came to, announced to a screen reader as a status when it worked and as an alert when it did not. */
+export function Message({ id, ok, children }: Readonly<{ id: string; ok: boolean; children: React.ReactNode }>) {
+  const className = `whitespace-pre-wrap text-[13px] ${ok ? "text-asst-ok" : "text-asst-error"}`;
+  return ok ? (
+    <output id={id} className={`block ${className}`}>
+      {children}
+    </output>
+  ) : (
+    <p id={id} role="alert" className={className}>
       {children}
     </p>
   );
@@ -73,6 +80,7 @@ export function AddEpicForm({ projectId, first, actions }: Readonly<{ projectId:
   const errorId = `${ids}-error`;
   const hintId = `${ids}-hint`;
   const linkProblem = problem !== null;
+  const submitLabel = importStories && keyed ? "Adding and importing…" : "Adding…";
   return (
     <form
       method="post"
@@ -92,7 +100,7 @@ export function AddEpicForm({ projectId, first, actions }: Readonly<{ projectId:
       ) : null}
       <div className="flex flex-wrap items-start gap-3">
         <label className="flex min-w-[16rem] flex-col gap-1 text-[13px]" htmlFor={`${ids}-name`}>
-          Name
+          <span>Name</span>
           <input id={`${ids}-name`} value={title} autoComplete="off" onChange={(event) => setTitle(event.target.value)} className={FIELD} />
         </label>
         <div className="flex min-w-[16rem] flex-1 flex-col gap-1 text-[13px]">
@@ -119,7 +127,7 @@ export function AddEpicForm({ projectId, first, actions }: Readonly<{ projectId:
       {keyed ? (
         <label className="flex items-center gap-2 text-[13px]" htmlFor={`${ids}-import`}>
           <input id={`${ids}-import`} type="checkbox" checked={importStories} onChange={(event) => setImportStories(event.target.checked)} />
-          Import its user stories as scenarios
+          <span>Import its user stories as scenarios</span>
         </label>
       ) : null}
       {message === null ? null : (
@@ -129,7 +137,7 @@ export function AddEpicForm({ projectId, first, actions }: Readonly<{ projectId:
       )}
       <div>
         <button type="submit" className={PRIMARY} disabled={busy} aria-busy={busy}>
-          {busy ? (keyed && importStories ? "Adding and importing…" : "Adding…") : "Add epic"}
+          {busy ? submitLabel : "Add epic"}
         </button>
       </div>
     </form>
@@ -235,7 +243,7 @@ export function AddStoryForm({
       </h2>
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex min-w-[14rem] flex-col gap-1 text-[13px]" htmlFor={`${ids}-epic`}>
-          Epic (required)
+          <span>Epic (required)</span>
           <select id={`${ids}-epic`} value={selected} required onChange={(event) => setGroupId(event.target.value)} className={FIELD}>
             {groups.map((group) => (
               <option key={group.id} value={group.id}>
@@ -246,7 +254,7 @@ export function AddStoryForm({
         </label>
         {links.length < 2 ? null : (
           <label className="flex min-w-[10rem] flex-col gap-1 text-[13px]" htmlFor={`${ids}-link`}>
-            Link to try it on
+            <span>Link to try it on</span>
             <select id={`${ids}-link`} value={linkId} onChange={(event) => setLinkId(event.target.value)} className={FIELD}>
               <option value="">The first link</option>
               {links.map((link) => (
@@ -260,7 +268,7 @@ export function AddStoryForm({
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-[13px]" htmlFor={`${ids}-jira`}>
-          Jira story link or key (optional)
+          <span>Jira story link or key (optional)</span>
           <input id={`${ids}-jira`} value={jira} autoComplete="off" onChange={(event) => setJira(event.target.value)} className={FIELD} />
         </label>
         <button type="button" className={SECONDARY} disabled={fetching || jira.trim() === ""} aria-busy={fetching} onClick={() => void fetchFromJira()}>
@@ -268,15 +276,15 @@ export function AddStoryForm({
         </button>
       </div>
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-title`}>
-        Title
+        <span>Title</span>
         <input id={`${ids}-title`} value={title} required onChange={(event) => setTitle(event.target.value)} className={FIELD} />
       </label>
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-story`}>
-        Story
+        <span>Story</span>
         <textarea id={`${ids}-story`} value={story} required rows={4} onChange={(event) => setStory(event.target.value)} className={FIELD} />
       </label>
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-background`}>
-        Background
+        <span>Background</span>
         <textarea id={`${ids}-background`} value={background} rows={3} onChange={(event) => setBackground(event.target.value)} className={FIELD} />
       </label>
       <fieldset className="flex flex-col gap-2">
@@ -284,7 +292,7 @@ export function AddStoryForm({
         {criteria.map((row, index) => (
           <div key={row.key} className="flex flex-col gap-1 rounded-lg border border-asst-line p-2">
             <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-ac-${row.key}-title`}>
-              Criterion {index + 1} title
+              <span>Criterion {index + 1} title</span>
               <input
                 id={`${ids}-ac-${row.key}-title`}
                 value={row.title}
@@ -293,7 +301,7 @@ export function AddStoryForm({
               />
             </label>
             <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-ac-${row.key}-gherkin`}>
-              Criterion {index + 1} Gherkin
+              <span>Criterion {index + 1} Gherkin</span>
               <textarea
                 id={`${ids}-ac-${row.key}-gherkin`}
                 value={row.gherkin}

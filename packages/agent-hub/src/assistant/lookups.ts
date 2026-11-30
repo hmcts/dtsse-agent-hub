@@ -14,7 +14,7 @@ import { issueArgs, JIRA_KEY_RE, parseEpic, parseIssue, storiesArgs } from "./ji
 
 export type LookupKind = "jira_project" | "confluence_page" | "github_repo" | "github_project" | "jira_epic" | "jira_issue";
 
-const KINDS: readonly string[] = ["jira_project", "confluence_page", "github_repo", "github_project", "jira_epic", "jira_issue"];
+const KINDS: ReadonlySet<string> = new Set(["jira_project", "confluence_page", "github_repo", "github_project", "jira_epic", "jira_issue"]);
 
 /** A read of one issue, or of an epic and its stories, by key: not a search, so it is never replaced by a newer one. */
 function isDetail(kind: LookupKind): kind is "jira_epic" | "jira_issue" {
@@ -78,7 +78,7 @@ export function parseLookupFrame(value: unknown): LookupFrame | null {
     typeof raw.lookup_id !== "string" ||
     !LOOKUP_ID_RE.test(raw.lookup_id) ||
     typeof raw.kind !== "string" ||
-    !KINDS.includes(raw.kind) ||
+    !KINDS.has(raw.kind) ||
     typeof raw.query !== "string" ||
     raw.query.length > 100 ||
     !(raw.space === null || raw.space === undefined || (typeof raw.space === "string" && SPACE_KEY_RE.test(raw.space))) ||
@@ -309,13 +309,18 @@ function detailFailure(result: RunResult, key: string): string {
     message = error?.message;
     status = error?.statusCode;
   } catch {}
-  const why =
-    status === 404
-      ? `Jira has no ${key}, or your Atlassian account cannot see it.`
-      : typeof message === "string" && message.trim() !== ""
-        ? `Jira could not read ${key}: ${message.trim()}`
-        : `Jira could not be read just now.`;
+  const why = failureReason(status, message, key);
   return why.length > MAX_DETAIL ? `${why.slice(0, MAX_DETAIL - 1)}…` : why;
+}
+
+function failureReason(status: unknown, message: unknown, key: string): string {
+  if (status === 404) {
+    return `Jira has no ${key}, or your Atlassian account cannot see it.`;
+  }
+  if (typeof message === "string" && message.trim() !== "") {
+    return `Jira could not read ${key}: ${message.trim()}`;
+  }
+  return "Jira could not be read just now.";
 }
 
 /**

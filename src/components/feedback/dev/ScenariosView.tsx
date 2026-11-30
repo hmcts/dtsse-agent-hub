@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
+import type { StoriesAdded } from "@/app/_actions/feedback";
 import { jiraIssueUrl } from "@/assistant/jira";
 import { scenarioImportJson } from "@/feedback/scenario-export";
 import type { ScenarioGroupView, ScenarioView } from "@/feedback/scenario-store";
@@ -11,12 +12,12 @@ import type { ActionResult } from "@/web/action";
 import type { FeedbackScenariosPageData } from "@/web/feedback-data";
 import { Badge, DANGER, FIELD, LINK, PRIMARY, plural, SECONDARY, when } from "./look";
 import { call } from "./parts";
-import { AddEpicForm, AddStoryForm, importedText, type ScenarioFormActions } from "./ScenarioForms";
+import { AddEpicForm, AddStoryForm, importedText, Message, type ScenarioFormActions } from "./ScenarioForms";
 import { draftError, draftInput, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
 
 /** What the scenarios page does, each handed down from the server so this stays a client component of one page. */
 export interface ScenarioActions extends ScenarioFormActions {
-  importStories: (input: { groupId: unknown }) => Promise<ActionResult<{ added: number; skipped: number; truncated: boolean }>>;
+  importStories: (input: { groupId: unknown }) => Promise<ActionResult<StoriesAdded>>;
   renameEpic: (input: { groupId: unknown; title: unknown }) => Promise<ActionResult>;
   removeEpic: (input: { groupId: unknown }) => Promise<ActionResult>;
   moveEpic: (input: { groupId: unknown; direction: unknown }) => Promise<ActionResult>;
@@ -67,11 +68,8 @@ export function ScenariosView({ data, actions }: Readonly<{ data: FeedbackScenar
   return (
     <div className="flex flex-col gap-6">
       {editable ? <AddEpicForm projectId={project.id} first={groups.length === 0} actions={actions} /> : null}
-      {groups.length === 0 ? (
-        editable ? null : (
-          <p className="text-[13px] text-asst-muted">No scenarios were written for this project.</p>
-        )
-      ) : (
+      {groups.length === 0 && !editable ? <p className="text-[13px] text-asst-muted">No scenarios were written for this project.</p> : null}
+      {groups.length === 0 ? null : (
         <section aria-labelledby="epics-heading" className="flex flex-col gap-3">
           <h2 id="epics-heading" className="text-[15px] font-semibold">
             Epics
@@ -143,6 +141,7 @@ function Epic({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<"import" | "generate" | "other" | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   const unsetUp = group.scenarios.filter((scenario) => scenario.recipe === null).length;
 
   async function run<T extends object>(
@@ -168,12 +167,20 @@ function Epic({
     setBusy("generate");
     setMessage(null);
     const result = await call(() => actions.generate({ projectId, jiraKeys: [], stories: "", groupId: group.id }));
-    if (result.ok) {
+    if (result.ok && result.omitted === 0) {
       router.push(`/assistant/${result.id}`);
       return;
     }
     setBusy(null);
-    setMessage({ ok: false, text: result.error });
+    if (result.ok) {
+      setOpened(result.id);
+      setMessage({
+        ok: true,
+        text: `${plural(result.omitted, "story", "stories")} did not fit in this message and were left out. Run it again after this one.`
+      });
+    } else {
+      setMessage({ ok: false, text: result.error });
+    }
   }
 
   return (
@@ -229,53 +236,40 @@ function Epic({
             >
               Move down
             </button>
-            {confirming ? (
-              <>
-                <button
-                  type="button"
-                  className={DANGER}
-                  disabled={busy !== null}
-                  onClick={() => void run("other", () => actions.removeEpic({ groupId: group.id }))}
-                >
-                  Confirm delete of {plural(group.scenarios.length, "story", "stories")}
-                </button>
-                <button type="button" className={SECONDARY} onClick={() => setConfirming(false)}>
-                  Keep
-                </button>
-              </>
-            ) : (
-              <button type="button" className={DANGER} disabled={busy !== null} aria-label={`Delete ${group.title}`} onClick={() => setConfirming(true)}>
-                Delete
-              </button>
-            )}
+            <DeleteEpic
+              group={group}
+              confirming={confirming}
+              busy={busy !== null}
+              onAsk={() => setConfirming(true)}
+              onKeep={() => setConfirming(false)}
+              onConfirm={() => void run("other", () => actions.removeEpic({ groupId: group.id }))}
+            />
           </div>
         ) : null}
         {renaming ? (
-          <form
-            method="post"
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
+          <RenameEpic
+            id={`${ids}-rename`}
+            title={title}
+            busy={busy !== null}
+            onChange={setTitle}
+            onSave={() =>
               void run("other", () => actions.renameEpic({ groupId: group.id, title })).then((result) => {
                 if (result.ok) {
                   setRenaming(false);
                 }
-              });
-            }}
-          >
-            <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-rename`}>
-              Epic name
-              <input id={`${ids}-rename`} value={title} onChange={(event) => setTitle(event.target.value)} className={FIELD} />
-            </label>
-            <button type="submit" className={PRIMARY} disabled={busy !== null || title.trim() === ""}>
-              Save name
-            </button>
-          </form>
+              })
+            }
+          />
         ) : null}
         {message === null ? null : (
-          <p role={message.ok ? "status" : "alert"} className={`whitespace-pre-wrap text-[13px] ${message.ok ? "text-asst-ok" : "text-asst-error"}`}>
+          <Message id={`${ids}-message`} ok={message.ok}>
             {message.text}
-          </p>
+          </Message>
+        )}
+        {opened === null ? null : (
+          <Link href={`/assistant/${opened}`} className={LINK}>
+            Open the conversation
+          </Link>
         )}
         {group.scenarios.length === 0 ? (
           <p className="text-[13px] text-asst-muted">No stories yet.</p>
@@ -295,6 +289,60 @@ function Epic({
         )}
       </div>
     </details>
+  );
+}
+
+function DeleteEpic({
+  group,
+  confirming,
+  busy,
+  onAsk,
+  onKeep,
+  onConfirm
+}: Readonly<{ group: ScenarioGroupView; confirming: boolean; busy: boolean; onAsk: () => void; onKeep: () => void; onConfirm: () => void }>) {
+  if (!confirming) {
+    return (
+      <button type="button" className={DANGER} disabled={busy} aria-label={`Delete ${group.title}`} onClick={onAsk}>
+        Delete
+      </button>
+    );
+  }
+  return (
+    <>
+      <button type="button" className={DANGER} disabled={busy} onClick={onConfirm}>
+        Confirm delete of {plural(group.scenarios.length, "story", "stories")}
+      </button>
+      <button type="button" className={SECONDARY} onClick={onKeep}>
+        Keep
+      </button>
+    </>
+  );
+}
+
+function RenameEpic({
+  id,
+  title,
+  busy,
+  onChange,
+  onSave
+}: Readonly<{ id: string; title: string; busy: boolean; onChange: (title: string) => void; onSave: () => void }>) {
+  return (
+    <form
+      method="post"
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave();
+      }}
+    >
+      <label className="flex flex-col gap-1 text-[13px]" htmlFor={id}>
+        <span>Epic name</span>
+        <input id={id} value={title} onChange={(event) => onChange(event.target.value)} className={FIELD} />
+      </label>
+      <button type="submit" className={PRIMARY} disabled={busy || title.trim() === ""}>
+        Save name
+      </button>
+    </form>
   );
 }
 

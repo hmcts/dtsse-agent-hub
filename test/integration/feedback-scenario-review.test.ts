@@ -42,7 +42,7 @@ const ANCHOR = { selector: "#a", text: "t", tag: "p", rect: { x: 1, y: 2, width:
 const SECRET = "integration-session-secret";
 const COOKIE = {
   name: "session",
-  value: "s1",
+  value: "session-cookie-value-not-to-be-stored-in-clear",
   domain: "claims-v1.herokuapp.com",
   path: "/",
   expires: -1,
@@ -287,7 +287,7 @@ describe("running", () => {
     expect(row).toMatchObject({ status: "ready", progress: { stepCount: 2, labels: ["Open", "Sign in"] }, error: null });
     expect(row.finishedAt).not.toBeNull();
     expect(row.cookies).not.toBeNull();
-    expect(row.cookies).not.toContain("s1");
+    expect(row.cookies).not.toContain(COOKIE.value);
     expect(await getScenarioRun(prisma, CAROL.oid, token, started.id)).toEqual({
       id: started.id,
       scenarioId: a,

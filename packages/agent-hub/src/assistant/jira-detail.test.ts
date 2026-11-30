@@ -104,6 +104,20 @@ describe("splitStory", () => {
     expect(splitStory(many).criteria).toHaveLength(50);
     expect(splitStory(`AC1: ${"t".repeat(300)}\n${"g".repeat(3000)}`).criteria[0]).toEqual({ title: `${"t".repeat(199)}…`, gherkin: `${"g".repeat(1999)}…` });
   });
+
+  it("should drop the rules and blank lines that end the story and each criterion", () => {
+    expect(splitStory("Story\n\n---\n\n  ---  \nAC1: One\nGiven x\n---\n\n")).toEqual({ story: "Story", criteria: [{ title: "One", gherkin: "Given x" }] });
+  });
+
+  it("should read a description of many blank and rule lines in linear time", () => {
+    const lines = Array.from({ length: 20_000 }, (_, index) => (index % 2 === 0 ? "   " : " --- ")).join("\n");
+    const started = Date.now();
+
+    expect(splitStory(`Story\n${lines}x`).story.startsWith("Story")).toBe(true);
+    expect(splitStory(`Story\n${lines}`).story).toBe("Story");
+    expect(splitStory(`AC1: t\n${"\n".repeat(50_000)}${" ".repeat(50_000)}x`).criteria).toHaveLength(1);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });
 
 function issueOutput(over: Record<string, unknown> = {}): string {

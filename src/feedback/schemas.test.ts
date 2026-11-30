@@ -342,13 +342,18 @@ describe("scenarioImportBody", () => {
   const recipe = { steps: [{ label: "Open", browser: [{ goto: "/" }] }], start: "/begin" };
   const scenario = { title: "Start a claim", story: "As a landlord", recipe };
 
-  it("should default what an import leaves out", () => {
+  it("should leave absent what an import leaves out, so a merge can tell it from empty", () => {
     const parsed = scenarioImportBody.parse({ groups: [{ title: "Epic", scenarios: [scenario] }] });
-    expect(parsed.groups[0]).toEqual({
-      title: "Epic",
-      jiraKey: null,
-      scenarios: [{ title: "Start a claim", jiraKey: null, linkLabel: null, story: "As a landlord", background: "", acceptanceCriteria: [], recipe }]
-    });
+    const [first] = parsed.groups[0]?.scenarios ?? [];
+    expect(parsed.groups[0]).toMatchObject({ title: "Epic", jiraKey: null });
+    expect(first).toEqual({ title: "Start a claim", jiraKey: null, linkLabel: null, story: "As a landlord", recipe });
+    expect(first?.background).toBeUndefined();
+    expect(first?.acceptanceCriteria).toBeUndefined();
+  });
+
+  it("should take a scenario with a key and a recipe alone", () => {
+    const parsed = scenarioImportBody.parse({ groups: [{ title: "Epic", scenarios: [{ title: "Bare", jiraKey: "HDPI-2", recipe }] }] });
+    expect(parsed.groups[0]?.scenarios[0]?.story).toBeUndefined();
   });
 
   it("should keep what it is given", () => {
@@ -379,7 +384,7 @@ describe("scenarioImportBody", () => {
 
   it.each([
     ["a bad Jira key", { ...scenario, jiraKey: "hdpi" }],
-    ["no story", { ...scenario, story: "" }],
+    ["an empty story", { ...scenario, story: "" }],
     ["an extra field", { ...scenario, extra: 1 }],
     ["a recipe with an undefined reference", { ...scenario, recipe: { ...recipe, start: "/{{x}}" } }]
   ])("should refuse a scenario with %s", (_label, bad) => {
