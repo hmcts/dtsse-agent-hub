@@ -46,6 +46,12 @@ function usedSecrets(recipe: ScenarioRecipe, secrets: Readonly<Record<string, st
   return Object.fromEntries(Object.entries(secrets).filter(([name]) => named.has(name)));
 }
 
+/** Only the sign-in services the recipe names with `{{signIn:<host name>}}`, so the runner is never sent, or held to, one it will not use. */
+function usedSignIn(recipe: ScenarioRecipe, signIn: Readonly<Record<string, string>>): Record<string, string> {
+  const named = new Set(templateNames(recipe).flatMap(({ name }) => (name.startsWith("signIn:") ? [name.slice("signIn:".length)] : [])));
+  return Object.fromEntries(Object.entries(signIn).filter(([name]) => named.has(name)));
+}
+
 /** Why the runner may not be sent to `origin`, held to the rules a link's address is, or `undefined` when it may. */
 async function refusalFor(origin: string, deps: TestDependencies): Promise<string | undefined> {
   const checked = checkTargetUrl(origin, deps.env);
@@ -68,12 +74,11 @@ export async function testScenario(scenario: TestableScenario, overrides: Partia
     startPath
   });
 
-  const signIn = signInOrigins(deps.env);
-  for (const origin of [scenario.target, ...Object.values(signIn)]) {
-    const refusal = await refusalFor(origin, deps);
-    if (refusal !== undefined) {
-      return result("failed", 0, refusal, null);
-    }
+  const signIn = usedSignIn(scenario.recipe, signInOrigins(deps.env));
+  const refusals = await Promise.all([scenario.target, ...Object.values(signIn)].map((origin) => refusalFor(origin, deps)));
+  const refusal = refusals.find((reason) => reason !== undefined);
+  if (refusal !== undefined) {
+    return result("failed", 0, refusal, null);
   }
 
   let started = 0;

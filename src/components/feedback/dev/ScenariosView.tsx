@@ -93,7 +93,7 @@ function ScenarioRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
-  const [tried, setTried] = useState<ScenarioTestResult | null>(null);
+  const [tried, setTried] = useState<{ result: ScenarioTestResult; at: string } | null>(null);
 
   async function test(): Promise<void> {
     setTesting(true);
@@ -102,7 +102,7 @@ function ScenarioRow({
     const result = await call(() => actions.test({ scenarioId: scenario.id }));
     setTesting(false);
     if (result.ok) {
-      setTried(result.result);
+      setTried({ result: result.result, at: new Date().toISOString() });
       router.refresh();
     } else {
       setError(result.error);
@@ -194,24 +194,30 @@ function ScenarioRow({
 }
 
 /** How the scenario last fared: the try just made if there is one, otherwise what the team last recorded. */
-function LastRun({ scenario, tried, testing }: Readonly<{ scenario: ScenarioView; tried: ScenarioTestResult | null; testing: boolean }>) {
+function LastRun({
+  scenario,
+  tried,
+  testing
+}: Readonly<{ scenario: ScenarioView; tried: { result: ScenarioTestResult; at: string } | null; testing: boolean }>) {
   if (testing) {
     return <Badge status="recording">Testing…</Badge>;
   }
-  const status = scenario.lastRunStatus === "passed" || scenario.lastRunStatus === "failed" ? scenario.lastRunStatus : null;
-  if (status === null || scenario.lastRunAt === null) {
+  const recorded = scenario.lastRunStatus === "passed" || scenario.lastRunStatus === "failed" ? scenario.lastRunStatus : null;
+  const status = tried?.result.status ?? (scenario.lastRunAt === null ? null : recorded);
+  const at = tried?.at ?? scenario.lastRunAt;
+  if (status === null || at === null) {
     return <Badge status="none">Not tested</Badge>;
   }
-  const error = tried === null ? scenario.lastRunError : tried.error;
+  const error = tried === null ? scenario.lastRunError : tried.result.error;
   return (
     <span className="flex flex-col items-end gap-1">
       <Badge status={status}>
-        {status === "passed" ? "Passed" : "Failed"} {when(scenario.lastRunAt)}
+        {status === "passed" ? "Passed" : "Failed"} {when(at)}
       </Badge>
       {tried === null ? null : (
         <span className="text-[12px] text-asst-muted">
-          {tried.stepsCompleted} of {plural(tried.stepCount, "step")} in {(tried.durationMs / 1000).toFixed(1)}s
-          {tried.startPath === null ? "" : ` · lands at ${tried.startPath}`}
+          {tried.result.stepsCompleted} of {plural(tried.result.stepCount, "step")} in {(tried.result.durationMs / 1000).toFixed(1)}s
+          {tried.result.startPath === null ? "" : ` · lands at ${tried.result.startPath}`}
         </span>
       )}
       {error === null ? null : <span className="max-w-[60ch] whitespace-pre-wrap text-[12px] text-asst-error">{error}</span>}

@@ -209,6 +209,22 @@ describe("ScenariosView", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
+  it("should show a first test as the badge, not as Not tested, and a fresh result over the recorded one", async () => {
+    const a = actions();
+    a.test.mockResolvedValueOnce({ ok: true, result: { status: "passed", stepsCompleted: 1, stepCount: 1, durationMs: 100, error: null, startPath: null } });
+    a.test.mockResolvedValueOnce({ ok: true, result: { status: "failed", stepsCompleted: 0, stepCount: 1, durationMs: 100, error: "boom", startPath: null } });
+    render(<ScenariosView data={data(false, true, { lastRunStatus: "failed", lastRunAt: "2026-01-02T10:03:00Z", lastRunError: "old" })} actions={a} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[1] as HTMLElement);
+    expect(await screen.findByText(/^Passed /)).toBeTruthy();
+    expect(screen.queryAllByText("Not tested")).toHaveLength(0);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[0] as HTMLElement);
+    expect(await screen.findByText("boom")).toBeTruthy();
+    expect(screen.queryByText("old")).toBeNull();
+    expect(screen.getByText(/^Failed /).textContent).not.toContain("2 Jan");
+  });
+
   it("should show the error of a try that failed, and one the runner could not make", async () => {
     const a = actions();
     a.test.mockResolvedValueOnce({

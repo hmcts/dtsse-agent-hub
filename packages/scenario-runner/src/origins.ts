@@ -12,17 +12,18 @@ export function originOf(value: string): string | undefined {
   return url.protocol === "http:" || url.protocol === "https:" ? url.origin : undefined;
 }
 
-export class OriginAllowlist {
-  readonly #origins: ReadonlySet<string>;
+export interface OriginAllowlist {
+  allows(url: string): boolean;
+}
 
-  constructor(origins: Iterable<string>) {
-    this.#origins = new Set(origins);
-  }
-
-  allows(url: string): boolean {
-    const origin = originOf(url);
-    return origin !== undefined && this.#origins.has(origin);
-  }
+export function createOriginAllowlist(origins: Iterable<string>): OriginAllowlist {
+  const held = new Set(origins);
+  return {
+    allows(url) {
+      const origin = originOf(url);
+      return origin !== undefined && held.has(origin);
+    }
+  };
 }
 
 /** `value` against `target` when it is relative, refused when it lands off the allowlist. */

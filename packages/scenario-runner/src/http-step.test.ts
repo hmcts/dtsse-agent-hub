@@ -1,22 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeRequest } from "./__fixtures__/fakes.ts";
 import { runHttpStep } from "./http-step.ts";
-import { OriginAllowlist } from "./origins.ts";
+import { createOriginAllowlist } from "./origins.ts";
 import type { HttpStep } from "./protocol.ts";
-import { Scope } from "./template.ts";
+import { createScope } from "./template.ts";
 
-const allowed = new OriginAllowlist(["https://a.test"]);
+const allowed = createOriginAllowlist(["https://a.test"]);
 const scope = () => {
-  const s = new Scope({ target: "https://a.test", signIn: {}, secrets: { pw: "hunter2" } });
+  const s = createScope({ target: "https://a.test", signIn: {}, secrets: { pw: "hunter2" } });
   s.set("ref", "42");
   return s;
 };
-const run = (step: HttpStep, responses: Parameters<typeof fakeRequest>[0]) => {
+const run = (step: HttpStep, responses: Parameters<typeof fakeRequest>[0], guard: (url: string) => Promise<void> = async () => undefined) => {
   const { request, seen } = fakeRequest(responses);
-  return { done: runHttpStep(step, scope(), "https://a.test", allowed, request, 100), seen };
+  return { done: runHttpStep(step, scope(), "https://a.test", allowed, guard, request, 100), seen };
 };
 
 describe("runHttpStep", () => {
+  it("should refuse a request whose address the guard refuses, before sending it", async () => {
+    const { done, seen } = run({ method: "GET", url: "/x" }, [{ status: 200 }], () => Promise.reject(new Error("a.test is not on the public internet")));
+    await expect(done).rejects.toThrow("not on the public internet");
+    expect(seen).toEqual([]);
+  });
+
+  it("should hold each redirect hop to the guard", async () => {
+    const guard = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("refused"));
+    const { done, seen } = run({ method: "GET", url: "/x" }, [{ status: 302, headers: { location: "/y" } }], guard);
+    await expect(done).rejects.toThrow("refused");
+    expect(seen).toHaveLength(1);
+  });
+
   it("should send a templated request to an address relative to the target and parse a json body", async () => {
     const { done, seen } = run({ method: "POST", url: "/api/{{ref}}", headers: { "x-key": "{{secret:pw}}" }, json: { a: ["{{ref}}"] } }, [
       { status: 201, body: '{"id":"x"}' }

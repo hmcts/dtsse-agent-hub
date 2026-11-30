@@ -21,7 +21,7 @@ async function bodyJson(response: APIResponse): Promise<unknown> {
 
 /**
  * One request through the browser context's own API client, so its cookies and the page's are the same jar. Redirects
- * are followed here, not by the client, so that each hop is held to the allowlist; the client would follow one to any
+ * are followed here, not by the client, so that each hop is held to the allowlist and to public addresses; the client would follow one to any
  * origin. A status of 400 or more fails the step.
  */
 export async function runHttpStep(
@@ -29,6 +29,7 @@ export async function runHttpStep(
   scope: Scope,
   target: string,
   allowed: OriginAllowlist,
+  guard: (url: string) => Promise<void>,
   request: APIRequestContext,
   timeoutMs: number
 ): Promise<HttpOutcome> {
@@ -39,6 +40,7 @@ export async function runHttpStep(
   let form = step.form === undefined ? undefined : (scope.renderDeep(step.form) as Record<string, string>);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await guard(url);
     const response = await request.fetch(url, {
       method,
       headers,

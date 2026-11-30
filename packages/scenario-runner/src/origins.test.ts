@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OriginAllowlist, originOf, resolveWithin } from "./origins.ts";
+import { createOriginAllowlist, originOf, resolveWithin } from "./origins.ts";
 
 describe("originOf", () => {
   it("should give the origin of an http or https URL", () => {
@@ -13,7 +13,7 @@ describe("originOf", () => {
 });
 
 describe("OriginAllowlist", () => {
-  const allowed = new OriginAllowlist(["https://a.test", "https://idam.test"]);
+  const allowed = createOriginAllowlist(["https://a.test", "https://idam.test"]);
 
   it("should allow only the origins it holds", () => {
     expect(allowed.allows("https://a.test/path")).toBe(true);

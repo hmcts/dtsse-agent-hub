@@ -76,10 +76,12 @@ export async function recordScenarioTest(prisma: PrismaClient, projectId: string
   });
 }
 
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /** The names of the project's secrets, sorted, for anyone on its team; never a value. */
 export async function listScenarioSecretNames(db: Database, viewerOid: string, projectId: string): Promise<string[]> {
   await teamProject(db, viewerOid, projectId);
-  return Object.keys(await projectSecrets(db, projectId)).sort();
+  return Object.keys(await projectSecrets(db, projectId)).sort(byCodePoint);
 }
 
 /** Sets a secret, or clears it when `value` is null. One writer at a time, so two changes do not undo each other. */
@@ -103,6 +105,6 @@ export async function changeScenarioSecret(prisma: PrismaClient, viewerOid: stri
       data: { scenarioSecrets: secrets.size === 0 ? null : await sealScenarioSecrets(Object.fromEntries(secrets), secret) }
     });
     await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
-    return [...secrets.keys()].sort();
+    return [...secrets.keys()].sort(byCodePoint);
   });
 }

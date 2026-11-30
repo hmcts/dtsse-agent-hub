@@ -9,28 +9,25 @@ export interface RunInputs {
   secrets: Readonly<Record<string, string>>;
 }
 
+export interface Scope {
+  set(name: string, value: string): void;
+  /** Values a run has been given for secrets, for scrubbing from anything it reports. */
+  secretValues(): string[];
+  render(value: string): string;
+  /** `value` with every string inside it rendered, whatever the nesting. */
+  renderDeep(value: unknown): unknown;
+  /** Declared vars in order, each able to use the ones before it. */
+  declare(vars: Readonly<Record<string, string>> | undefined): void;
+}
+
 /**
  * The names a recipe can use: the runner's built-ins, the recipe's declared vars and what earlier steps captured.
  * `uuid` and `now` give a fresh value at each reference.
  */
-export class Scope {
-  readonly #inputs: RunInputs;
-  readonly #values = new Map<string, string>();
+export function createScope(inputs: RunInputs): Scope {
+  const values = new Map<string, string>();
 
-  constructor(inputs: RunInputs) {
-    this.#inputs = inputs;
-  }
-
-  set(name: string, value: string): void {
-    this.#values.set(name, value);
-  }
-
-  /** Values a run has been given for secrets, for scrubbing from anything it reports. */
-  secretValues(): string[] {
-    return Object.values(this.#inputs.secrets).filter((value) => value !== "");
-  }
-
-  #lookup(name: string): string {
+  function lookup(name: string): string {
     if (name === "uuid") {
       return randomUUID();
     }
@@ -38,46 +35,52 @@ export class Scope {
       return new Date().toISOString();
     }
     if (name === "target") {
-      return this.#inputs.target;
+      return inputs.target;
     }
     const [kind, ...rest] = name.split(":");
     const key = rest.join(":");
-    if (kind === "signIn" && Object.hasOwn(this.#inputs.signIn, key)) {
-      return this.#inputs.signIn[key] as string;
+    if (kind === "signIn" && Object.hasOwn(inputs.signIn, key)) {
+      return inputs.signIn[key] as string;
     }
-    if (kind === "secret" && Object.hasOwn(this.#inputs.secrets, key)) {
-      return this.#inputs.secrets[key] as string;
+    if (kind === "secret" && Object.hasOwn(inputs.secrets, key)) {
+      return inputs.secrets[key] as string;
     }
-    if (this.#values.has(name)) {
-      return this.#values.get(name) as string;
+    if (values.has(name)) {
+      return values.get(name) as string;
     }
     throw new Error(`{{${name}}} has no value`);
   }
 
-  render(value: string): string {
-    return value.replace(REFERENCE, (_whole, name: string) => this.#lookup(name));
+  function render(value: string): string {
+    return value.replace(REFERENCE, (_whole, name: string) => lookup(name));
   }
 
-  /** `value` with every string inside it rendered, whatever the nesting. */
-  renderDeep(value: unknown): unknown {
+  function renderDeep(value: unknown): unknown {
     if (typeof value === "string") {
-      return this.render(value);
+      return render(value);
     }
     if (Array.isArray(value)) {
-      return value.map((item) => this.renderDeep(item));
+      return value.map((item) => renderDeep(item));
     }
     if (typeof value === "object" && value !== null) {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, this.renderDeep(item)]));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, renderDeep(item)]));
     }
     return value;
   }
 
-  /** Declared vars in order, each able to use the ones before it. */
-  declare(vars: Readonly<Record<string, string>> | undefined): void {
-    for (const [name, template] of Object.entries(vars ?? {})) {
-      this.#values.set(name, this.render(template));
+  return {
+    set: (name, value) => {
+      values.set(name, value);
+    },
+    secretValues: () => Object.values(inputs.secrets).filter((value) => value !== ""),
+    render,
+    renderDeep,
+    declare: (vars) => {
+      for (const [name, template] of Object.entries(vars ?? {})) {
+        values.set(name, render(template));
+      }
     }
-  }
+  };
 }
 
 /** `message` with every secret value replaced, so a failure never repeats one back to the hub. */

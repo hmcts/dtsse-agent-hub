@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { COOKIE, type FakeContextOptions, fakeContext } from "./__fixtures__/fakes.ts";
 import type { RunEvent, RunRequest } from "./protocol.ts";
 import { runRecipe } from "./run.ts";
@@ -16,6 +16,8 @@ const request = (r: RunRequest["recipe"], extra: Partial<RunRequest> = {}): RunR
   ...extra
 });
 
+const PRIVATE_OK = { env: { SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS: "true" } };
+
 async function run(req: RunRequest, options: FakeContextOptions = {}, signal?: AbortSignal) {
   const fake = fakeContext(options);
   const events: RunEvent[] = [];
@@ -23,7 +25,8 @@ async function run(req: RunRequest, options: FakeContextOptions = {}, signal?: A
     () => Promise.resolve(fake.context),
     req,
     (event) => events.push(event),
-    signal
+    signal,
+    PRIVATE_OK
   );
   return { ...fake, events };
 }
@@ -126,7 +129,38 @@ describe("runRecipe", () => {
     expect(state.closed).toBe(true);
   });
 
-  it("should abort a request outside the allowlist and continue one inside it", async () => {
+  it("should stop at once when the caller has already gone, opening no browser", async () => {
+    const gone = new AbortController();
+    gone.abort();
+    const newContext = vi.fn();
+    const events: RunEvent[] = [];
+    await runRecipe(newContext, request(recipe([{ label: "x", browser: [{ goto: "/" }] }])), (e) => events.push(e), gone.signal, PRIVATE_OK);
+    expect(newContext).not.toHaveBeenCalled();
+    expect(events).toEqual([{ type: "failed", index: null, error: "the caller went away" }]);
+  });
+
+  it("should bound the wait for a context by the run's time, and close a context that arrives late", async () => {
+    const fake = fakeContext();
+    let arrive: (() => void) | undefined;
+    const events: RunEvent[] = [];
+    await runRecipe(
+      () =>
+        new Promise((resolve) => {
+          arrive = () => resolve(fake.context);
+        }),
+      request(recipe([{ label: "x", browser: [{ goto: "/" }] }]), { timeoutMs: 1_000 }),
+      (e) => events.push(e),
+      undefined,
+      PRIVATE_OK
+    );
+    expect(events).toEqual([{ type: "failed", index: null, error: "the run took longer than 1s" }]);
+    expect(fake.state.closed).toBe(false);
+    arrive?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.state.closed).toBe(true);
+  });
+
+  it("should continue a request inside the allowlist and abort the rest", async () => {
     const { state } = await run(request(recipe([{ label: "Open", browser: [{ goto: "/" }] }])));
     const outcomes: string[] = [];
     const route = (url: string) => ({
@@ -134,9 +168,50 @@ describe("runRecipe", () => {
       continue: () => outcomes.push("continue"),
       abort: (reason: string) => outcomes.push(`abort:${reason}`)
     });
-    state.routed?.(route("https://a.test/x"));
-    state.routed?.(route("https://evil.test/x"));
-    state.routed?.(route("ftp://a.test/x"));
+    await state.routed?.(route("https://a.test/x"));
+    await state.routed?.(route("https://evil.test/x"));
+    await state.routed?.(route("ftp://a.test/x"));
     expect(outcomes).toEqual(["continue", "abort:blockedbyclient", "abort:blockedbyclient"]);
+  });
+
+  it("should abort an allowed request whose address is refused", async () => {
+    const fake = fakeContext();
+    await runRecipe(
+      () => Promise.resolve(fake.context),
+      request(recipe([{ label: "Open", browser: [{ goto: "/" }] }])),
+      () => undefined,
+      undefined,
+      {
+        resolve: () => Promise.resolve(["10.0.0.5"])
+      }
+    );
+    const outcomes: string[] = [];
+    await fake.state.routed?.({
+      request: () => ({ url: () => "https://a.test/x" }),
+      continue: () => outcomes.push("continue"),
+      abort: () => outcomes.push("abort")
+    });
+    expect(outcomes).toEqual(["abort"]);
+  });
+
+  it("should check every request the page makes at the protocol, so a redirect hop is held to the allowlist too", async () => {
+    const { state } = await run(request(recipe([{ label: "Open", browser: [{ goto: "/" }] }])));
+    expect(state.sent[0]).toEqual(["Fetch.enable", { patterns: [{ urlPattern: "*" }] }]);
+    await state.paused?.({ requestId: "1", request: { url: "https://a.test/next" } });
+    await state.paused?.({ requestId: "2", request: { url: "https://evil.test/landed" } });
+    expect(state.sent.slice(1)).toEqual([
+      ["Fetch.continueRequest", { requestId: "1" }],
+      ["Fetch.failRequest", { requestId: "2", errorReason: "BlockedByClient" }]
+    ]);
+  });
+
+  it("should close a page that another page opened, and keep the ones it opened itself", async () => {
+    const { state } = await run(request(recipe([{ label: "Open", browser: [{ goto: "/" }] }])));
+    const closed: string[] = [];
+    const page = (name: string, opener: unknown) => ({ opener: () => Promise.resolve(opener), close: () => closed.push(name) });
+    state.popup?.(page("popup", {}));
+    state.popup?.(page("own", null));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(closed).toEqual(["popup"]);
   });
 });

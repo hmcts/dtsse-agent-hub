@@ -32,21 +32,23 @@ export function readJsonPath(value: unknown, path: string): string {
   throw new Error(`${path} is not a string, number or boolean`);
 }
 
-export async function readCapture(capture: Capture, source: CaptureSource): Promise<string> {
+/** Reads one capture from `source`, its selector, pattern and path rendered first so they can use the run's names. */
+export async function readCapture(capture: Capture, source: CaptureSource, render: (value: string) => string = (value) => value): Promise<string> {
   if (capture.url !== undefined) {
     const { pathname } = new URL(source.url);
-    return firstGroup(capture.url, source.url, `the address ${pathname}`);
+    return firstGroup(render(capture.url), source.url, `the address ${pathname}`);
   }
   if (capture.json !== undefined) {
     if (!("json" in source)) {
       throw new Error("a json capture needs an http step");
     }
-    return readJsonPath(source.json, capture.json);
+    return readJsonPath(source.json, render(capture.json));
   }
   const wanted = capture.text;
   if (wanted === undefined || source.page === undefined) {
     throw new Error("a text capture needs a browser step");
   }
-  const text = ((await source.page.locator(wanted.selector).first().textContent({ timeout: source.timeoutMs })) ?? "").trim();
-  return wanted.regex === undefined ? text : firstGroup(wanted.regex, text, `the text of ${wanted.selector}`);
+  const selector = render(wanted.selector);
+  const text = ((await source.page.locator(selector).first().textContent({ timeout: source.timeoutMs })) ?? "").trim();
+  return wanted.regex === undefined ? text : firstGroup(render(wanted.regex), text, `the text of ${selector}`);
 }

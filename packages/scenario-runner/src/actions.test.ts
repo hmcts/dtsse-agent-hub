@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { fakePage } from "./__fixtures__/fakes.ts";
 import { describeAction, looksLikeSelector, runBrowserAction } from "./actions.ts";
-import { OriginAllowlist } from "./origins.ts";
-import { Scope } from "./template.ts";
+import { createOriginAllowlist } from "./origins.ts";
+import { createScope } from "./template.ts";
 
-const allowed = new OriginAllowlist(["https://a.test"]);
+const allowed = createOriginAllowlist(["https://a.test"]);
 const scope = () => {
-  const s = new Scope({ target: "https://a.test", signIn: {}, secrets: { pw: "hunter2" } });
+  const s = createScope({ target: "https://a.test", signIn: {}, secrets: { pw: "hunter2" } });
   s.set("ref", "42");
   return s;
 };
@@ -48,6 +48,23 @@ describe("runBrowserAction", () => {
     const selected = run({ select: "#type", value: "{{ref}}" });
     await selected.done;
     expect(selected.calls).toEqual([["select", "#type", "42"]]);
+  });
+
+  it("should render names into selectors", async () => {
+    const filled = run({ fill: "#case-{{ref}}", value: "x" });
+    await filled.done;
+    const clicked = run({ click: "#case-{{ref}}" });
+    await clicked.done;
+    const waited = run({ waitFor: "#c-{{ref}}" });
+    await waited.done;
+    const expected = run({ expect: "#c-{{ref}}" });
+    await expected.done;
+    expect([filled.calls[0], clicked.calls[0], waited.calls[0], expected.calls[0]]).toEqual([
+      ["fill", "#case-42", "x"],
+      ["click", "#case-42"],
+      ["waitFor", "#c-42"],
+      ["waitFor", "#c-42"]
+    ]);
   });
 
   it("should click a selector directly", async () => {

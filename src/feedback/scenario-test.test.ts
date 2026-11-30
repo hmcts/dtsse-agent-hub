@@ -3,7 +3,7 @@ import type { RunOutcome } from "./scenario-runner-client.ts";
 import { signInOrigins, testScenario } from "./scenario-test.ts";
 
 const RECIPE = {
-  vars: { who: "{{secret:PASSWORD}}" },
+  vars: { who: "{{secret:PASSWORD}}", idam: "{{signIn:idam.platform.hmcts.net}}" },
   steps: [
     { label: "One", browser: [{ goto: "/" }] },
     { label: "Two", browser: [{ goto: "/two" }] },
@@ -91,6 +91,17 @@ describe("testScenario", () => {
 
     expect(result.error).toBe("https://idam.platform.hmcts.net has no address the hub may connect to");
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("should neither check nor send a sign-in service the recipe does not name", async () => {
+    const run = vi.fn().mockResolvedValue({ status: "done", startPath: "/", cookies: [], signInCookies: {} } satisfies RunOutcome);
+    const onlyTarget = (hostname: string) => Promise.resolve(hostname === "claims.herokuapp.com" ? [{ address: "20.0.0.1", family: 4 }] : []);
+    const recipe = { steps: [{ label: "One", browser: [{ goto: "/" }] }], start: "/" };
+
+    const result = await testScenario({ ...SCENARIO, recipe }, { env: ENV, publicAddresses: onlyTarget, run, now: clock() });
+
+    expect(result.status).toBe("passed");
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ signIn: {} });
   });
 
   it("should let a runner that cannot be used propagate, since nothing was tried", async () => {

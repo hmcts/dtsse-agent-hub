@@ -29,7 +29,10 @@ export class FakeLocator {
   or(other: FakeLocator) {
     return new FakeLocator(this.calls, `${this.label}|${other.label}`, this.#failing, this.#count, this.#text);
   }
-  filter(options: { hasText: string }) {
+  filter(options: { hasText?: string; visible?: boolean }) {
+    if (options.hasText === undefined) {
+      return this;
+    }
     return new FakeLocator(this.calls, `${this.label}[${options.hasText}]`, this.#failing, this.#count, this.#text);
   }
   count() {
@@ -97,7 +100,23 @@ export interface FakeContextOptions extends PageOptions {
 export function fakeContext(options: FakeContextOptions = {}) {
   const { page, calls } = fakePage(options);
   const { request, seen } = fakeRequest(options.responses ?? []);
-  const state = { closed: false, routed: undefined as ((route: unknown) => unknown) | undefined, closes: 0 };
+  const state = {
+    closed: false,
+    routed: undefined as ((route: unknown) => unknown) | undefined,
+    closes: 0,
+    sent: [] as [string, unknown][],
+    paused: undefined as ((event: unknown) => unknown) | undefined,
+    popup: undefined as ((page: unknown) => unknown) | undefined
+  };
+  const session = {
+    on: (_event: string, handler: (event: unknown) => unknown) => {
+      state.paused = handler;
+    },
+    send: (method: string, params: unknown) => {
+      state.sent.push([method, params]);
+      return Promise.resolve();
+    }
+  };
   const context = {
     request,
     setDefaultTimeout: () => undefined,
@@ -106,6 +125,10 @@ export function fakeContext(options: FakeContextOptions = {}) {
       state.routed = handler;
       return Promise.resolve();
     },
+    on: (_event: string, handler: (page: unknown) => unknown) => {
+      state.popup = handler;
+    },
+    newCDPSession: () => Promise.resolve(session),
     newPage: () => (options.hangOnNewPage ? new Promise<Page>(() => undefined) : Promise.resolve(page)),
     cookies: (origin: string) => Promise.resolve(options.cookies?.[origin] ?? []),
     close: () => {

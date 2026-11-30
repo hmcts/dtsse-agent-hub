@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { BrowserHost } from "./browser-host.ts";
+import { createBrowserHost } from "./browser-host.ts";
 import { createRunnerServer } from "./server.ts";
 
 const token = process.env.SCENARIO_RUNNER_TOKEN?.trim();
@@ -12,7 +12,7 @@ const concurrency = Number.parseInt(process.env.SCENARIO_RUNNER_CONCURRENCY ?? "
 const port = Number.parseInt(process.env.PORT ?? "", 10) || 3000;
 
 // A pod's /dev/shm is 64 MiB, which Chromium exhausts on any real page.
-const host = new BrowserHost(() => chromium.launch({ args: ["--disable-dev-shm-usage"] }));
+const host = createBrowserHost(() => chromium.launch({ args: ["--disable-dev-shm-usage"] }));
 await host.warm();
 
 const server = createRunnerServer({ token, concurrency, newContext: () => host.newContext(), ready: () => host.connected });

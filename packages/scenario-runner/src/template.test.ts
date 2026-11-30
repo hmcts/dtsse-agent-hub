@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Scope, scrub } from "./template.ts";
+import { createScope, scrub } from "./template.ts";
 
-const scope = () => new Scope({ target: "https://a.test", signIn: { "idam.test": "https://idam.test" }, secrets: { password: "hunter2", empty: "" } });
+const scope = () => createScope({ target: "https://a.test", signIn: { "idam.test": "https://idam.test" }, secrets: { password: "hunter2", empty: "" } });
 
 describe("Scope", () => {
   it("should supply the built-ins", () => {

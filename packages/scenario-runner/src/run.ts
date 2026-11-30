@@ -1,10 +1,12 @@
 import type { BrowserContext, Page } from "playwright-core";
 import { describeAction, runBrowserAction } from "./actions.ts";
+import { type AddressGuardOptions, createAddressGuard } from "./addresses.ts";
 import { readCapture } from "./capture.ts";
+import { confine, openPage } from "./confine.ts";
 import { runHttpStep } from "./http-step.ts";
-import { OriginAllowlist, originOf, resolveWithin } from "./origins.ts";
+import { createOriginAllowlist, type OriginAllowlist, originOf, resolveWithin } from "./origins.ts";
 import { DEFAULT_RUN_MS, type RunEvent, type RunnerCookie, type RunRequest } from "./protocol.ts";
-import { Scope, scrub } from "./template.ts";
+import { createScope, type Scope, scrub } from "./template.ts";
 
 export const ACTION_TIMEOUT_MS = 15_000;
 
@@ -33,18 +35,20 @@ function plainCookies(cookies: Awaited<ReturnType<BrowserContext["cookies"]>>): 
   }));
 }
 
-/** Refuses whatever the allowlist does not name, in the browser itself: pages, their subresources and redirects. */
-async function confine(context: BrowserContext, allowed: OriginAllowlist): Promise<void> {
-  await context.route("**/*", (route) => (allowed.allows(route.request().url()) ? route.continue() : route.abort("blockedbyclient")));
-}
-
 /**
  * Runs the recipe in a new context and reports each step started as it starts, then how the run ended. Never throws:
- * a run that cannot go on is a `failed` event. The context is closed however the run ends, which also stops whatever
- * was still in flight when the run's own time ran out or the caller went away.
+ * a run that cannot go on is a `failed` event. The run's time and the caller going away bound everything from the
+ * request for a context onwards. The context is closed however the run ends, which also stops whatever was still in
+ * flight.
  */
-export async function runRecipe(newContext: NewContext, request: RunRequest, emit: (event: RunEvent) => void, signal?: AbortSignal): Promise<void> {
-  const scope = new Scope({ target: request.target, signIn: request.signIn, secrets: request.secrets });
+export async function runRecipe(
+  newContext: NewContext,
+  request: RunRequest,
+  emit: (event: RunEvent) => void,
+  signal?: AbortSignal,
+  addresses: AddressGuardOptions = {}
+): Promise<void> {
+  const scope = createScope({ target: request.target, signIn: request.signIn, secrets: request.secrets });
   const failed = (index: number | null, error: string) => emit({ type: "failed", index, error: scrub(error, scope.secretValues()) });
   const targetOrigin = originOf(request.target);
   const signInOrigins = Object.values(request.signIn).map(originOf);
@@ -52,23 +56,30 @@ export async function runRecipe(newContext: NewContext, request: RunRequest, emi
     failed(null, "the target and sign-in addresses must be http or https URLs");
     return;
   }
-  const allowed = new OriginAllowlist([targetOrigin, ...(signInOrigins as string[])]);
+  if (signal?.aborted) {
+    failed(null, "the caller went away");
+    return;
+  }
+  const allowed = createOriginAllowlist([targetOrigin, ...(signInOrigins as string[])]);
+  const guard = createAddressGuard(addresses);
 
-  let context: BrowserContext | undefined;
+  const runMs = request.timeoutMs ?? DEFAULT_RUN_MS;
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
+  const expiry = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`the run took longer than ${Math.round(runMs / 1000)}s`)), runMs);
+    onAbort = () => reject(new Error("the caller went away"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  const created = newContext();
+  let context: BrowserContext | undefined;
   try {
-    context = await newContext();
+    context = await Promise.race([created, expiry]);
     const open = context;
     open.setDefaultTimeout(ACTION_TIMEOUT_MS);
     open.setDefaultNavigationTimeout(ACTION_TIMEOUT_MS);
-    await confine(open, allowed);
-
-    const runMs = request.timeoutMs ?? DEFAULT_RUN_MS;
-    const expiry = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`the run took longer than ${Math.round(runMs / 1000)}s`)), runMs);
-      signal?.addEventListener("abort", () => reject(new Error("the caller went away")), { once: true });
-    });
-    const done = await Promise.race([drive(open, request, scope, allowed, emit), expiry]);
+    await Promise.race([confine(open, allowed, guard), expiry]);
+    const done = await Promise.race([drive(open, request, scope, allowed, guard, emit), expiry]);
     emit(done);
   } catch (error) {
     if (error instanceof StepFailure) {
@@ -78,11 +89,25 @@ export async function runRecipe(newContext: NewContext, request: RunRequest, emi
     }
   } finally {
     clearTimeout(timer);
-    await context?.close().catch(() => undefined);
+    if (onAbort !== undefined) {
+      signal?.removeEventListener("abort", onAbort);
+    }
+    if (context === undefined) {
+      void created.then((late) => late.close()).catch(() => undefined);
+    } else {
+      await context.close().catch(() => undefined);
+    }
   }
 }
 
-async function drive(context: BrowserContext, request: RunRequest, scope: Scope, allowed: OriginAllowlist, emit: (event: RunEvent) => void): Promise<RunEvent> {
+async function drive(
+  context: BrowserContext,
+  request: RunRequest,
+  scope: Scope,
+  allowed: OriginAllowlist,
+  guard: (url: string) => Promise<void>,
+  emit: (event: RunEvent) => void
+): Promise<RunEvent> {
   const { recipe, target } = request;
   scope.declare(recipe.vars);
   let page: Page | undefined;
@@ -91,10 +116,10 @@ async function drive(context: BrowserContext, request: RunRequest, scope: Scope,
     try {
       let source: Parameters<typeof readCapture>[1];
       if (step.http !== undefined) {
-        const outcome = await runHttpStep(step.http, scope, target, allowed, context.request, ACTION_TIMEOUT_MS);
+        const outcome = await runHttpStep(step.http, scope, target, allowed, guard, context.request, ACTION_TIMEOUT_MS);
         source = { url: outcome.url, json: outcome.json, timeoutMs: ACTION_TIMEOUT_MS };
       } else {
-        page ??= await context.newPage();
+        page ??= await openPage(context, allowed, guard);
         for (const action of step.browser ?? []) {
           try {
             await runBrowserAction(action, page, scope, target, allowed, ACTION_TIMEOUT_MS);
@@ -106,7 +131,7 @@ async function drive(context: BrowserContext, request: RunRequest, scope: Scope,
       }
       for (const [name, capture] of Object.entries(step.capture ?? {})) {
         try {
-          scope.set(name, await readCapture(capture, source));
+          scope.set(name, await readCapture(capture, source, scope.render));
         } catch (error) {
           throw new Error(`capture ${name}: ${error instanceof Error ? error.message : String(error)}`);
         }

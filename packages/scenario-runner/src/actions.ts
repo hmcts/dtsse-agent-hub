@@ -28,8 +28,9 @@ async function click(page: Page, target: string, timeout: number): Promise<void>
     .first()
     .waitFor({ state: "visible", timeout });
   for (const candidate of candidates) {
-    if ((await candidate.count()) > 0) {
-      await candidate.first().click({ timeout });
+    const visible = candidate.filter({ visible: true }).first();
+    if ((await visible.count()) > 0) {
+      await visible.click({ timeout });
       return;
     }
   }
@@ -47,21 +48,23 @@ export async function runBrowserAction(
   if ("goto" in action) {
     await page.goto(resolveWithin(target, scope.render(action.goto), allowed), { timeout: timeoutMs, waitUntil: "load" });
   } else if ("fill" in action) {
-    await page.locator(action.fill).first().fill(scope.render(action.value), { timeout: timeoutMs });
+    await page.locator(scope.render(action.fill)).first().fill(scope.render(action.value), { timeout: timeoutMs });
   } else if ("check" in action) {
-    await page.locator(action.check).first().check({ timeout: timeoutMs });
+    await page.locator(scope.render(action.check)).first().check({ timeout: timeoutMs });
   } else if ("select" in action) {
-    await page.locator(action.select).first().selectOption(scope.render(action.value), { timeout: timeoutMs });
+    await page.locator(scope.render(action.select)).first().selectOption(scope.render(action.value), { timeout: timeoutMs });
   } else if ("click" in action) {
-    await click(page, action.click, timeoutMs);
+    await click(page, scope.render(action.click), timeoutMs);
   } else if ("waitFor" in action) {
-    await page.locator(action.waitFor).first().waitFor({ state: "visible", timeout: timeoutMs });
+    await page.locator(scope.render(action.waitFor)).first().waitFor({ state: "visible", timeout: timeoutMs });
   } else {
-    const found = action.text === undefined ? page.locator(action.expect) : page.locator(action.expect).filter({ hasText: scope.render(action.text) });
+    const selector = scope.render(action.expect);
+    const text = action.text === undefined ? undefined : scope.render(action.text);
+    const found = text === undefined ? page.locator(selector) : page.locator(selector).filter({ hasText: text });
     try {
       await found.first().waitFor({ state: "visible", timeout: timeoutMs });
     } catch {
-      throw new Error(`expected ${action.expect} to be visible${action.text === undefined ? "" : ` and contain "${scope.render(action.text)}"`}`);
+      throw new Error(`expected ${selector} to be visible${text === undefined ? "" : ` and contain "${text}"`}`);
     }
   }
 }

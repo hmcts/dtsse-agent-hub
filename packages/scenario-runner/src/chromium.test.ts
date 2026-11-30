@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BrowserHost } from "./browser-host.ts";
+import { type BrowserHost, createBrowserHost } from "./browser-host.ts";
 import type { RunEvent } from "./protocol.ts";
 import { createRunnerServer } from "./server.ts";
 
@@ -29,6 +29,7 @@ describe.skipIf(!installed)("the runner in Chromium", () => {
   let target: string;
 
   beforeAll(async () => {
+    process.env.SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS = "true";
     elsewhere = await listen((request, response) => {
       elsewhereHits.push(request.url ?? "");
       response.writeHead(200, { "access-control-allow-origin": "*" }).end("x");
@@ -48,6 +49,8 @@ describe.skipIf(!installed)("the runner in Chromium", () => {
           .end(
             `<h1>Your cases</h1><a href="/cases/1234567890123456/start">Start a claim</a><img src="${originOf(elsewhere)}/pixel"><script>fetch("${originOf(elsewhere)}/beacon").catch(() => {})</script>`
           );
+      } else if (url.pathname === "/bounce") {
+        response.writeHead(302, { location: `${originOf(elsewhere)}/landed` }).end();
       } else if (url.pathname === "/api/cases" && request.method === "POST") {
         response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ reference: "9999" }));
       } else if (url.pathname.startsWith("/cases/")) {
@@ -57,13 +60,14 @@ describe.skipIf(!installed)("the runner in Chromium", () => {
       }
     });
     target = originOf(prototype);
-    host = new BrowserHost(() => chromium.launch({ args: ["--disable-dev-shm-usage"] }));
+    host = createBrowserHost(() => chromium.launch({ args: ["--disable-dev-shm-usage"] }));
     runner = createRunnerServer({ token: "tok", concurrency: 2, newContext: () => host.newContext(), ready: () => host.connected });
     await new Promise<void>((resolve) => runner.listen(0, "127.0.0.1", resolve));
     runnerUrl = originOf(runner);
   });
 
   afterAll(async () => {
+    delete process.env.SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS;
     runner?.close();
     await host?.close();
     prototype?.close();
@@ -110,6 +114,22 @@ describe.skipIf(!installed)("the runner in Chromium", () => {
     const events = await run({ target, recipe: { steps: [{ label: "Leave", browser: [{ goto: `${originOf(elsewhere)}/page` }] }], start: "/" } });
     expect(events.at(-1)).toMatchObject({ type: "failed", index: 0 });
     expect(elsewhereHits).toEqual([]);
+  });
+
+  it("should refuse a redirect to another origin, which is never reached", async () => {
+    const events = await run({ target, recipe: { steps: [{ label: "Bounce", browser: [{ goto: "/bounce" }] }], start: "/" }, timeoutMs: 20_000 });
+    expect(events.at(-1)).toMatchObject({ type: "failed", index: 0 });
+    expect(elsewhereHits).toEqual([]);
+  });
+
+  it("should refuse private addresses unless they are allowed", async () => {
+    delete process.env.SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS;
+    try {
+      const events = await run({ target, recipe: { steps: [{ label: "Look", browser: [{ goto: "/login" }] }], start: "/" }, timeoutMs: 20_000 });
+      expect(events.at(-1)).toMatchObject({ type: "failed", index: 0 });
+    } finally {
+      process.env.SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS = "true";
+    }
   });
 
   it("should fail with the step and the reason when something is missing from the page", async () => {
