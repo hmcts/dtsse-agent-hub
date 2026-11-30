@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import type { z } from "zod";
 import { HttpError, parse } from "@/agent-api/http";
 import { deleteConversation, startConversation } from "@/app/_actions/assistant";
 import { markMentionsSeen } from "@/feedback/mention-store";
@@ -8,13 +9,17 @@ import { markProjectSeen, pinProject } from "@/feedback/nav-store";
 import { type ProbeOutcome, probeTarget } from "@/feedback/probe";
 import { checkTheme, isRefineMode, MAX_THEME, refinementRequest } from "@/feedback/refinement";
 import { recordRefinement, refinableThreads, setThreadsTheme } from "@/feedback/refinement-store";
+import { deleteScenario, moveScenario, replaceScenarios, updateScenario } from "@/feedback/scenario-store";
 import {
   createFeedbackProjectBody,
   type FeedbackLinkInput,
   feedbackLinkBody,
   feedbackMembersBody,
   feedbackReplyBody,
-  feedbackSettingsBody
+  feedbackSettingsBody,
+  issueLines,
+  scenarioImportBody,
+  updateScenarioBody
 } from "@/feedback/schemas";
 import { feedbackEnabled } from "@/feedback/settings";
 import {
@@ -308,5 +313,86 @@ export async function refineFeedback(input: { projectId: unknown; threadIds: unk
     }
     revalidatePath(PAGES, "layout");
     return { ok: true, id: started.id };
+  });
+}
+
+/** `value` as JSON, or a 400 saying what is wrong with it, for text a person pasted or typed. */
+function jsonText(value: unknown, field: string): unknown {
+  if (typeof value !== "string") {
+    throw new HttpError(400, `${field}: must be JSON text`);
+  }
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    throw new HttpError(400, `${field}: that is not valid JSON (${error instanceof Error ? error.message : "unreadable"})`);
+  }
+}
+
+/** Parses against a schema, refusing with every issue (up to ten) one to a line rather than the first alone. */
+function parseLines<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    throw new HttpError(400, issueLines(result.error).join("\n"));
+  }
+  return result.data;
+}
+
+/** Replaces the project's scenarios with those in `json`, the team's alone. Refused whole, listing what is wrong with it. */
+export async function importFeedbackScenarios(input: { projectId: unknown; json: unknown }): Promise<ActionResult<{ groups: number; scenarios: number }>> {
+  return await runAction<{ groups: number; scenarios: number }>("import feedback scenarios", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const body = parseLines(scenarioImportBody, jsonText(input.json, "import"));
+    const groups = await replaceScenarios(prisma, viewer.oid, text(input.projectId), body);
+    revalidatePath(PAGES, "layout");
+    return { ok: true, groups: groups.length, scenarios: groups.reduce((total, group) => total + group.scenarios.length, 0) };
+  });
+}
+
+/** Changes a scenario; `patch.acceptanceCriteria` and `patch.recipe` may be JSON text, as the editor holds them. */
+export async function updateFeedbackScenario(input: { scenarioId: unknown; patch: unknown }): Promise<ActionResult> {
+  return await runAction("update feedback scenario", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const raw = typeof input.patch === "object" && input.patch !== null ? { ...(input.patch as Record<string, unknown>) } : {};
+    for (const field of ["recipe", "acceptanceCriteria"]) {
+      if (typeof raw[field] === "string") {
+        raw[field] = jsonText(raw[field], field);
+      }
+    }
+    await updateScenario(prisma, viewer.oid, text(input.scenarioId), parseLines(updateScenarioBody, raw));
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export async function deleteFeedbackScenario(input: { scenarioId: unknown }): Promise<ActionResult> {
+  return await runAction("delete feedback scenario", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    await deleteScenario(prisma, viewer.oid, text(input.scenarioId));
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
+  });
+}
+
+export async function moveFeedbackScenario(input: { scenarioId: unknown; direction: unknown }): Promise<ActionResult> {
+  return await runAction("move feedback scenario", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    if (input.direction !== "up" && input.direction !== "down") {
+      return { ok: false, error: "direction: must be up or down" };
+    }
+    const viewer = await requireViewer();
+    await moveScenario(prisma, viewer.oid, text(input.scenarioId), input.direction);
+    revalidatePath(PAGES, "layout");
+    return { ok: true };
   });
 }

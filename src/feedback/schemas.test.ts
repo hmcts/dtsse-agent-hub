@@ -9,11 +9,15 @@ import {
   feedbackReplyBody,
   feedbackSettingsBody,
   feedbackUploadBody,
+  issueLines,
   MAX_PAGE_TITLE,
   pagePath,
   patchFeedbackThreadBody,
+  scenarioImportBody,
+  scenarioRecipe,
   startFeedbackRecordingBody,
-  targetUrl
+  targetUrl,
+  updateScenarioBody
 } from "./schemas.ts";
 
 const ANCHOR = {
@@ -241,5 +245,165 @@ describe("completeFeedbackRecordingBody", () => {
 
   it("should refuse a duration past the longest recording", () => {
     expect(completeFeedbackRecordingBody.safeParse({ duration_ms: MAX_RECORDING_MS + 1 }).success).toBe(false);
+  });
+});
+
+describe("scenarioRecipe", () => {
+  const recipe = {
+    vars: { user: "{{uuid}}" },
+    steps: [
+      { label: "Create a case", http: { method: "POST", url: "{{target}}/cases", json: { user: "{{user}}" } }, capture: { caseId: { json: "data.id" } } },
+      { label: "Open it", browser: [{ goto: "/cases/{{caseId}}" }, { fill: "#name", value: "Ann" }, { click: "Continue" }, { expect: "h1", text: "Done" }] }
+    ],
+    start: "/cases/{{caseId}}"
+  };
+
+  it("should accept a recipe whose references are all defined", () => {
+    expect(scenarioRecipe.parse(recipe)).toEqual(recipe);
+  });
+
+  it("should accept every browser action", () => {
+    const actions = [
+      { goto: "/" },
+      { fill: "#a", value: "b" },
+      { check: "#c" },
+      { select: "#s", value: "x" },
+      { click: "Save" },
+      { waitFor: "#w" },
+      { expect: "h1" }
+    ];
+    expect(scenarioRecipe.safeParse({ steps: [{ label: "All", browser: actions }], start: "/" }).success).toBe(true);
+  });
+
+  it.each([
+    ["a step with neither http nor browser", { label: "x" }],
+    ["a step with both", { label: "x", http: { method: "GET", url: "/a" }, browser: [{ goto: "/" }] }],
+    ["an unknown method", { label: "x", http: { method: "TRACE", url: "/a" } }],
+    ["an unknown action", { label: "x", browser: [{ hover: "#a" }] }],
+    ["an empty action list", { label: "x", browser: [] }],
+    ["an empty label", { label: "", http: { method: "GET", url: "/a" } }],
+    ["a capture with two sources", { label: "x", http: { method: "GET", url: "/a" }, capture: { a: { json: "x", url: "y" } } }],
+    ["a capture with none", { label: "x", http: { method: "GET", url: "/a" }, capture: { a: {} } }],
+    ["a capture with a bad regular expression", { label: "x", browser: [{ goto: "/" }], capture: { a: { url: "(" } } }],
+    ["a capture named with a hyphen", { label: "x", http: { method: "GET", url: "/a" }, capture: { "a-b": { json: "x" } } }]
+  ])("should refuse %s", (_label, step) => {
+    expect(scenarioRecipe.safeParse({ steps: [step], start: "/" }).success).toBe(false);
+  });
+
+  it("should refuse no steps and too many", () => {
+    const step = { label: "x", http: { method: "GET", url: "/a" } };
+    expect(scenarioRecipe.safeParse({ steps: [], start: "/" }).success).toBe(false);
+    expect(scenarioRecipe.safeParse({ steps: Array.from({ length: 201 }, () => step), start: "/" }).success).toBe(false);
+  });
+
+  it("should refuse a start that is not a path, and a var whose name is not one", () => {
+    const steps = [{ label: "x", http: { method: "GET", url: "/a" } }];
+    expect(scenarioRecipe.safeParse({ steps, start: "start" }).success).toBe(false);
+    expect(scenarioRecipe.safeParse({ steps, start: "//host" }).success).toBe(false);
+    expect(scenarioRecipe.safeParse({ steps, start: "/", vars: { "1a": "x" } }).success).toBe(false);
+  });
+
+  it("should name each undefined reference and where it is", () => {
+    const result = scenarioRecipe.safeParse({ steps: [{ label: "x", http: { method: "GET", url: "/{{nope}}" } }], start: "/{{missing}}" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => [issue.path.join("."), issue.message])).toEqual([
+      ["steps.0.http.url", "{{nope}} is not defined"],
+      ["start", "{{missing}} is not defined"]
+    ]);
+  });
+
+  it("should refuse a recipe over 64 KiB", () => {
+    const big = { label: "x", http: { method: "POST", url: "/a", json: { blob: "x".repeat(70 * 1024) } } };
+    const result = scenarioRecipe.safeParse({ steps: [big], start: "/" });
+    expect(result.error?.issues[0]?.message).toBe("must be at most 64 KiB");
+  });
+});
+
+describe("scenarioImportBody", () => {
+  const recipe = { steps: [{ label: "Open", browser: [{ goto: "/" }] }], start: "/begin" };
+  const scenario = { title: "Start a claim", story: "As a landlord", recipe };
+
+  it("should default what an import leaves out", () => {
+    const parsed = scenarioImportBody.parse({ groups: [{ title: "Epic", scenarios: [scenario] }] });
+    expect(parsed.groups[0]).toEqual({
+      title: "Epic",
+      jiraKey: null,
+      scenarios: [
+        { title: "Start a claim", jiraKey: null, linkLabel: null, story: "As a landlord", background: "", acceptanceCriteria: [], recipe, startPath: "/begin" }
+      ]
+    });
+  });
+
+  it("should keep what it is given", () => {
+    const parsed = scenarioImportBody.parse({
+      groups: [
+        {
+          title: "Epic",
+          jiraKey: "HDPI-1",
+          scenarios: [
+            {
+              ...scenario,
+              jiraKey: "HDPI-2",
+              linkLabel: "V2",
+              background: "Given x",
+              startPath: "/other",
+              acceptanceCriteria: [{ title: "AC1", gherkin: "Given a" }]
+            }
+          ]
+        }
+      ]
+    });
+    expect(parsed.groups[0]?.jiraKey).toBe("HDPI-1");
+    expect(parsed.groups[0]?.scenarios[0]).toMatchObject({
+      jiraKey: "HDPI-2",
+      linkLabel: "V2",
+      startPath: "/other",
+      acceptanceCriteria: [{ title: "AC1", gherkin: "Given a" }]
+    });
+  });
+
+  it.each([
+    ["a bad Jira key", { ...scenario, jiraKey: "hdpi" }],
+    ["no story", { ...scenario, story: "" }],
+    ["an extra field", { ...scenario, extra: 1 }],
+    ["a recipe with an undefined reference", { ...scenario, recipe: { ...recipe, start: "/{{x}}" } }]
+  ])("should refuse a scenario with %s", (_label, bad) => {
+    expect(scenarioImportBody.safeParse({ groups: [{ title: "Epic", scenarios: [bad] }] }).success).toBe(false);
+  });
+
+  it("should refuse too many scenarios in all", () => {
+    const group = { title: "G", scenarios: Array.from({ length: 100 }, () => scenario) };
+    expect(scenarioImportBody.safeParse({ groups: Array.from({ length: 6 }, () => group) }).success).toBe(false);
+    expect(scenarioImportBody.safeParse({ groups: Array.from({ length: 5 }, () => group) }).success).toBe(true);
+  });
+});
+
+describe("updateScenarioBody", () => {
+  it("should take any one field", () => {
+    expect(updateScenarioBody.parse({ title: "New" })).toEqual({ title: "New" });
+    expect(updateScenarioBody.parse({ jiraKey: null })).toEqual({ jiraKey: null });
+  });
+
+  it("should refuse an empty change", () => {
+    expect(updateScenarioBody.safeParse({}).success).toBe(false);
+  });
+
+  it("should check a recipe it is given", () => {
+    expect(updateScenarioBody.safeParse({ recipe: { steps: [], start: "/" } }).success).toBe(false);
+  });
+});
+
+describe("issueLines", () => {
+  it("should give each issue with its place, and say how many it left out", () => {
+    const result = scenarioImportBody.safeParse({ groups: Array.from({ length: 12 }, () => ({ title: "", scenarios: [] })) });
+    const lines = issueLines(result.error as NonNullable<typeof result.error>);
+    expect(lines).toHaveLength(11);
+    expect(lines[0]).toMatch(/^groups\.0\.title: /);
+    expect(lines[10]).toBe("and 2 more");
+  });
+
+  it("should leave out the place when the issue is the whole body", () => {
+    const result = scenarioImportBody.safeParse("nope");
+    expect(issueLines(result.error as NonNullable<typeof result.error>)).toEqual(["Invalid input: expected object, received string"]);
   });
 });

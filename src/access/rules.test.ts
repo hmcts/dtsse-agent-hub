@@ -12,6 +12,7 @@ import {
   canChangeFeedbackProject,
   canChangeNotify,
   canConnectMicrosoft,
+  canEditFeedbackScenarios,
   canForkConversation,
   canLaunchTokenActForAgent,
   canLaunchTokenReadMessage,
@@ -38,6 +39,7 @@ import {
   canSuggestPerson,
   canUseCredentialRoutes,
   canUseDocmosisLibrary,
+  canViewFeedbackScenario,
   canViewTranscript,
   canVirtualAgentStoreCredential,
   canWriteUpload,
@@ -1106,6 +1108,32 @@ describe("prototype feedback", () => {
       for (const viewer of [OWNER, COLLEAGUE, ELSEWHERE]) {
         expect(feedbackLinkAccess(viewer, link, MEMBERS)).toBe("none");
       }
+    });
+  });
+
+  describe("canEditFeedbackScenarios", () => {
+    it("should let the owner and a member edit", () => {
+      expect(canEditFeedbackScenarios("owner")).toBe(true);
+      expect(canEditFeedbackScenarios("member")).toBe(true);
+    });
+
+    it("should refuse anyone who is not on the team", () => {
+      expect(canEditFeedbackScenarios("none")).toBe(false);
+    });
+  });
+
+  describe("canViewFeedbackScenario", () => {
+    it("should let the team read a scenario of any link", () => {
+      expect(canViewFeedbackScenario("team", "link-1", { linkId: "link-2" })).toBe(true);
+    });
+
+    it("should let a reviewer read only the scenarios of the link they hold", () => {
+      expect(canViewFeedbackScenario("reviewer", "link-1", { linkId: "link-1" })).toBe(true);
+      expect(canViewFeedbackScenario("reviewer", "link-1", { linkId: "link-2" })).toBe(false);
+    });
+
+    it("should let nobody read one when the link gives no access", () => {
+      expect(canViewFeedbackScenario("none", "link-1", { linkId: "link-1" })).toBe(false);
     });
   });
 

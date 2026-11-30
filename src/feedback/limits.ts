@@ -41,3 +41,16 @@ export const ARCHIVED_PROJECT_DAYS = 7;
 
 /** Most of a page title a thread keeps, which is far past any title a person reads in a list. The widget sends no more. */
 export const MAX_PAGE_TITLE = 300;
+
+/** What one project's scenarios may hold: the import is refused past any of these. */
+export const MAX_SCENARIO_GROUPS = 50;
+export const MAX_SCENARIOS_PER_GROUP = 100;
+export const MAX_SCENARIOS_PER_PROJECT = 500;
+export const MAX_SCENARIO_TITLE = 200;
+export const MAX_JIRA_KEY = 40;
+export const MAX_SCENARIO_TEXT = 20_000;
+export const MAX_ACCEPTANCE_CRITERIA = 50;
+/** One scenario's serialised recipe, so a pasted file cannot make a row a runner has to hold in memory. */
+export const MAX_RECIPE_BYTES = 64 * 1024;
+export const MAX_RECIPE_STEPS = 200;
+export const MAX_BROWSER_ACTIONS = 100;

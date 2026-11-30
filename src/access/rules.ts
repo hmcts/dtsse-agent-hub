@@ -683,3 +683,16 @@ export function canRecordFeedback(access: FeedbackLinkAccess, viewerOid: string,
 export function canSeeFeedbackTeamNotes(access: FeedbackLinkAccess): boolean {
   return access === "team";
 }
+
+/** Whether the viewer may import, edit, reorder or delete a project's scenarios: its owner and its team. */
+export function canEditFeedbackScenarios(access: FeedbackProjectAccess): boolean {
+  return access === "owner" || access === "member";
+}
+
+/**
+ * Whether the viewer, who opened `openedLinkId`, may read a scenario: the team reads every one of the project's, a
+ * reviewer only those written for the link they hold, and a link that gives no access reads none.
+ */
+export function canViewFeedbackScenario(access: FeedbackLinkAccess, openedLinkId: string, scenario: { linkId: string }): boolean {
+  return access === "team" || (access === "reviewer" && scenario.linkId === openedLinkId);
+}

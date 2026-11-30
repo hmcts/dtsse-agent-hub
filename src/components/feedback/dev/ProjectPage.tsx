@@ -133,6 +133,14 @@ export function ProjectPage({
               </Link>
             </li>
           ))}
+          <li>
+            <Link
+              href={`/assistant/feedback/${project.id}/scenarios`}
+              className="-mb-px inline-flex border-b-2 border-transparent px-3 py-2 text-[13px] text-asst-muted hover:text-asst-text"
+            >
+              Scenarios
+            </Link>
+          </li>
         </ul>
       </nav>
       {tab === "overview" ? <Overview data={data} origin={origin} actions={actions} owner={owner && !archived} /> : null}

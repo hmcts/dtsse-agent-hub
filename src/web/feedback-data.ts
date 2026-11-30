@@ -4,6 +4,7 @@ import { type FeedbackMentionView, listMentions } from "../feedback/mention-stor
 import type { MentionablePerson } from "../feedback/mentions.ts";
 import { projectsLastActive } from "../feedback/nav-store.ts";
 import { type FeedbackRecordingDetail, type FeedbackRecordingView, getRecording, listRecordings, recordingPages } from "../feedback/recording-store.ts";
+import { listScenarioGroups, type ScenarioGroupView } from "../feedback/scenario-store.ts";
 import { type FeedbackProjectSummary, type FeedbackProjectView, getProject, listProjects, mentionablePeople } from "../feedback/store.ts";
 import { type FeedbackThreadView, listThreads } from "../feedback/thread-store.ts";
 import { prisma } from "../store/prisma.ts";
@@ -102,6 +103,18 @@ export async function feedbackRecordingPage(viewer: Identity, projectId: string,
       mentionablePeople(prisma, project.id)
     ]);
     return { project, recording, people, threads: threads.filter((thread) => thread.recordingId === recording.id) };
+  });
+}
+
+export interface FeedbackScenariosPageData {
+  project: FeedbackProjectView;
+  groups: ScenarioGroupView[];
+}
+
+export async function feedbackScenariosPage(viewer: Identity, projectId: string): Promise<FeedbackScenariosPageData | undefined> {
+  return await orMissing(async () => {
+    const project = await getProject(prisma, viewer.oid, projectId);
+    return { project, groups: await listScenarioGroups(prisma, viewer.oid, project.id) };
   });
 }
 
