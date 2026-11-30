@@ -90,7 +90,7 @@ export function createRunnerServer(deps: RunnerDependencies): Server {
   }
 
   return createServer((request, response) => {
-    const { pathname } = new URL(request.url ?? "/", "http://runner");
+    const pathname = (request.url ?? "/").split("?")[0];
     if (request.method === "GET" && pathname === "/health") {
       reply(response, deps.ready() ? 200 : 503, { ok: deps.ready() });
       return;
