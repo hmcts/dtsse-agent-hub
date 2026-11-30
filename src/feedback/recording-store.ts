@@ -7,8 +7,8 @@ import { type SegmentKind, segmentPath } from "./blob.ts";
 import { FEEDBACK_RATE_WINDOW_MS, MAX_RECORDINGS_PER_WINDOW, MAX_SEGMENTS_PER_WINDOW } from "./limits.ts";
 import type { FeedbackUploadInput } from "./schemas.ts";
 import { type FeedbackScope, type ResolvedScope, resolveScope, scopeWhere, writableScope } from "./scope.ts";
-import { lockFeedbackLink, underLimit } from "./store.ts";
-import type { FeedbackAuthor } from "./thread-store.ts";
+import { checkLinkScenario, lockFeedbackLink, underLimit } from "./store.ts";
+import type { FeedbackAuthor, FeedbackScenarioRef } from "./thread-store.ts";
 
 /**
  * A reviewer's recordings: started and stopped through their link, uploaded by the browser straight to Blob Storage in
@@ -37,6 +37,8 @@ export interface FeedbackRecordingView {
   endedAt: string | null;
   durationMs: number | null;
   status: FeedbackRecordingStatus;
+  /** The scenario the reviewer was working through; null for none, or once it is deleted. */
+  scenario: FeedbackScenarioRef | null;
   prototypeVersion: string | null;
 }
 
@@ -62,6 +64,7 @@ const RECORDING_COLUMNS = {
   endedAt: true,
   durationMs: true,
   status: true,
+  scenario: { select: { id: true, title: true } },
   prototypeVersion: true
 } as const satisfies Prisma.FeedbackRecordingSelect;
 
@@ -104,8 +107,14 @@ async function runningRecording(db: Database, viewerOid: string, scope: Resolved
   return row;
 }
 
-/** Starts a recording by the viewer through the link. */
-export async function startRecording(prisma: PrismaClient, viewerOid: string, token: string, now: Date = new Date()): Promise<FeedbackRecordingView> {
+/** Starts a recording by the viewer through the link, on one of its scenarios when they are working through one. */
+export async function startRecording(
+  prisma: PrismaClient,
+  viewerOid: string,
+  token: string,
+  now: Date = new Date(),
+  scenarioId: string | null = null
+): Promise<FeedbackRecordingView> {
   const scope = await writableScope(prisma, viewerOid, { token });
   const linkId = scope.linkId as string;
   const id = await prisma.$transaction(async (tx) => {
@@ -114,8 +123,9 @@ export async function startRecording(prisma: PrismaClient, viewerOid: string, to
       tx.feedbackRecording.count({ where: { linkId, authorOid: viewerOid, startedAt: { gte: new Date(now.getTime() - FEEDBACK_RATE_WINDOW_MS) } } }),
       MAX_RECORDINGS_PER_WINDOW
     );
+    await checkLinkScenario(tx, linkId, scenarioId);
     const row = await tx.feedbackRecording.create({
-      data: { projectId: scope.projectId, linkId, authorOid: viewerOid, startedAt: now, prototypeVersion: scope.prototypeVersion },
+      data: { projectId: scope.projectId, linkId, authorOid: viewerOid, scenarioId, startedAt: now, prototypeVersion: scope.prototypeVersion },
       select: { id: true }
     });
     await notify(tx, { type: "feedback", project_id: scope.projectId, link_id: linkId });

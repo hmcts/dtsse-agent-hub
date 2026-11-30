@@ -12,6 +12,8 @@ import {
   portOf,
   refererTarget,
   reviewPath,
+  scenarioHandoffPath,
+  scenarioRunOf,
   signInPathOf,
   signInPrefix,
   ticketPath,
@@ -213,4 +215,20 @@ describe("sign-in paths", () => {
       `/f/${TOKEN}/_sign-in/other.example/assets/app.css`
     );
   });
+});
+
+describe("scenarioHandoffPath and scenarioRunOf", () => {
+  const TOKEN = "a".repeat(43);
+
+  it("should name a run's hand-off under the link's prefix, and read the run back from it", () => {
+    expect(scenarioHandoffPath(TOKEN, ID)).toBe(`/f/${TOKEN}/_scenario/${ID}`);
+    expect(scenarioRunOf(`/_scenario/${ID}`)).toBe(ID);
+  });
+
+  it.each(["/_scenario/", "/_scenario/not-a-uuid", `/_scenario/${ID.toUpperCase()}`, `/_scenario/${ID}/`, `/_scenario/${ID}/more`, `/other/${ID}`, `/`])(
+    "should read no run from %s, which is the prototype's",
+    (rest) => {
+      expect(scenarioRunOf(rest)).toBeUndefined();
+    }
+  );
 });

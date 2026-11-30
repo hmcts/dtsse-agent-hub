@@ -8,11 +8,11 @@ import { prisma } from "@/store/prisma";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Starts a recording by the viewer through the link, before the shell starts its microphone and the widget's rrweb. */
+/** Starts a recording by the viewer through the link, on the scenario they are working through if any, before the shell starts its microphone and the widget's rrweb. */
 export async function POST(request: NextRequest, context: { params: Promise<{ token: string }> }): Promise<Response> {
   return await feedbackRoute(request, "start feedback recording", async (viewer) => {
     const { token } = await context.params;
-    parse(startFeedbackRecordingBody, await readJson(request));
-    return noStore(json({ recording: await startRecording(prisma, viewer.oid, token) }, 201));
+    const { scenarioId } = parse(startFeedbackRecordingBody, await readJson(request));
+    return noStore(json({ recording: await startRecording(prisma, viewer.oid, token, new Date(), scenarioId) }, 201));
   });
 }

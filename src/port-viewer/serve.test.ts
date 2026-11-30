@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { RunCookies } from "../feedback/reviewer-run-store.ts";
 import { type Fetch, PROXY_BODY_LIMIT_BYTES } from "./forward.ts";
 import {
   cookieValue,
@@ -318,6 +319,7 @@ describe("feedback links on the viewer", () => {
       publicAddresses: async () => [{ address: "8.8.8.8", family: 4 }],
       fetch: vi.fn<Fetch>(async () => new Response("prototype")),
       readWidget: async () => ({ body: new TextEncoder().encode("widget();"), etag: '"abc"' }),
+      consumeScenarioRun: async () => undefined,
       nonce: () => "n0nce",
       env: { NODE_ENV: "production" },
       ...overrides
@@ -416,6 +418,107 @@ describe("feedback links on the viewer", () => {
 
     expect(response.headers.get("location")).toBe(`${PREFIX}/`);
     expect(response.headers.get("x-frame-options")).toBe("DENY");
+  });
+
+  describe("a scenario run's hand-off", () => {
+    const RUN = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    const run: RunCookies = {
+      startPath: "/case/1?tab=2",
+      cookies: [{ name: "session", value: "s1", domain: "prototype.example", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" }],
+      signInCookies: {
+        "https://idam.example": [{ name: "idam", value: "i1", domain: "idam.example", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" }]
+      }
+    };
+    const consume = () => vi.fn(async () => run as RunCookies | undefined);
+
+    it("should send the reviewer to where the scenario starts, with the run's cookies and every cookie of the last scenario expired", async () => {
+      const consumeScenarioRun = consume();
+      const request = await reviewing(`${FPREFIX}/_scenario/${RUN}`);
+      request.headers.set("cookie", `old=1; ahv-si-idam=x; ${request.headers.get("cookie")}`);
+
+      const response = await serveViewer(request, `${FPREFIX}/_scenario/${RUN}`, withFeedback({ consumeScenarioRun, signInOrigins: ["https://idam.example"] }));
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(`${FPREFIX}/case/1?tab=2`);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.getSetCookie()).toEqual([
+        `old=; Path=${FPREFIX}/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
+        `ahv-si-idam=; Path=${FPREFIX}/_sign-in/idam.example/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
+        `session=s1; Path=${FPREFIX}/; HttpOnly; Secure; SameSite=Lax`,
+        `ahv-si-idam=i1; Path=${FPREFIX}/_sign-in/idam.example/; HttpOnly; Secure; SameSite=Lax`
+      ]);
+      expect(consumeScenarioRun).toHaveBeenCalledWith({ token: TOKEN, runId: RUN, oid: REVIEWER });
+      expectHubFraming(response);
+    });
+
+    it("should answer 410 when the run is not the reviewer's to take, or has been taken or has expired", async () => {
+      const consumeScenarioRun = vi.fn(async () => undefined);
+
+      const response = await serveViewer(await reviewing(`${FPREFIX}/_scenario/${RUN}`), `${FPREFIX}/_scenario/${RUN}`, withFeedback({ consumeScenarioRun }));
+
+      expect(response.status).toBe(410);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expectHubFraming(response);
+    });
+
+    it("should take the run for the person the link's cookie names, whoever else asks", async () => {
+      const consumeScenarioRun = consume();
+
+      await serveViewer(
+        await reviewing(`${FPREFIX}/_scenario/${RUN}`, {}, { oid: "someone-else", token: TOKEN }),
+        `${FPREFIX}/_scenario/${RUN}`,
+        withFeedback({ consumeScenarioRun, findLink: async () => ({ ...LINK, memberOids: ["someone-else"] }) })
+      );
+
+      expect(consumeScenarioRun).toHaveBeenCalledWith({ token: TOKEN, runId: RUN, oid: "someone-else" });
+    });
+
+    it("should not take the run for a request without the link's cookie, or while the link is no longer open", async () => {
+      const consumeScenarioRun = consume();
+      const path = `${FPREFIX}/_scenario/${RUN}`;
+
+      const anonymous = await serveViewer(new Request(`https://agent-hub-viewer.example${path}`), path, withFeedback({ consumeScenarioRun }));
+      const revoked = await serveViewer(
+        await reviewing(path),
+        path,
+        withFeedback({ consumeScenarioRun, findLink: async () => ({ ...LINK, revokedAt: new Date() }) })
+      );
+
+      expect(anonymous.status).toBe(303);
+      expect(revoked.status).toBe(404);
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+    });
+
+    it.each(["POST", "PUT", "DELETE"])("should refuse a %s without taking the run", async (method) => {
+      const consumeScenarioRun = consume();
+      const path = `${FPREFIX}/_scenario/${RUN}`;
+
+      const response = await serveViewer(await reviewing(path, { method, body: "x" }), path, withFeedback({ consumeScenarioRun }));
+
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("GET");
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+    });
+
+    it("should forward a path that is not a run's to the prototype", async () => {
+      const consumeScenarioRun = consume();
+      const fetch = vi.fn<Fetch>(async () => new Response("prototype"));
+
+      await serveViewer(await reviewing(`${FPREFIX}/_scenario/other`), `${FPREFIX}/_scenario/other`, withFeedback({ consumeScenarioRun, fetch }));
+
+      expect(consumeScenarioRun).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalled();
+    });
+
+    it("should send a start path that could leave the viewer's host to the prefix's root, and set no sign-in cookie when none is served", async () => {
+      const path = `${FPREFIX}/_scenario/${RUN}`;
+      const consumeScenarioRun = vi.fn(async () => ({ ...run, startPath: "//evil.example/" }));
+
+      const response = await serveViewer(await reviewing(path), path, withFeedback({ consumeScenarioRun }));
+
+      expect(response.headers.get("location")).toBe(`${FPREFIX}/`);
+      expect(response.headers.getSetCookie()).toEqual([`session=s1; Path=${FPREFIX}/; HttpOnly; Secure; SameSite=Lax`]);
+    });
   });
 
   it("should answer 404 for every feedback path and the widget while feedback is off", async () => {

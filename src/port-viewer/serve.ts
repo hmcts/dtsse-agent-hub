@@ -1,5 +1,6 @@
 import { canOpenVirtualAgentPort, feedbackLinkAccess } from "../access/rules.ts";
 import type { Environment } from "../auth/settings.ts";
+import type { RunCookies } from "../feedback/reviewer-run-store.ts";
 import { checkTargetUrl, type Resolve } from "../feedback/targets.ts";
 import { publicUrl } from "../virtual-agents/ports.ts";
 import { declaresTooLongBody, type Fetch, type ForwardRoute, forward, isRewritableHtml, PROXY_BODY_LIMIT_BYTES, UpstreamUnreachable } from "./forward.ts";
@@ -17,6 +18,7 @@ import {
   refererTarget,
   reviewPath,
   SIGN_IN_GRANT_COOKIE,
+  scenarioRunOf,
   signInPathOf,
   signInPrefix,
   TICKET_PARAMETER,
@@ -24,6 +26,7 @@ import {
   viewerCookieName,
   viewerPrefix
 } from "./paths.ts";
+import { handoffCookies } from "./scenario-handoff.ts";
 import { type ViewerSettings, viewerSettings } from "./settings.ts";
 import {
   openFeedbackCookie,
@@ -74,6 +77,8 @@ export interface FeedbackDependencies {
   /** Every prototype is fetched with this, which connects only to addresses `publicAddresses` passed (`pinnedFetch`). */
   fetch: Fetch;
   readWidget: () => Promise<WidgetBundle | undefined>;
+  /** Takes the person's ready scenario run on the link, once (`consumeScenarioRun`): `undefined` when there is none to take. */
+  consumeScenarioRun: (run: { token: string; runId: string; oid: string }) => Promise<RunCookies | undefined>;
   /** A fresh nonce for each page's widget script. */
   nonce?: () => string;
   /** `FEEDBACK_SIGN_IN_ORIGINS` (`feedbackSignInOrigins`): the sign-in services served under every link's prefix. */
@@ -423,6 +428,10 @@ async function serveFeedback(
   if (!stillLive(link, grant.oid)) {
     return text(404, "This feedback link is no longer open.");
   }
+  const runId = scenarioRunOf(rest);
+  if (runId !== undefined) {
+    return await serveScenarioHandoff(request, { token, runId, oid: grant.oid, origin: link.origin }, deps, feedback);
+  }
   if (declaresTooLongBody(request.headers)) {
     return text(413, `The viewer cannot carry a request body larger than ${PROXY_BODY_LIMIT_BYTES / (1024 * 1024)} MiB.`);
   }
@@ -483,6 +492,40 @@ async function serveFeedback(
     }
     throw error;
   }
+}
+
+/**
+ * Where a reviewer's browser is handed the cookies of a scenario run they started: the first request takes the run, so
+ * a second, or anyone else's, is 410. The answer replaces the browser's cookies for the link with the run's and sends it
+ * to where the scenario starts.
+ */
+async function serveScenarioHandoff(
+  request: Request,
+  target: { token: string; runId: string; oid: string; origin: string },
+  deps: ViewerDependencies,
+  feedback: FeedbackDependencies
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...NO_STORE, allow: "GET" } });
+  }
+  const run = await feedback.consumeScenarioRun({ token: target.token, runId: target.runId, oid: target.oid });
+  if (run === undefined) {
+    return text(410, "This scenario has already been opened or has expired. Start it again from the review page.");
+  }
+  const headers = new Headers({ ...NO_STORE, location: `${feedbackPrefix(target.token)}${landingPath(run.startPath)}` });
+  const cookies = handoffCookies({
+    token: target.token,
+    requestCookie: request.headers.get("cookie"),
+    target: { hostname: new URL(target.origin).hostname },
+    signInOrigins: feedback.signInOrigins ?? [],
+    cookies: run.cookies,
+    signInCookies: run.signInCookies,
+    now: deps.now?.() ?? new Date()
+  });
+  for (const cookie of cookies) {
+    headers.append("set-cookie", cookie);
+  }
+  return new Response(null, { status: 302, headers });
 }
 
 /**

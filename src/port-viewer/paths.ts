@@ -113,6 +113,20 @@ export function signInPathOf(rest: string): { host: string; rest: string } | und
   return { host: match[1]!, rest: match[2] ?? "/" };
 }
 
+const SCENARIO_SEGMENT = "_scenario";
+
+/** Where a reviewer's browser is handed the cookies a scenario run ended with: `/f/<token>/_scenario/<run id>`. */
+export function scenarioHandoffPath(token: string, runId: string): string {
+  return `${feedbackPrefix(token)}/${SCENARIO_SEGMENT}/${runId}`;
+}
+
+/** The run a path under a feedback link's prefix hands over, or `undefined` for any other. */
+export function scenarioRunOf(rest: string): string | undefined {
+  const match = /^\/_scenario\/([^/]+)$/.exec(rest);
+  const runId = match?.[1];
+  return runId !== undefined && isUuid(runId) && runId === runId.toLowerCase() ? runId : undefined;
+}
+
 /**
  * Whether a path on the viewer's host is under a feedback link's prefix, or is its bare prefix: the only responses
  * the hub's own pages may frame.

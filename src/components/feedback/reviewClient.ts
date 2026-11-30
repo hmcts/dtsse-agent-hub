@@ -2,6 +2,7 @@
 
 import type { WidgetAnchor } from "@/feedback/protocol";
 import type { FeedbackRecordingView } from "@/feedback/recording-store";
+import type { ReviewerScenarioGroup, ScenarioRunView } from "@/feedback/reviewer-run-store";
 import type { FeedbackCommentView, FeedbackThreadView } from "@/feedback/thread-store";
 
 /**
@@ -33,6 +34,8 @@ export interface NewThread {
   body: string;
   snapshot: boolean;
   recording?: { id: string; offsetMs: number };
+  /** The scenario the reviewer is working through. */
+  scenarioId?: string;
 }
 
 export interface ReviewApi {
@@ -41,7 +44,10 @@ export interface ReviewApi {
   reply: (threadId: string, body: string) => Promise<FeedbackCommentView>;
   setStatus: (threadId: string, status: "open" | "resolved") => Promise<FeedbackThreadView>;
   people: () => Promise<Person[]>;
-  startRecording: () => Promise<FeedbackRecordingView>;
+  startRecording: (scenarioId?: string) => Promise<FeedbackRecordingView>;
+  scenarios: () => Promise<ReviewerScenarioGroup[]>;
+  startScenarioRun: (scenarioId: string) => Promise<ScenarioRunView>;
+  scenarioRun: (scenarioId: string, runId: string) => Promise<ScenarioRunView>;
   requestUpload: (
     recordingId: string,
     segment: { kind: "audio" | "replay"; seq: number; offsetMs: number; bytes: number; pagePath?: string }
@@ -73,6 +79,15 @@ function post(body: unknown): RequestInit {
   return { method: "POST", body: JSON.stringify(body) };
 }
 
+/**
+ * Where the viewer hands the browser the cookies of a ready run: the run's address under the link's prefix on the
+ * viewer's origin. The same path as `scenarioHandoffPath`, which the viewer's side of this keeps, written out because
+ * that module reads the server's environment.
+ */
+export function scenarioHandoffUrl(viewerOrigin: string, token: string, runId: string): string {
+  return `${viewerOrigin}/f/${token}/_scenario/${runId}`;
+}
+
 export function reviewApi(token: string): ReviewApi {
   const base = `/api/ui/feedback/review/${encodeURIComponent(token)}`;
   return {
@@ -86,7 +101,8 @@ export function reviewApi(token: string): ReviewApi {
           anchor: input.anchor,
           body: input.body,
           snapshot: input.snapshot,
-          ...(input.recording === undefined ? {} : { recording_id: input.recording.id, offset_ms: input.recording.offsetMs })
+          ...(input.recording === undefined ? {} : { recording_id: input.recording.id, offset_ms: input.recording.offsetMs }),
+          ...(input.scenarioId === undefined ? {} : { scenario_id: input.scenarioId })
         })
       );
       return { thread: created.thread, snapshotUrl: created.snapshot_url };
@@ -97,7 +113,12 @@ export function reviewApi(token: string): ReviewApi {
       (await call<{ thread: FeedbackThreadView }>(`${base}/threads/${encodeURIComponent(threadId)}`, { method: "PATCH", body: JSON.stringify({ status }) }))
         .thread,
     people: async () => (await call<{ people: Person[] }>(`${base}/people`)).people,
-    startRecording: async () => (await call<{ recording: FeedbackRecordingView }>(`${base}/recordings`, post({}))).recording,
+    startRecording: async (scenarioId) =>
+      (await call<{ recording: FeedbackRecordingView }>(`${base}/recordings`, post(scenarioId === undefined ? {} : { scenario_id: scenarioId }))).recording,
+    scenarios: async () => (await call<{ groups: ReviewerScenarioGroup[] }>(`${base}/scenarios`)).groups,
+    startScenarioRun: async (scenarioId) => (await call<{ run: ScenarioRunView }>(`${base}/scenarios/${encodeURIComponent(scenarioId)}/runs`, post({}))).run,
+    scenarioRun: async (scenarioId, runId) =>
+      (await call<{ run: ScenarioRunView }>(`${base}/scenarios/${encodeURIComponent(scenarioId)}/runs/${encodeURIComponent(runId)}`)).run,
     requestUpload: async (recordingId, segment) => {
       const answer = await call<{ url: string; segment_id: string }>(
         `${base}/recordings/${encodeURIComponent(recordingId)}/uploads`,

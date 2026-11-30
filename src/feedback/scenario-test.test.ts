@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RunOutcome } from "./scenario-runner-client.ts";
-import { signInOrigins, testScenario } from "./scenario-test.ts";
+import { runRecipe, signInOrigins, testScenario } from "./scenario-test.ts";
 
 const RECIPE = {
   vars: { who: "{{secret:PASSWORD}}", idam: "{{signIn:idam.platform.hmcts.net}}" },
@@ -114,5 +114,30 @@ describe("testScenario", () => {
     const result = await testScenario({ ...SCENARIO, target: "https://localhost/" });
 
     expect(result.status).toBe("failed");
+  });
+});
+
+describe("runRecipe", () => {
+  it("should report each step to the caller and answer how the runner ended", async () => {
+    const outcome = { status: "done", startPath: "/case/1", cookies: [], signInCookies: {} } satisfies RunOutcome;
+    const run = vi.fn(async (_input, onProgress: (step: { index: number; label: string }) => void) => {
+      onProgress({ index: 0, label: "One" });
+      return outcome;
+    });
+    const seen: string[] = [];
+
+    const result = await runRecipe(SCENARIO, ({ label }) => seen.push(label), { env: ENV, publicAddresses: reachable, run });
+
+    expect(result).toBe(outcome);
+    expect(seen).toEqual(["One"]);
+  });
+
+  it("should answer a refusal as a run that failed before any step, without calling the runner", async () => {
+    const run = vi.fn();
+
+    const result = await runRecipe({ ...SCENARIO, target: "http://claims.herokuapp.com" }, () => undefined, { env: ENV, publicAddresses: reachable, run });
+
+    expect(result).toEqual({ status: "failed", index: null, error: "http://claims.herokuapp.com must be https" });
+    expect(run).not.toHaveBeenCalled();
   });
 });

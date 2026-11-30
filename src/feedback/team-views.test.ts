@@ -11,6 +11,7 @@ import {
   recentActivity,
   reviewersOf,
   reviewerTimeline,
+  scenariosOf,
   threadCounts
 } from "./team-views.ts";
 import type { FeedbackThreadView } from "./thread-store.ts";
@@ -38,6 +39,7 @@ function thread(id: string, more: Partial<FeedbackThreadView> = {}): FeedbackThr
     snapshotBlob: null,
     recordingId: null,
     offsetMs: null,
+    scenario: null,
     prototypeVersion: null,
     createdAt,
     updatedAt: createdAt,
@@ -56,6 +58,7 @@ function recording(id: string, more: Partial<FeedbackRecordingView> = {}): Feedb
     endedAt: "2026-11-11T09:05:00.000Z",
     durationMs: 300_000,
     status: "ready",
+    scenario: null,
     prototypeVersion: null,
     ...more
   };
@@ -84,6 +87,35 @@ describe("filterThreads", () => {
     expect(filterThreads(threads, { ...NO_FILTER, linkId: "l1", status: "resolved" }).map((t) => t.id)).toEqual(["c"]);
     expect(filterThreads(threads, { ...NO_FILTER, authorOid: "ben" }).map((t) => t.id)).toEqual(["b"]);
     expect(filterThreads(threads, { ...NO_FILTER, pagePath: "/end" }).map((t) => t.id)).toEqual(["c"]);
+  });
+});
+
+describe("filterThreads by scenario", () => {
+  const threads = [
+    thread("a", { scenario: { id: "s1", title: "Start a claim" } }),
+    thread("b", { scenario: { id: "s2", title: "Add a defendant" } }),
+    thread("c")
+  ];
+
+  it("should keep only the threads raised on the scenario chosen", () => {
+    expect(filterThreads(threads, { ...NO_FILTER, scenarioId: "s2" }).map((t) => t.id)).toEqual(["b"]);
+  });
+});
+
+describe("scenariosOf", () => {
+  it("should name each scenario the threads were raised on once, by title, leaving out threads on none", () => {
+    const threads = [
+      thread("a", { scenario: { id: "s1", title: "Start a claim" } }),
+      thread("b", { scenario: { id: "s2", title: "Add a defendant" } }),
+      thread("c", { scenario: { id: "s1", title: "Start a claim" } }),
+      thread("d")
+    ];
+
+    expect(scenariosOf(threads)).toEqual([
+      { id: "s2", title: "Add a defendant" },
+      { id: "s1", title: "Start a claim" }
+    ]);
+    expect(scenariosOf([thread("d")])).toEqual([]);
   });
 });
 

@@ -196,6 +196,13 @@ async function ownedProject(db: Database, viewerOid: string, projectId: string):
  * Takes the link's row for the rest of the transaction, so that the rate limits counted under it are counted one
  * write at a time: two tabs cannot both find room under a limit.
  */
+/** Refuses a scenario that is not one of the link's, which a thread or recording is not to be tagged with. */
+export async function checkLinkScenario(db: Database, linkId: string, scenarioId: string | null): Promise<void> {
+  if (scenarioId !== null && (await db.feedbackScenario.count({ where: { id: scenarioId, linkId } })) === 0) {
+    throw new HttpError(400, "scenario_id: that is not one of this link's scenarios");
+  }
+}
+
 export async function lockFeedbackLink(db: Database, linkId: string): Promise<void> {
   await db.$queryRaw`SELECT 1 FROM feedback_link WHERE id = ${linkId}::uuid FOR UPDATE`;
 }

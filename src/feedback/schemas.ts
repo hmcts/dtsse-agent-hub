@@ -140,7 +140,9 @@ export const createFeedbackThreadBody = z
     // Whether the widget will upload the page's snapshot, so the thread is given a place for it.
     snapshot: z.boolean().optional(),
     recording_id: z.uuid().optional(),
-    offset_ms: offsetMs.optional()
+    offset_ms: offsetMs.optional(),
+    // The scenario the reviewer was working through, which has to be one of the link's.
+    scenario_id: z.uuid().optional()
   })
   .refine((body) => (body.recording_id === undefined) === (body.offset_ms === undefined), "recording_id and offset_ms go together")
   .transform((body) => ({
@@ -150,10 +152,11 @@ export const createFeedbackThreadBody = z
     body: body.body,
     snapshot: body.snapshot ?? false,
     recordingId: body.recording_id ?? null,
-    offsetMs: body.offset_ms ?? null
+    offsetMs: body.offset_ms ?? null,
+    scenarioId: body.scenario_id ?? null
   }));
 
-export type CreateFeedbackThreadInput = z.output<typeof createFeedbackThreadBody>;
+export type CreateFeedbackThreadInput = Omit<z.output<typeof createFeedbackThreadBody>, "scenarioId"> & { scenarioId?: string | null };
 
 export const feedbackReplyBody = z.strictObject({ body: commentBody });
 
@@ -165,7 +168,12 @@ export const patchFeedbackThreadBody = z.union([
 
 export type PatchFeedbackThreadInput = z.output<typeof patchFeedbackThreadBody>;
 
-export const startFeedbackRecordingBody = z.strictObject({});
+export const startFeedbackRecordingBody = z.strictObject({ scenario_id: z.uuid().optional() }).transform((body) => ({ scenarioId: body.scenario_id ?? null }));
+
+export type StartFeedbackRecordingInput = z.output<typeof startFeedbackRecordingBody>;
+
+/** Starting a scenario's run takes nothing: the scenario is in the path. */
+export const startScenarioRunBody = z.strictObject({});
 
 export const feedbackUploadBody = z
   .strictObject({

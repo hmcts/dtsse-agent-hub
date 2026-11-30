@@ -20,6 +20,9 @@ const PREFIX_CONCURRENCY = 8;
 /** A recording still running this long after it started was abandoned: the tab closed, or the browser died. */
 const ABANDONED_RECORDING_MS = MAX_RECORDING_MS + 60 * 60_000;
 
+/** A scenario run's cookies last minutes, so a day keeps a run long enough to be read and no longer. */
+const SCENARIO_RUN_KEPT_MS = 24 * 60 * 60_000;
+
 /** "fdbksweep". Distinct from every other sweep's lock and the migration's. */
 const FEEDBACK_SWEEP_LOCK_KEY = 0x66646273_77657070n;
 
@@ -39,6 +42,8 @@ export interface FeedbackSweepResult {
   threads: number;
   /** Recordings left running long past the longest a recording may be, marked failed. */
   abandoned: number;
+  /** Scenario runs deleted for being a day old. */
+  scenarioRuns: number;
   /** Rows kept because their blobs could not all be deleted, for the next tick to try again. */
   kept: number;
 }
@@ -128,10 +133,15 @@ async function sweepAbandoned(prisma: PrismaClient, now: Date): Promise<Step> {
   return { deleted: count, kept: 0 };
 }
 
+async function sweepScenarioRuns(prisma: PrismaClient, now: Date): Promise<Step> {
+  const { count } = await prisma.feedbackScenarioRun.deleteMany({ where: { startedAt: { lt: new Date(now.getTime() - SCENARIO_RUN_KEPT_MS) } } });
+  return { deleted: count, kept: 0 };
+}
+
 /**
  * Deletes what each feedback project keeps for no longer than its `retention_days` — recordings by when they started,
  * threads by when anything last happened on them — and every project archived for `archivedDays`. Then marks failed
- * every recording that has been running for longer than any may.
+ * every recording that has been running for longer than any may, and deletes the scenario runs a day old.
  *
  * Each kind is a step of its own, run side by side, so a slow or failing one holds none of the others back: it reads a
  * batch of rows, deletes their blobs outside any transaction, then deletes the rows whose blobs went, each in one
@@ -159,18 +169,26 @@ export async function sweepFeedback(
         sweepArchived(prisma, blobs, batch, archivedDays, now),
         sweepRecordings(prisma, blobs, batch, now),
         sweepThreads(prisma, blobs, batch, now),
-        sweepAbandoned(prisma, now)
+        sweepAbandoned(prisma, now),
+        sweepScenarioRuns(prisma, now)
       ]);
       const failure = steps.find((step) => step.status === "rejected");
       if (failure !== undefined) {
         throw failure.reason;
       }
-      const [projects, recordings, threads, abandoned] = steps.map((step) => (step as PromiseFulfilledResult<Step>).value) as [Step, Step, Step, Step];
+      const [projects, recordings, threads, abandoned, runs] = steps.map((step) => (step as PromiseFulfilledResult<Step>).value) as [
+        Step,
+        Step,
+        Step,
+        Step,
+        Step
+      ];
       return {
         projects: projects.deleted,
         recordings: recordings.deleted,
         threads: threads.deleted,
         abandoned: abandoned.deleted,
+        scenarioRuns: runs.deleted,
         kept: projects.kept + recordings.kept + threads.kept
       };
     },
@@ -193,9 +211,9 @@ export function startFeedbackSweep(prisma: PrismaClient, blobs: FeedbackSweepBlo
     running = true;
     tick = sweepFeedback(prisma, blobs)
       .then((result) => {
-        if (result !== undefined && result.projects + result.recordings + result.threads + result.abandoned + result.kept > 0) {
+        if (result !== undefined && result.projects + result.recordings + result.threads + result.abandoned + result.scenarioRuns + result.kept > 0) {
           console.info(
-            `feedback sweep: ${result.projects} archived projects, ${result.recordings} recordings and ${result.threads} threads deleted, ${result.abandoned} abandoned recordings failed, ${result.kept} kept because their blobs could not be deleted`
+            `feedback sweep: ${result.projects} archived projects, ${result.recordings} recordings and ${result.threads} threads deleted, ${result.abandoned} abandoned recordings failed, ${result.scenarioRuns} scenario runs deleted, ${result.kept} kept because their blobs could not be deleted`
           );
         }
       })
