@@ -683,3 +683,8 @@ export function canRecordFeedback(access: FeedbackLinkAccess, viewerOid: string,
 export function canSeeFeedbackTeamNotes(access: FeedbackLinkAccess): boolean {
   return access === "team";
 }
+
+/** Whether the viewer may import, edit, reorder or delete a project's scenarios: its owner and its team. */
+export function canEditFeedbackScenarios(access: FeedbackProjectAccess): boolean {
+  return access === "owner" || access === "member";
+}

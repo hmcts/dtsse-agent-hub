@@ -2,7 +2,10 @@ import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
 import {
   DEFAULT_RETENTION_DAYS,
+  MAX_ACCEPTANCE_CRITERIA,
+  MAX_BROWSER_ACTIONS,
   MAX_COMMENT,
+  MAX_JIRA_KEY,
   MAX_LINK_LABEL,
   MAX_LINKS_PER_PROJECT,
   MAX_MEMBERS,
@@ -10,13 +13,21 @@ import {
   MAX_PAGE_TITLE,
   MAX_PROJECT_NAME,
   MAX_PROTOTYPE_VERSION,
+  MAX_RECIPE_BYTES,
+  MAX_RECIPE_STEPS,
   MAX_RECORDING_MS,
   MAX_RETENTION_DAYS,
+  MAX_SCENARIO_GROUPS,
+  MAX_SCENARIO_TEXT,
+  MAX_SCENARIO_TITLE,
+  MAX_SCENARIOS_PER_GROUP,
+  MAX_SCENARIOS_PER_PROJECT,
   MAX_SEGMENT_BYTES,
   MAX_SEGMENT_SEQ,
   MAX_TARGET_URL,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
+import { checkRecipeTemplates, isBuiltin, VAR_NAME } from "./scenario-recipe.ts";
 import { allowPrivateTargets } from "./targets.ts";
 
 /**
@@ -169,3 +180,153 @@ export const feedbackUploadBody = z
 export type FeedbackUploadInput = z.output<typeof feedbackUploadBody>;
 
 export const completeFeedbackRecordingBody = z.strictObject({ duration_ms: offsetMs }).transform((body) => ({ durationMs: body.duration_ms }));
+
+const varName = z
+  .string()
+  .max(60)
+  .regex(VAR_NAME, "must start with a letter and hold only letters, digits and _")
+  .refine((name) => !isBuiltin(name), "is a built-in name and cannot be declared or captured");
+const selector = z.string().trim().min(1).max(500);
+const templated = z.string().max(4000);
+
+const regexSource = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => {
+    try {
+      new RegExp(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }, "must be a valid regular expression");
+
+const browserAction = z.union([
+  z.strictObject({ goto: templated.min(1) }),
+  z.strictObject({ fill: selector, value: templated }),
+  z.strictObject({ check: selector }),
+  z.strictObject({ select: selector, value: templated }),
+  z.strictObject({ click: selector }),
+  z.strictObject({ waitFor: selector }),
+  z.strictObject({ expect: selector, text: templated.optional() })
+]);
+
+const httpStep = z.strictObject({
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+  url: templated.min(1),
+  headers: z.record(z.string().min(1).max(200), templated).optional(),
+  json: z.unknown().optional(),
+  form: z.record(z.string().min(1).max(200), templated).optional()
+});
+
+const capture = z
+  .strictObject({
+    url: regexSource.optional(),
+    text: z.strictObject({ selector, regex: regexSource.optional() }).optional(),
+    json: z.string().min(1).max(500).optional()
+  })
+  .refine((value) => [value.url, value.text, value.json].filter((source) => source !== undefined).length === 1, "give exactly one of url, text and json");
+
+const recipeStep = z
+  .strictObject({
+    label: z.string().trim().min(1).max(120),
+    http: httpStep.optional(),
+    browser: boundedArray(browserAction, MAX_BROWSER_ACTIONS, { min: 1, message: `at most ${MAX_BROWSER_ACTIONS} actions` }).optional(),
+    capture: z.record(varName, capture).optional()
+  })
+  .refine((step) => (step.http === undefined) !== (step.browser === undefined), "give exactly one of http and browser");
+
+const recipeBase = z.strictObject({
+  vars: z.record(varName, templated).optional(),
+  steps: boundedArray(recipeStep, MAX_RECIPE_STEPS, { min: 1, message: `at most ${MAX_RECIPE_STEPS} steps` }),
+  start: pagePath
+});
+
+/**
+ * How a scenario sets its case up: HTTP calls and browser actions run in order, each able to capture values the later
+ * ones use as `{{name}}`. Every reference must be a built-in (`uuid`, `now`, `target`, `signIn:<name>`,
+ * `secret:<name>`), a declared var, or something an earlier step captured.
+ */
+export const scenarioRecipe = recipeBase
+  .refine((recipe) => new TextEncoder().encode(JSON.stringify(recipe)).length <= MAX_RECIPE_BYTES, `must be at most ${MAX_RECIPE_BYTES / 1024} KiB`)
+  .superRefine((recipe, context) => {
+    for (const use of checkRecipeTemplates(recipe)) {
+      context.addIssue({ code: "custom", path: use.path.split("."), message: `{{${use.name}}} is not defined` });
+    }
+  });
+
+export type ScenarioRecipe = z.output<typeof scenarioRecipe>;
+
+const jiraKey = z
+  .string()
+  .trim()
+  .max(MAX_JIRA_KEY)
+  .regex(/^[A-Z][A-Z0-9]+-\d+$/, "must be a Jira key such as HDPI-123");
+const scenarioTitle = z.string().trim().min(1).max(MAX_SCENARIO_TITLE);
+const markdown = z.string().max(MAX_SCENARIO_TEXT);
+
+const acceptanceCriterion = z.strictObject({ title: scenarioTitle, gherkin: markdown });
+const acceptanceCriteria = boundedArray(acceptanceCriterion, MAX_ACCEPTANCE_CRITERIA, { message: `at most ${MAX_ACCEPTANCE_CRITERIA} acceptance criteria` });
+
+const importedScenario = z
+  .strictObject({
+    title: scenarioTitle,
+    jiraKey: jiraKey.optional(),
+    linkLabel: z.string().trim().min(1).max(MAX_LINK_LABEL).optional(),
+    story: markdown.min(1),
+    background: markdown.optional(),
+    acceptanceCriteria: acceptanceCriteria.optional(),
+    recipe: scenarioRecipe
+  })
+  .transform((scenario) => ({
+    title: scenario.title,
+    jiraKey: scenario.jiraKey ?? null,
+    linkLabel: scenario.linkLabel ?? null,
+    story: scenario.story,
+    background: scenario.background ?? "",
+    acceptanceCriteria: scenario.acceptanceCriteria ?? [],
+    recipe: scenario.recipe
+  }));
+
+const importedGroup = z.strictObject({
+  title: scenarioTitle,
+  jiraKey: jiraKey.optional(),
+  scenarios: boundedArray(importedScenario, MAX_SCENARIOS_PER_GROUP, { message: `at most ${MAX_SCENARIOS_PER_GROUP} scenarios in a group` })
+});
+
+/** What the team pastes to replace a project's scenarios. */
+export const scenarioImportBody = z
+  .strictObject({
+    groups: boundedArray(importedGroup, MAX_SCENARIO_GROUPS, {
+      message: `at most ${MAX_SCENARIO_GROUPS} groups`,
+      refine: {
+        check: (groups) => groups.reduce((total, group) => total + group.scenarios.length, 0) <= MAX_SCENARIOS_PER_PROJECT,
+        message: `at most ${MAX_SCENARIOS_PER_PROJECT} scenarios in all`
+      }
+    })
+  })
+  .transform((body) => ({
+    groups: body.groups.map((group) => ({ title: group.title, jiraKey: group.jiraKey ?? null, scenarios: group.scenarios }))
+  }));
+
+export type ScenarioImportInput = z.output<typeof scenarioImportBody>;
+
+export const updateScenarioBody = z
+  .strictObject({
+    title: scenarioTitle.optional(),
+    jiraKey: jiraKey.nullable().optional(),
+    story: markdown.min(1).optional(),
+    background: markdown.optional(),
+    acceptanceCriteria: acceptanceCriteria.optional(),
+    recipe: scenarioRecipe.optional()
+  })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), "nothing to change");
+
+export type UpdateScenarioInput = z.output<typeof updateScenarioBody>;
+
+/** The first `max` issues of a failed parse, one to a line with where each is, for a person fixing a pasted file. */
+export function issueLines(error: z.ZodError, max = 10): string[] {
+  const lines = error.issues.slice(0, max).map((issue) => (issue.path.length === 0 ? issue.message : `${issue.path.join(".")}: ${issue.message}`));
+  return error.issues.length > max ? [...lines, `and ${error.issues.length - max} more`] : lines;
+}

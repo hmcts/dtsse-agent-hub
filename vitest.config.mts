@@ -101,6 +101,7 @@ export default defineConfig({
         "src/feedback/thread-store.ts",
         "src/feedback/recording-store.ts",
         "src/feedback/scope.ts",
+        "src/feedback/scenario-store.ts",
         "src/feedback/sweep.ts"
       ],
       reporter: ["lcov", "text"],

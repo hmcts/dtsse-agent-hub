@@ -12,6 +12,7 @@ import {
   canChangeFeedbackProject,
   canChangeNotify,
   canConnectMicrosoft,
+  canEditFeedbackScenarios,
   canForkConversation,
   canLaunchTokenActForAgent,
   canLaunchTokenReadMessage,
@@ -1106,6 +1107,17 @@ describe("prototype feedback", () => {
       for (const viewer of [OWNER, COLLEAGUE, ELSEWHERE]) {
         expect(feedbackLinkAccess(viewer, link, MEMBERS)).toBe("none");
       }
+    });
+  });
+
+  describe("canEditFeedbackScenarios", () => {
+    it("should let the owner and a member edit", () => {
+      expect(canEditFeedbackScenarios("owner")).toBe(true);
+      expect(canEditFeedbackScenarios("member")).toBe(true);
+    });
+
+    it("should refuse anyone who is not on the team", () => {
+      expect(canEditFeedbackScenarios("none")).toBe(false);
     });
   });
 

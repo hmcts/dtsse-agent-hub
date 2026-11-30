@@ -76,7 +76,7 @@ describe("ProjectPage", () => {
   it("should show the owner every tab, with the open one marked and each in the address", () => {
     render(<ProjectPage data={pageData()} tab="recordings" actions={actions()} origin="https://hub.example.com" />);
 
-    expect(tabs()).toEqual(["Overview", "Comments", "Recordings", "People", "Settings"]);
+    expect(tabs()).toEqual(["Overview", "Comments", "Recordings", "People", "Settings", "Scenarios"]);
     expect(screen.getByRole("link", { name: "Recordings" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "People" }).getAttribute("href")).toBe("/assistant/feedback/p1?tab=people");
   });

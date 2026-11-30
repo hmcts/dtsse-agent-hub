@@ -1213,6 +1213,7 @@ model FeedbackProject {
   recordings FeedbackRecording[]
   people     FeedbackProjectPerson[]
   refinements FeedbackRefinement[]
+  scenarioGroups FeedbackScenarioGroup[]
 
   @@index([ownerOid, createdAt], map: "feedback_project_owner_idx")
   @@map("feedback_project")
@@ -1265,6 +1266,7 @@ model FeedbackLink {
   project    FeedbackProject     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   threads    FeedbackThread[]
   recordings FeedbackRecording[]
+  scenarios  FeedbackScenario[]
 
   @@index([projectId, createdAt], map: "feedback_link_project_idx")
   @@map("feedback_link")
@@ -1289,6 +1291,8 @@ model FeedbackThread {
   resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
   recordingId      String?   @map("recording_id") @db.Uuid
   offsetMs         Int?      @map("offset_ms")
+  /// The scenario the reviewer was working through when they raised it; null once it is deleted.
+  scenarioId       String?   @map("scenario_id") @db.Uuid
   prototypeVersion String?   @map("prototype_version")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
@@ -1298,12 +1302,14 @@ model FeedbackThread {
   author     User               @relation("feedbackThreadAuthor", fields: [authorOid], references: [oid], onDelete: Cascade)
   resolvedBy User?              @relation("feedbackThreadResolver", fields: [resolvedByOid], references: [oid], onDelete: SetNull)
   recording  FeedbackRecording? @relation(fields: [recordingId], references: [id], onDelete: SetNull)
+  scenario   FeedbackScenario?  @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
   comments   FeedbackComment[]
   refinements FeedbackRefinementThread[]
 
   @@index([linkId, pagePath, createdAt], map: "feedback_thread_link_idx")
   @@index([projectId, updatedAt], map: "feedback_thread_project_idx")
   @@index([authorOid, createdAt], map: "feedback_thread_author_idx")
+  @@index([scenarioId], map: "feedback_thread_scenario_idx")
   @@map("feedback_thread")
 }
 
@@ -1349,16 +1355,20 @@ model FeedbackRecording {
   /// recording, ready or failed.
   status           String    @default("recording")
   prototypeVersion String?   @map("prototype_version")
+  /// The scenario the reviewer was working through when they recorded; null once it is deleted.
+  scenarioId       String?   @map("scenario_id") @db.Uuid
 
   project  FeedbackProject            @relation(fields: [projectId], references: [id], onDelete: Cascade)
   link     FeedbackLink               @relation(fields: [linkId], references: [id], onDelete: Cascade)
   author   User                       @relation("feedbackRecordingAuthor", fields: [authorOid], references: [oid], onDelete: Cascade)
+  scenario FeedbackScenario?          @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
   segments FeedbackRecordingSegment[]
   threads  FeedbackThread[]
 
   @@index([linkId, authorOid, startedAt], map: "feedback_recording_link_idx")
   @@index([projectId, startedAt], map: "feedback_recording_project_idx")
   @@index([authorOid], map: "feedback_recording_author_idx")
+  @@index([scenarioId], map: "feedback_recording_scenario_idx")
   @@map("feedback_recording")
 }
 
@@ -1411,6 +1421,79 @@ model FeedbackRecordingSegment {
 
   @@unique([recordingId, kind, seq])
   @@map("feedback_recording_segment")
+}
+
+/// A group of scenarios a project's reviewers work through, such as an epic.
+model FeedbackScenarioGroup {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  title     String
+  jiraKey   String?  @map("jira_key")
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  project   FeedbackProject    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scenarios FeedbackScenario[]
+
+  @@index([projectId, position], map: "feedback_scenario_group_project_idx")
+  @@map("feedback_scenario_group")
+}
+
+/// One user story a reviewer works through on a link's prototype, with the recipe that sets its case up. See
+/// src/feedback/scenario-store.ts.
+model FeedbackScenario {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  groupId            String    @map("group_id") @db.Uuid
+  linkId             String    @map("link_id") @db.Uuid
+  title              String
+  jiraKey            String?   @map("jira_key")
+  /// Markdown.
+  story              String
+  /// Markdown.
+  background         String    @default("")
+  /// [{title, gherkin}], checked by src/feedback/schemas.ts.
+  acceptanceCriteria Json      @map("acceptance_criteria")
+  /// The declarative set-up, checked by src/feedback/schemas.ts.
+  recipe             Json
+  position           Int
+  lastRunStatus      String?   @map("last_run_status")
+  lastRunAt          DateTime? @map("last_run_at") @db.Timestamptz(6)
+  lastRunError       String?   @map("last_run_error")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  group      FeedbackScenarioGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  link       FeedbackLink          @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  runs       FeedbackScenarioRun[]
+  threads    FeedbackThread[]
+  recordings FeedbackRecording[]
+
+  @@index([groupId, position], map: "feedback_scenario_group_idx")
+  @@index([linkId], map: "feedback_scenario_link_idx")
+  @@map("feedback_scenario")
+}
+
+/// One execution of a scenario's recipe for a reviewer.
+model FeedbackScenarioRun {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scenarioId  String    @map("scenario_id") @db.Uuid
+  linkId      String    @map("link_id") @db.Uuid
+  reviewerOid String    @map("reviewer_oid")
+  /// queued, running, ready, failed or consumed.
+  status      String
+  progress    Json      @default("{}")
+  /// The cookies the recipe produced, sealed.
+  cookies     String?
+  error       String?
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  scenario FeedbackScenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+
+  @@index([reviewerOid, status], map: "feedback_scenario_run_reviewer_idx")
+  @@index([scenarioId, startedAt], map: "feedback_scenario_run_scenario_idx")
+  @@map("feedback_scenario_run")
 }
 
 /// A person's Bulk Scan form spec, held as versions. See src/bulk-scan/spec-store.ts.
