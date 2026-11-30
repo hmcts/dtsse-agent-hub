@@ -58,6 +58,14 @@ describe("templateNames", () => {
     expect(uses.at(-1)).toEqual({ name: "caseId", path: "start", step: null });
   });
 
+  it("should find uses in a step's capture sources", () => {
+    const uses = templateNames({ steps: [{ http: { url: "/" }, capture: { id: { text: { selector: "#{{a}}", regex: "{{b}}" } } } }], start: "/" });
+    expect(uses.map((use) => [use.name, use.path])).toEqual([
+      ["a", "steps.0.capture.id.text.selector"],
+      ["b", "steps.0.capture.id.text.regex"]
+    ]);
+  });
+
   it("should find nothing in a recipe with no references", () => {
     expect(templateNames({ steps: [{ browser: [{ click: "Go" }] }], start: "/" })).toEqual([]);
   });

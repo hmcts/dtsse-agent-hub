@@ -1,5 +1,5 @@
 -- Scenarios: groups of user stories (such as an epic) a project's reviewers work through on a link's prototype, each
--- with a declarative recipe that sets its case up and the path to start on.
+-- with a declarative recipe that sets its case up which also names the path to start on.
 CREATE TABLE "feedback_scenario_group" (
   "id"         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   "project_id" UUID        NOT NULL REFERENCES "feedback_project" ("id") ON DELETE CASCADE,
@@ -21,7 +21,6 @@ CREATE TABLE "feedback_scenario" (
   "background"          TEXT        NOT NULL DEFAULT '',
   "acceptance_criteria" JSONB       NOT NULL,
   "recipe"              JSONB       NOT NULL,
-  "start_path"          TEXT        NOT NULL,
   "position"            INTEGER     NOT NULL,
   "last_run_status"     TEXT,
   "last_run_at"         TIMESTAMPTZ,

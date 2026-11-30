@@ -224,7 +224,6 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
   const [title, setTitle] = useState(scenario.title);
   const [story, setStory] = useState(scenario.story);
   const [background, setBackground] = useState(scenario.background);
-  const [startPath, setStartPath] = useState(scenario.startPath);
   const [recipe, setRecipe] = useState(JSON.stringify(scenario.recipe, null, 2));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -232,7 +231,7 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
   async function save(): Promise<void> {
     setBusy(true);
     setError(null);
-    const result = await call(() => actions.update({ scenarioId: scenario.id, patch: { title, story, background, startPath, recipe } }));
+    const result = await call(() => actions.update({ scenarioId: scenario.id, patch: { title, story, background, recipe } }));
     setBusy(false);
     if (result.ok) {
       onSaved();
@@ -261,10 +260,6 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-background`}>
         Background
         <textarea id={`${ids}-background`} value={background} rows={3} onChange={(event) => setBackground(event.target.value)} className={FIELD} />
-      </label>
-      <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-start`}>
-        Start path
-        <input id={`${ids}-start`} value={startPath} onChange={(event) => setStartPath(event.target.value)} className={FIELD} />
       </label>
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-recipe`}>
         Recipe (JSON)

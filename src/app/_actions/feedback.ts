@@ -348,9 +348,9 @@ export async function importFeedbackScenarios(input: { projectId: unknown; json:
     }
     const viewer = await requireViewer();
     const body = parseLines(scenarioImportBody, jsonText(input.json, "import"));
-    const groups = await replaceScenarios(prisma, viewer.oid, text(input.projectId), body);
+    const counts = await replaceScenarios(prisma, viewer.oid, text(input.projectId), body);
     revalidatePath(PAGES, "layout");
-    return { ok: true, groups: groups.length, scenarios: groups.reduce((total, group) => total + group.scenarios.length, 0) };
+    return { ok: true, ...counts };
   });
 }
 
