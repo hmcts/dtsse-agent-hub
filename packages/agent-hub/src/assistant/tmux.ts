@@ -104,15 +104,23 @@ export const canRunProgram: ProgramCheck = (program, { cwd, env }) => {
 };
 
 const runTmux: TmuxExec = (args, { env, input }) => {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    let stdinError: Error | undefined;
     const child = execFile("tmux", args, { env, timeout: TMUX_TIMEOUT_MS }, (err, stdout, stderr) => {
       // `code` is the exit status for a command that ran and a string like ENOENT for one that could not.
       const status = (err as (Error & { code?: number | string }) | null)?.code;
       const code = err ? (typeof status === "number" ? status : 1) : 0;
+      // A write that failed under a tmux that exited 0 means it ran on truncated input; a non-zero exit already
+      // says what went wrong, so the broken pipe behind it is not reported twice.
+      if (code === 0 && stdinError) {
+        reject(stdinError);
+        return;
+      }
       resolve({ code, stdout: String(stdout), stderr: String(stderr || err?.message || "") });
     });
-    // A tmux that exits before reading its input closes the pipe; the exit status already says what happened.
-    child.stdin?.on("error", () => {});
+    child.stdin?.on("error", (e) => {
+      stdinError = e;
+    });
     child.stdin?.end(input);
   });
 };
@@ -137,7 +145,20 @@ export type Tmux = {
 export type CreateTmuxOptions = {
   env?: NodeJS.ProcessEnv;
   exec?: TmuxExec;
+  sleep?: (ms: number) => Promise<void>;
 };
+
+const PASTE_SETTLE_BASE_MS = 150;
+const PASTE_SETTLE_PER_10KB_MS = 50;
+const PASTE_SETTLE_MAX_MS = 2000;
+
+/** How long Claude Code is given to finish reading a bracketed paste before Enter: longer for a bigger paste. */
+export function pasteSettleMs(text: string): number {
+  const bytes = Buffer.byteLength(text);
+  return Math.min(PASTE_SETTLE_MAX_MS, PASTE_SETTLE_BASE_MS + Math.ceil((bytes * PASTE_SETTLE_PER_10KB_MS) / 10240));
+}
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** A tmux command's refusal, as the error every caller logs: its exit code and what it said. */
 function refusal(command: string, r: TmuxResult): Error {
@@ -146,8 +167,8 @@ function refusal(command: string, r: TmuxResult): Error {
   return new Error(`tmux ${command} exited ${r.code}${detail}`);
 }
 
-export function createTmux({ env = process.env, exec = runTmux }: CreateTmuxOptions = {}): Tmux {
-  const tmux = (args: string[], input?: string) => exec(args, input === undefined ? { env } : { env, input });
+export function createTmux({ env = process.env, exec = runTmux, sleep = realSleep }: CreateTmuxOptions = {}): Tmux {
+  const tmux = (args: string[], input?: string) => exec(args, { env, input });
   return {
     // No tmux server, which is what no sessions looks like, is not an error.
     async list() {
@@ -192,6 +213,7 @@ export function createTmux({ env = process.env, exec = runTmux }: CreateTmuxOpti
       if (pasted.code !== 0) {
         throw refusal("paste-buffer", pasted);
       }
+      await sleep(pasteSettleMs(text));
       await this.sendKeys(name, "Enter");
     },
     async kill(name) {

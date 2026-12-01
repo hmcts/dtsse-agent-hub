@@ -267,7 +267,7 @@ describe("createTmux", () => {
     const { args, inputs, exec } = recorder();
 
     // Act
-    await createTmux({ exec }).paste("c-1", "line one\nline two");
+    await createTmux({ exec, sleep: async () => {} }).paste("c-1", "line one\nline two");
 
     // Assert
     expect(inputs).toEqual(["line one\nline two", undefined, undefined]);
@@ -284,11 +284,60 @@ describe("createTmux", () => {
     const text = "\u201cquote\u201d \u2013 \u{1F600}\n".repeat(2000);
 
     // Act
-    await createTmux({ exec }).paste("c-1", text);
+    await createTmux({ exec, sleep: async () => {} }).paste("c-1", text);
 
     // Assert
     expect(inputs[0]).toBe(text);
     expect(args.flat().every((a) => a.length < 100)).toBe(true);
+  });
+
+  it("should deliver a multi-byte prompt over 16 KiB to the real tmux's stdin intact when pasting it", async () => {
+    // Arrange
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-tmux-stdin-"));
+    const captured = path.join(dir, "stdin.txt");
+    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nif [ "$1" = "load-buffer" ]; then cat > '${captured}'; fi\nexit 0\n`, { mode: 0o755 });
+    const text = "\u201cquote\u201d \u2013 \u{1F600}\n".repeat(2000);
+
+    try {
+      // Act
+      await createTmux({ env: { PATH: `${dir}:/usr/bin:/bin` }, sleep: async () => {} }).paste("c-1", text);
+
+      // Assert
+      const written = fs.readFileSync(captured);
+      expect(written.length).toBeGreaterThan(16384);
+      expect(written.toString("utf8")).toBe(text);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should wait longer before Enter for a bigger paste, up to a cap, when pasting", async () => {
+    // Arrange
+    const waits: number[] = [];
+    const tmux = createTmux({ exec: recorder().exec, sleep: async (ms) => void waits.push(ms) });
+
+    // Act
+    await tmux.paste("c-1", "hi");
+    await tmux.paste("c-1", "x".repeat(10240));
+    await tmux.paste("c-1", "x".repeat(10 * 1024 * 1024));
+
+    // Assert
+    expect(waits).toEqual([151, 200, 2000]);
+  });
+
+  it("should press Enter only after the wait when pasting", async () => {
+    // Arrange
+    const events: string[] = [];
+    const exec: TmuxExec = async (a) => {
+      events.push(a[0] ?? "");
+      return { code: 0, stdout: "", stderr: "" };
+    };
+
+    // Act
+    await createTmux({ exec, sleep: async () => void events.push("sleep") }).paste("c-1", "hi");
+
+    // Assert
+    expect(events).toEqual(["load-buffer", "paste-buffer", "sleep", "send-keys"]);
   });
 
   it("should name the failing tmux step, and press nothing, when the buffer cannot be set or pasted", async () => {
