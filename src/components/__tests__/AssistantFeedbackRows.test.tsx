@@ -282,6 +282,19 @@ describe("a feedback project's menu", () => {
     expect(within(dialog).queryByRole("list", { name: "Team" })).toBeNull();
   });
 
+  it("should render the share dialog inside the element the theme's colours are declared on", async () => {
+    const root = document.createElement("div");
+    root.className = "asst-theme";
+    document.body.append(root);
+    render(shell([project({ archivable: true })]), { container: root });
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+
+    expect(root.contains(screen.getByRole("dialog", { name: "Share Claim journey" }))).toBe(true);
+    root.remove();
+  });
+
   it("should save the team's oids through setMembers from the share dialog", async () => {
     const setFeedbackMembers = vi.fn(async () => ({ ok: true as const, members: [] }));
     const feedbackTeam = vi.fn(async () => ({
