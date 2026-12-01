@@ -1,4 +1,4 @@
-// The tmux wrapper: the argv each call builds, and the real `execFile` path against a fake tmux on PATH.
+// The tmux wrapper: the argv each call builds, and the real `execFile` path against a fake tmux given by path.
 //
 // The workspace suite tested none of this — `assistant.test.mjs` only ever used a fake tmux — so these are new,
 // and the fake tmux below is the one the supervisor's own tests drive through `createAssistantSupervisor`.
@@ -8,11 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { canRunProgram, claudeCommand, commandProgram, createTmux, PROMPT_FILE, type TmuxExec, type TmuxResult, tmuxName } from "./tmux.ts";
+import { canRunProgram, claudeCommand, commandProgram, createTmux, PROMPT_FILE, TMUX_BINARY, type TmuxExec, type TmuxResult, tmuxName } from "./tmux.ts";
 
 let binDir: string;
 
-// A `tmux` on PATH that prints its arguments and exits 7 for any call naming the session "fail".
+// A `tmux` that prints its arguments and exits 7 for any call naming the session "fail".
 beforeAll(() => {
   binDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-tmux-"));
   fs.writeFileSync(
@@ -37,13 +37,15 @@ afterAll(() => {
   fs.rmSync(binDir, { recursive: true, force: true });
 });
 
-function recorder(result: Partial<TmuxResult> = {}): { args: string[][]; exec: TmuxExec } {
+function recorder(result: Partial<TmuxResult> = {}): { args: string[][]; inputs: (string | undefined)[]; exec: TmuxExec } {
   const args: string[][] = [];
-  const exec: TmuxExec = async (a) => {
+  const inputs: (string | undefined)[] = [];
+  const exec: TmuxExec = async (a, opts) => {
     args.push(a);
+    inputs.push(opts.input);
     return { code: 0, stdout: "", stderr: "", ...result };
   };
-  return { args, exec };
+  return { args, inputs, exec };
 }
 
 describe("tmuxName", () => {
@@ -217,6 +219,10 @@ describe("canRunProgram", () => {
 });
 
 describe("createTmux", () => {
+  it("should default to the absolute path the pod image installs tmux at", () => {
+    expect(TMUX_BINARY).toBe("/usr/bin/tmux");
+  });
+
   it("should pass the name, size, working directory and environment when it starts a session", async () => {
     // Arrange
     const { args, exec } = recorder();
@@ -262,17 +268,80 @@ describe("createTmux", () => {
 
   it("should paste a multi-line prompt as one bracketed paste with its line breaks kept, then press Enter, when asked to type it", async () => {
     // Arrange
-    const { args, exec } = recorder();
+    const { args, inputs, exec } = recorder();
 
     // Act
-    await createTmux({ exec }).paste("c-1", "line one\nline two");
+    await createTmux({ exec, sleep: async () => {} }).paste("c-1", "line one\nline two");
 
     // Assert
+    expect(inputs).toEqual(["line one\nline two", undefined, undefined]);
     expect(args).toEqual([
-      ["set-buffer", "-b", "ah-c-1", "--", "line one\nline two"],
+      ["load-buffer", "-b", "ah-c-1", "-"],
       ["paste-buffer", "-p", "-r", "-d", "-b", "ah-c-1", "-t", "c-1"],
       ["send-keys", "-t", "c-1", "Enter"]
     ]);
+  });
+
+  it("should keep a prompt over tmux's 16 KiB command limit out of argv when pasting it", async () => {
+    // Arrange
+    const { args, inputs, exec } = recorder();
+    const text = "\u201cquote\u201d \u2013 \u{1F600}\n".repeat(2000);
+
+    // Act
+    await createTmux({ exec, sleep: async () => {} }).paste("c-1", text);
+
+    // Assert
+    expect(inputs[0]).toBe(text);
+    expect(args.flat().every((a) => a.length < 100)).toBe(true);
+  });
+
+  it("should deliver a multi-byte prompt over 16 KiB to the real tmux's stdin intact when pasting it", async () => {
+    // Arrange
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-tmux-stdin-"));
+    const captured = path.join(dir, "stdin.txt");
+    fs.writeFileSync(path.join(dir, "tmux"), `#!/bin/sh\nif [ "$1" = "load-buffer" ]; then cat > '${captured}'; fi\nexit 0\n`, { mode: 0o755 });
+    const text = "\u201cquote\u201d \u2013 \u{1F600}\n".repeat(2000);
+
+    try {
+      // Act
+      await createTmux({ binary: path.join(dir, "tmux"), sleep: async () => {} }).paste("c-1", text);
+
+      // Assert
+      const written = fs.readFileSync(captured);
+      expect(written.length).toBeGreaterThan(16384);
+      expect(written.toString("utf8")).toBe(text);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should wait longer before Enter for a bigger paste, up to a cap, when pasting", async () => {
+    // Arrange
+    const waits: number[] = [];
+    const tmux = createTmux({ exec: recorder().exec, sleep: async (ms) => void waits.push(ms) });
+
+    // Act
+    await tmux.paste("c-1", "hi");
+    await tmux.paste("c-1", "x".repeat(10240));
+    await tmux.paste("c-1", "x".repeat(10 * 1024 * 1024));
+
+    // Assert
+    expect(waits).toEqual([151, 200, 2000]);
+  });
+
+  it("should press Enter only after the wait when pasting", async () => {
+    // Arrange
+    const events: string[] = [];
+    const exec: TmuxExec = async (a) => {
+      events.push(a[0] ?? "");
+      return { code: 0, stdout: "", stderr: "" };
+    };
+
+    // Act
+    await createTmux({ exec, sleep: async () => void events.push("sleep") }).paste("c-1", "hi");
+
+    // Assert
+    expect(events).toEqual(["load-buffer", "paste-buffer", "sleep", "send-keys"]);
   });
 
   it("should name the failing tmux step, and press nothing, when the buffer cannot be set or pasted", async () => {
@@ -280,7 +349,7 @@ describe("createTmux", () => {
     const { exec } = recorder({ code: 1, stderr: "no server\n" });
 
     // Act & Assert
-    await expect(createTmux({ exec }).paste("c-1", "hi")).rejects.toThrow("tmux set-buffer exited 1: no server");
+    await expect(createTmux({ exec }).paste("c-1", "hi")).rejects.toThrow("tmux load-buffer exited 1: no server");
   });
 
   it("should name paste-buffer and press nothing when the buffer is set but cannot be pasted", async () => {
@@ -293,7 +362,7 @@ describe("createTmux", () => {
 
     // Act & Assert
     await expect(createTmux({ exec }).paste("c-1", "hi")).rejects.toThrow("tmux paste-buffer exited 1: can't find pane");
-    expect(args.map((a) => a[0])).toEqual(["set-buffer", "paste-buffer"]);
+    expect(args.map((a) => a[0])).toEqual(["load-buffer", "paste-buffer"]);
   });
 
   // The supervisor logs a refused `send-keys`, and that log is only honest if this throws: keys are how a session is
@@ -309,7 +378,7 @@ describe("createTmux", () => {
 
   it("should report the exit code and stderr of the real tmux when send-keys fails", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: binDir } });
+    const tmux = createTmux({ binary: path.join(binDir, "tmux") });
 
     // Act & Assert
     await expect(tmux.sendKeys("fail", "Escape")).rejects.toThrow("tmux send-keys exited 7: no server running");
@@ -317,7 +386,7 @@ describe("createTmux", () => {
 
   it("should list the trimmed session names and say a session exists when tmux answers 0", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: binDir } });
+    const tmux = createTmux({ binary: path.join(binDir, "tmux") });
 
     // Act
     const names = await tmux.list();
@@ -339,15 +408,15 @@ describe("createTmux", () => {
 
   it("should report the exit code and stderr of the real tmux when it fails", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: binDir } });
+    const tmux = createTmux({ binary: path.join(binDir, "tmux") });
 
     // Act & Assert
     await expect(tmux.start({ name: "fail", cwd: "/w", command: "x" })).rejects.toThrow("tmux new-session exited 7: no server running");
   });
 
-  it("should report a code of 1 when tmux is not on PATH at all", async () => {
+  it("should report a code of 1 when the tmux binary does not exist", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: path.join(binDir, "empty") } });
+    const tmux = createTmux({ binary: path.join(binDir, "empty", "tmux") });
 
     // Act & Assert
     expect(await tmux.list()).toEqual([]);

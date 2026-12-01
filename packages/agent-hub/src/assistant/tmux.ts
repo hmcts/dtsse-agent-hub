@@ -17,13 +17,17 @@ export const PROMPT_FILE = fileURLToPath(new URL("../../virtual-agent/assistant-
 
 const TMUX_TIMEOUT_MS = 10000;
 
+/** Where the pod image's apt package puts tmux. Run by this path so no PATH lookup decides which binary starts. */
+export const TMUX_BINARY = "/usr/bin/tmux";
+
 export type TmuxResult = {
   code: number;
   stdout: string;
   stderr: string;
 };
 
-export type TmuxExec = (args: string[], opts: { env: NodeJS.ProcessEnv }) => Promise<TmuxResult>;
+/** `input`, when given, is written to the command's stdin, which is then closed. */
+export type TmuxExec = (args: string[], opts: { env: NodeJS.ProcessEnv; input?: string }) => Promise<TmuxResult>;
 
 /** The tmux session a conversation's Claude runs in. */
 export function tmuxName(conversationId: string): string {
@@ -102,16 +106,31 @@ export const canRunProgram: ProgramCheck = (program, { cwd, env }) => {
   return search.split(path.delimiter).some((dir) => executableFile(path.resolve(cwd, dir === "" ? "." : dir, program)));
 };
 
-function runTmux(args: string[], { env }: { env: NodeJS.ProcessEnv }): Promise<TmuxResult> {
-  return new Promise((resolve) => {
-    execFile("tmux", args, { env, timeout: TMUX_TIMEOUT_MS }, (err, stdout, stderr) => {
+function tmuxRunner(binary: string): TmuxExec {
+  return (args, { env, input }) => runTmux(binary, args, { env, input });
+}
+
+const runTmux = (binary: string, args: string[], { env, input }: { env: NodeJS.ProcessEnv; input?: string }): Promise<TmuxResult> => {
+  return new Promise((resolve, reject) => {
+    let stdinError: Error | undefined;
+    const child = execFile(binary, args, { env, timeout: TMUX_TIMEOUT_MS }, (err, stdout, stderr) => {
       // `code` is the exit status for a command that ran and a string like ENOENT for one that could not.
       const status = (err as (Error & { code?: number | string }) | null)?.code;
       const code = err ? (typeof status === "number" ? status : 1) : 0;
+      // A write that failed under a tmux that exited 0 means it ran on truncated input; a non-zero exit already
+      // says what went wrong, so the broken pipe behind it is not reported twice.
+      if (code === 0 && stdinError) {
+        reject(stdinError);
+        return;
+      }
       resolve({ code, stdout: String(stdout), stderr: String(stderr || err?.message || "") });
     });
+    child.stdin?.on("error", (e) => {
+      stdinError = e;
+    });
+    child.stdin?.end(input);
   });
-}
+};
 
 export type StartSessionOptions = {
   name: string;
@@ -132,8 +151,23 @@ export type Tmux = {
 
 export type CreateTmuxOptions = {
   env?: NodeJS.ProcessEnv;
+  /** The tmux executable, an absolute path; ignored when `exec` is given. */
+  binary?: string;
   exec?: TmuxExec;
+  sleep?: (ms: number) => Promise<void>;
 };
+
+const PASTE_SETTLE_BASE_MS = 150;
+const PASTE_SETTLE_PER_10KB_MS = 50;
+const PASTE_SETTLE_MAX_MS = 2000;
+
+/** How long Claude Code is given to finish reading a bracketed paste before Enter: longer for a bigger paste. */
+export function pasteSettleMs(text: string): number {
+  const bytes = Buffer.byteLength(text);
+  return Math.min(PASTE_SETTLE_MAX_MS, PASTE_SETTLE_BASE_MS + Math.ceil((bytes * PASTE_SETTLE_PER_10KB_MS) / 10240));
+}
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** A tmux command's refusal, as the error every caller logs: its exit code and what it said. */
 function refusal(command: string, r: TmuxResult): Error {
@@ -142,8 +176,8 @@ function refusal(command: string, r: TmuxResult): Error {
   return new Error(`tmux ${command} exited ${r.code}${detail}`);
 }
 
-export function createTmux({ env = process.env, exec = runTmux }: CreateTmuxOptions = {}): Tmux {
-  const tmux = (args: string[]) => exec(args, { env });
+export function createTmux({ env = process.env, binary = TMUX_BINARY, exec = tmuxRunner(binary), sleep = realSleep }: CreateTmuxOptions = {}): Tmux {
+  const tmux = (args: string[], input?: string) => exec(args, { env, input });
   return {
     // No tmux server, which is what no sessions looks like, is not an error.
     async list() {
@@ -178,15 +212,17 @@ export function createTmux({ env = process.env, exec = runTmux }: CreateTmuxOpti
     },
     async paste(name, text) {
       const buffer = `ah-${name}`;
-      const set = await tmux(["set-buffer", "-b", buffer, "--", text]);
-      if (set.code !== 0) {
-        throw refusal("set-buffer", set);
+      // The text goes in on stdin: tmux refuses a command over 16 KiB, which a long prompt in argv would exceed.
+      const loaded = await tmux(["load-buffer", "-b", buffer, "-"], text);
+      if (loaded.code !== 0) {
+        throw refusal("load-buffer", loaded);
       }
       // -p brackets the paste so newlines are text, not Enter; -r keeps them as LF; -d drops the buffer afterwards.
       const pasted = await tmux(["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", name]);
       if (pasted.code !== 0) {
         throw refusal("paste-buffer", pasted);
       }
+      await sleep(pasteSettleMs(text));
       await this.sendKeys(name, "Enter");
     },
     async kill(name) {
