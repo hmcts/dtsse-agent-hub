@@ -32,7 +32,7 @@ function actions(): Mocked {
     clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] }),
     generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9" }),
     addEpic: vi.fn().mockResolvedValue({ ok: true, id: "g2", imported: null }),
-    importStories: vi.fn().mockResolvedValue({ ok: true, added: 3, skipped: 1, left: 0, truncated: false }),
+    importStories: vi.fn().mockResolvedValue({ ok: true, added: 2, updated: 12, skipped: 1, left: 0, truncated: false }),
     renameEpic: vi.fn().mockResolvedValue({ ok: true }),
     removeEpic: vi.fn().mockResolvedValue({ ok: true }),
     moveEpic: vi.fn().mockResolvedValue({ ok: true }),
@@ -362,7 +362,7 @@ describe("ScenariosView epics and stories", () => {
 
   it("should offer to import stories only once a Jira link or key is given, ticked by default, and say how many came in", async () => {
     const a = actions();
-    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 4, skipped: 0, truncated: true } });
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 4, updated: 0, skipped: 0, truncated: true } });
     render(<ScenariosView data={data(false, false)} actions={a} />);
 
     expect(screen.queryByLabelText("Import its user stories as scenarios")).toBeNull();
@@ -374,7 +374,7 @@ describe("ScenariosView epics and stories", () => {
     await waitFor(() =>
       expect(a.addEpic).toHaveBeenCalledWith({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-7", importStories: true })
     );
-    expect((await screen.findByRole("status")).textContent).toContain("Imported 4 stories from Jira.");
+    expect((await screen.findByRole("status")).textContent).toContain("Added 4 stories from Jira.");
     expect(screen.getByRole("status").textContent).toContain("more stories than could be read at once");
   });
 
@@ -410,14 +410,14 @@ describe("ScenariosView epics and stories", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it("should import an epic's stories again and say how many were new", async () => {
+  it("should import an epic's stories again and say how many were updated, added and in another epic", async () => {
     const a = actions();
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
 
     await waitFor(() => expect(a.importStories).toHaveBeenCalledWith({ groupId: "g1" }));
-    expect((await screen.findByRole("status")).textContent).toBe("Imported 3 stories from Jira. 1 story already here were left as they were.");
+    expect((await screen.findByRole("status")).textContent).toBe("Updated 12 stories and added 2 from Jira; 1 was already in another epic.");
   });
 
   it("should offer the Jira import only for an epic with a key", () => {
@@ -439,14 +439,63 @@ describe("ScenariosView epics and stories", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
   });
 
+  it("should say nothing changed when an import finds every story as it was", async () => {
+    const a = actions();
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 0, truncated: false });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("Nothing changed in Jira.");
+  });
+
   it("should say how many stories did not fit when an import leaves some out", async () => {
     const a = actions();
-    a.importStories.mockResolvedValueOnce({ ok: true, added: 100, skipped: 0, left: 5, truncated: false });
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 100, updated: 0, skipped: 0, left: 5, truncated: false });
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
 
     expect((await screen.findByRole("status")).textContent).toContain("5 stories did not fit in the epic or the project");
+  });
+
+  it("should not say nothing changed when an import only leaves stories out", async () => {
+    const a = actions();
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 5, truncated: false });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "No stories were updated or added. 5 stories did not fit in the epic or the project; make room, then import again."
+    );
+  });
+
+  it("should not say nothing changed when the epic was read only in part", async () => {
+    const a = actions();
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 0, truncated: true });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "No stories were updated or added. The epic has more stories than could be read at once; import again for the rest."
+    );
+  });
+
+  it("should say no stories were found when a new epic imports none, and when they are all in other epics", async () => {
+    const a = actions();
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 0, updated: 0, skipped: 0, left: 0, truncated: false } });
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g3", imported: { added: 0, updated: 0, skipped: 3, left: 0, truncated: false } });
+    render(<ScenariosView data={data(false, false)} actions={a} />);
+    fireEvent.change(screen.getByLabelText("Jira epic link or key"), { target: { value: "HDPI-7" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Epic added. No stories were found in Jira."));
+
+    fireEvent.change(screen.getByLabelText("Jira epic link or key"), { target: { value: "HDPI-8" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add epic" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Epic added. Its 3 stories are already in other epics."));
   });
 
   it("should offer no Assistant set-ups when every story has one, and show a refusal when it is refused", async () => {

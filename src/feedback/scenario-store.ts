@@ -314,13 +314,18 @@ export async function replaceScenarios(
 }
 
 const RECORD_NOT_FOUND = "P2025";
+const FOREIGN_KEY_VIOLATION = "P2003";
 
-/** Runs a write on a row that may have been deleted since it was looked up, answering that as not found with `gone`. */
-async function whileThere<T>(work: () => Promise<T>, gone: string): Promise<T> {
+/**
+ * Runs a write on a row that may have been deleted since it was looked up, answering that as not found with `gone`.
+ * A write that inserts children of the row reports its deletion as `extra` instead, a foreign key violation.
+ */
+async function whileThere<T>(work: () => Promise<T>, gone: string, extra: readonly string[] = []): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if ((error as { code?: string }).code === RECORD_NOT_FOUND) {
+    const code = (error as { code?: string }).code;
+    if (code === RECORD_NOT_FOUND || (code !== undefined && extra.includes(code))) {
       throw new HttpError(404, gone);
     }
     throw error;
@@ -553,12 +558,19 @@ async function insertStories(tx: Database, projectId: string, groupId: string, s
   const present = new Set(
     (await tx.feedbackScenario.findMany({ where: { group: { projectId }, jiraKey: { not: null } }, select: { jiraKey: true } })).map((row) => row.jiraKey)
   );
+  let elsewhere = 0;
   const fresh = stories.filter((story, index) => {
     if (story.jiraKey === undefined) {
       return true;
     }
-    const first = stories.findIndex((other) => other.jiraKey === story.jiraKey) === index;
-    return first && !present.has(story.jiraKey);
+    if (stories.findIndex((other) => other.jiraKey === story.jiraKey) !== index) {
+      return false;
+    }
+    if (present.has(story.jiraKey)) {
+      elsewhere += 1;
+      return false;
+    }
+    return true;
   });
   let take = fresh;
   if (fresh.length > 0) {
@@ -590,13 +602,13 @@ async function insertStories(tx: Database, projectId: string, groupId: string, s
       }))
     });
   }
-  return { added: take.length, skipped: stories.length - fresh.length, left: fresh.length - take.length };
+  return { added: take.length, skipped: elsewhere, left: fresh.length - take.length };
 }
 
 /**
  * Adds stories to the end of an epic, each on the project's first live link unless it names another. A story whose
- * Jira key the project already has is left as it is and counted as skipped, so importing an epic's stories again adds
- * only the new ones. With `partial` the stories that fit are added and the rest counted as `left`; without it, all or
+ * Jira key the project already has is left as it is and counted as skipped; a key repeated within `stories` is added
+ * once and not counted. With `partial` the stories that fit are added and the rest counted as `left`; without it, all or
  * none: a limit reached refuses the lot.
  */
 export async function addScenarios(
@@ -618,5 +630,79 @@ export async function addScenarios(
         return counts;
       }),
     NO_GROUP
+  );
+}
+
+export interface StoryRefresh extends StoryCounts {
+  /** Stories already in the epic whose title, text or criteria Jira had changed. */
+  updated: number;
+}
+
+const sameCriteria = (stored: unknown, incoming: readonly AcceptanceCriterion[]): boolean =>
+  JSON.stringify((stored as AcceptanceCriterion[]).map(({ title, gherkin }) => [title, gherkin])) ===
+  JSON.stringify(incoming.map(({ title, gherkin }) => [title, gherkin]));
+
+/**
+ * Brings an epic in line with its Jira stories in one transaction: a story whose key is already in the epic has its
+ * title, text and criteria rewritten when they differ (its recipe, background, link and position stay, and its last
+ * run is cleared when the text or criteria changed), a key in another epic of the project is skipped, and new keys are
+ * added as `addScenarios` with `partial` does. Only stories with a Jira key are taken, since it reads Jira; stories
+ * the epic has that Jira no longer lists are left alone.
+ */
+export async function refreshScenarios(prisma: PrismaClient, viewerOid: string, groupId: string, stories: readonly NewStory[]): Promise<StoryRefresh> {
+  const { projectId } = await editableGroup(prisma, viewerOid, groupId);
+  return await whileThere(
+    () =>
+      prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM feedback_project WHERE id = ${projectId}::uuid FOR UPDATE`;
+        const rows = await tx.feedbackScenario.findMany({
+          where: { group: { projectId }, jiraKey: { not: null } },
+          select: { id: true, groupId: true, jiraKey: true, title: true, story: true, acceptanceCriteria: true }
+        });
+        const byKey = new Map(rows.map((row) => [row.jiraKey, row]));
+        const seen = new Set<string>();
+        const fresh: NewStory[] = [];
+        const changed: { id: string; story: NewStory; retest: boolean }[] = [];
+        let elsewhere = 0;
+        for (const story of stories) {
+          if (story.jiraKey === undefined || seen.has(story.jiraKey)) {
+            continue;
+          }
+          seen.add(story.jiraKey);
+          const row = byKey.get(story.jiraKey);
+          if (row === undefined) {
+            fresh.push(story);
+          } else if (row.groupId !== groupId) {
+            elsewhere += 1;
+          } else {
+            const retest = row.story !== story.story || !sameCriteria(row.acceptanceCriteria, story.acceptanceCriteria ?? []);
+            if (retest || row.title !== story.title) {
+              changed.push({ id: row.id, story, retest });
+            }
+          }
+        }
+        const now = new Date();
+        await Promise.all(
+          changed.map(({ id, story, retest }) =>
+            tx.feedbackScenario.update({
+              where: { id },
+              data: {
+                title: story.title,
+                story: story.story,
+                acceptanceCriteria: json(story.acceptanceCriteria ?? []),
+                updatedAt: now,
+                ...(retest ? { lastRunStatus: null, lastRunAt: null, lastRunError: null } : {})
+              }
+            })
+          )
+        );
+        const counts = await insertStories(tx, projectId, groupId, fresh, true);
+        if (counts.added > 0 || changed.length > 0) {
+          await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+        }
+        return { ...counts, skipped: elsewhere, updated: changed.length };
+      }),
+    NO_GROUP,
+    [FOREIGN_KEY_VIOLATION]
   );
 }

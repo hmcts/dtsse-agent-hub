@@ -356,7 +356,7 @@ export async function addFeedbackEpic(input: {
   });
 }
 
-/** Adds the stories of an epic that has a Jira key which the project does not have yet; it can be run again. */
+/** Refreshes the stories of an epic from Jira and adds the new ones; it can be run again. */
 export async function importFeedbackEpicStories(input: { groupId: unknown }): Promise<ActionResult<StoriesAdded>> {
   return await runAction<StoriesAdded>("import feedback epic stories", async () => {
     if (!feedbackEnabled()) {

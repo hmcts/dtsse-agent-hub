@@ -216,6 +216,7 @@ function Epic({
                 className={SECONDARY}
                 disabled={busy !== null}
                 aria-busy={busy === "import"}
+                title="Updates each story's title, description and criteria from Jira, replacing edits made here, and adds new stories."
                 onClick={() => void run("import", () => actions.importStories({ groupId: group.id }), importedText)}
               >
                 {busy === "import" ? "Importing…" : "Import stories from Jira"}
