@@ -24,7 +24,8 @@ export interface ScenarioFormActions {
 /** What importing an epic's stories came to, in a sentence for a status line. */
 export function importedText(counts: StoriesAdded): string {
   const added = plural(counts.added, "story", "stories");
-  let head = "Nothing changed in Jira";
+  const untouched = counts.skipped === 0 && counts.left === 0 && !counts.truncated;
+  let head = untouched ? "Nothing changed in Jira" : "No stories were updated or added";
   if (counts.updated > 0) {
     head = `Updated ${plural(counts.updated, "story", "stories")}${counts.added > 0 ? ` and added ${counts.added}` : ""} from Jira`;
   } else if (counts.added > 0) {
@@ -34,6 +35,16 @@ export function importedText(counts: StoriesAdded): string {
   const left = counts.left === 0 ? "" : ` ${plural(counts.left, "story", "stories")} did not fit in the epic or the project; make room, then import again.`;
   const cut = counts.truncated ? " The epic has more stories than could be read at once; import again for the rest." : "";
   return `${head}${skipped}.${left}${cut}`;
+}
+
+/** What importing into a newly created epic came to: it has nothing to update, so an empty import is said plainly. */
+function newEpicImportedText(counts: StoriesAdded): string {
+  if (counts.added === 0 && counts.updated === 0 && counts.left === 0 && !counts.truncated) {
+    return counts.skipped === 0
+      ? "No stories were found in Jira."
+      : `Its ${plural(counts.skipped, "story", "stories")} ${counts.skipped === 1 ? "is" : "are"} already in other epics.`;
+  }
+  return importedText(counts);
 }
 
 /** What an action came to, announced to a screen reader as a status when it worked and as an alert when it did not. */
@@ -79,7 +90,7 @@ export function AddEpicForm({ projectId, first, actions }: Readonly<{ projectId:
     }
     setTitle("");
     setJira("");
-    setMessage({ ok: true, text: result.imported === null ? "Epic added." : `Epic added. ${importedText(result.imported)}` });
+    setMessage({ ok: true, text: result.imported === null ? "Epic added." : `Epic added. ${newEpicImportedText(result.imported)}` });
     router.refresh();
   }
 

@@ -355,6 +355,31 @@ describe("importing without deleting", () => {
     });
   });
 
+  it("should clear the last run of a story whose text or criteria Jira changed, and keep it when only the title changed", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
+    await addScenarios(prisma, ALICE.oid, epic.id, [
+      { title: "A", jiraKey: "HDPI-2", story: "a", recipe: RECIPE },
+      { title: "B", jiraKey: "HDPI-3", story: "b", recipe: RECIPE, acceptanceCriteria: [{ title: "AC1", gherkin: "Given y" }] },
+      { title: "C", jiraKey: "HDPI-4", story: "c", recipe: RECIPE }
+    ]);
+    const ran = { lastRunStatus: "failed", lastRunAt: new Date("2026-01-01T00:00:00Z"), lastRunError: "boom" };
+    await prisma.feedbackScenario.updateMany({ where: { group: { id: epic.id } }, data: ran });
+
+    await refreshScenarios(prisma, ALICE.oid, epic.id, [
+      { title: "A", jiraKey: "HDPI-2", story: "a changed" },
+      { title: "B", jiraKey: "HDPI-3", story: "b", acceptanceCriteria: [{ title: "AC1", gherkin: "Given z" }] },
+      { title: "C renamed", jiraKey: "HDPI-4", story: "c" }
+    ]);
+
+    const rows = await prisma.feedbackScenario.findMany({ where: { groupId: epic.id }, orderBy: { position: "asc" } });
+    expect(rows.map((r) => [r.title, r.lastRunStatus, r.lastRunAt, r.lastRunError, r.recipe !== null])).toEqual([
+      ["A", null, null, null, true],
+      ["B", null, null, null, true],
+      ["C renamed", ran.lastRunStatus, ran.lastRunAt, ran.lastRunError, true]
+    ]);
+  });
+
   it("should fill in the recipe of a story that has none, matched by Jira key, and keep every other scenario and its place", async () => {
     const project = await setUp();
     const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
