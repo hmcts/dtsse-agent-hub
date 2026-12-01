@@ -18,6 +18,10 @@ const WELSH: Workflow = { href: "/assistant/welsh", label: "Welsh translations",
 const BULK_SCAN: Workflow = { href: "/assistant/bulk-scan", label: "Bulk Scan forms", hint: "Build a form's capture sheet, transformation sheet and code" };
 const NEW_FEEDBACK: Workflow = { href: "/assistant/feedback/new", label: "New feedback project", hint: "Share a prototype for comments and recorded feedback" };
 
+/** Where the viewer's Mentions list is, which is also the `activeId` its page passes, so the sidebar marks it open. */
+export const MENTIONS_PATH = "/assistant/feedback/mentions";
+const MENTIONS: Workflow = { href: MENTIONS_PATH, label: "Mentions", hint: "Feedback comments that named you, old and new" };
+
 /**
  * The sidebar's plus: the workflows a person can open beside their chats. Morning briefing is offered only to someone
  * who has connected Microsoft 365, which most of it reads, and whose pod's client claims `morning-briefing`
@@ -25,7 +29,8 @@ const NEW_FEEDBACK: Workflow = { href: "/assistant/feedback/new", label: "New fe
  * new-chat screen starts one, and opens it.
  * Bulk Scan forms is always offered: it runs in the hub, so nothing has to be ticked for it. Welsh translations is offered only to someone whose assistant has the plugin that runs it. Scheduled prompts are not
  * offered at all until they are built: a menu item opening a page that says "not available yet" is a dead end. A new feedback project is offered wherever prototype feedback is on; the projects themselves are in the
- * sidebar's list.
+ * sidebar's list. Mentions is offered to anyone a feedback comment has named: the sidebar shows its row only while one
+ * is new, so this is the way back to the ones already read.
  *
  * Dismissed by Escape or a click outside, in the same shape as the chat menu: closing from the keyboard puts focus
  * back on the trigger, while a click elsewhere leaves focus where the click put it.
@@ -34,8 +39,9 @@ export function WorkflowsMenu({
   welsh = false,
   briefing = false,
   feedback = false,
+  mentions = false,
   start
-}: Readonly<{ welsh?: boolean; briefing?: boolean; feedback?: boolean; start?: StartChatAction }>) {
+}: Readonly<{ welsh?: boolean; briefing?: boolean; feedback?: boolean; mentions?: boolean; start?: StartChatAction }>) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -45,7 +51,7 @@ export function WorkflowsMenu({
   // Which start the menu is waiting on. Closing it moves this on, so a start that answers after the person dismissed
   // the menu neither shows an error in a menu they closed nor takes them to a chat they have moved away from.
   const attempt = useRef(0);
-  const workflows = [...(welsh ? [WELSH] : []), BULK_SCAN, ...(feedback ? [NEW_FEEDBACK] : [])];
+  const workflows = [...(welsh ? [WELSH] : []), BULK_SCAN, ...(feedback ? [NEW_FEEDBACK] : []), ...(mentions ? [MENTIONS] : [])];
 
   const close = useCallback(() => {
     if (ref.current?.contains(document.activeElement)) {
