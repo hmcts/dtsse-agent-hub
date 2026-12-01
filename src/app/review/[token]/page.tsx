@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
+import { canSeeOtherFeedbackLinks } from "@/access/rules";
 import { HttpError } from "@/agent-api/http";
 import { THEME_COOKIE, themeOf } from "@/assistant/theme";
 import { reviewPath } from "@/components/feedback/dev/look";
@@ -48,11 +49,14 @@ export default async function ReviewPage({ params, searchParams }: Props) {
   const { token } = await params;
   const { viewer, opened } = await reviewable(token);
   const { link } = opened;
-  const frameSrc = await feedbackTicketUrl(viewer, token, reviewLanding(link.targetUrl, (await searchParams).path));
+  const [frameSrc, others] = await Promise.all([
+    feedbackTicketUrl(viewer, token, reviewLanding(link.targetUrl, (await searchParams).path)),
+    canSeeOtherFeedbackLinks(opened.access) ? otherLiveLinks(prisma, link) : []
+  ]);
   if (frameSrc === undefined) {
     notFound();
   }
-  const otherLinks = (await otherLiveLinks(prisma, link)).map((other) => ({ label: other.label, href: reviewPath(other.token) }));
+  const otherLinks = others.map((other) => ({ label: other.label, href: reviewPath(other.token) }));
   const theme = themeOf((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <div className="asst-theme flex min-h-0 flex-1 flex-col" data-theme={theme}>

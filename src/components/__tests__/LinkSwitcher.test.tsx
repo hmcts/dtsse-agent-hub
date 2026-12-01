@@ -13,16 +13,15 @@ const OTHERS = [
 ];
 
 describe("LinkSwitcher", () => {
-  it("should show the plain label with no arrow when the project has one link", () => {
-    render(<LinkSwitcher label="Version 1" others={[]} />);
+  it("should render nothing when the project has one link", () => {
+    const { container } = render(<LinkSwitcher others={[]} />);
 
-    expect(screen.getByText("Version 1")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(container.innerHTML).toBe("");
   });
 
   it("should open a menu of the other links, each in a new tab", () => {
-    render(<LinkSwitcher label="Version 1" others={OTHERS} />);
-    const trigger = screen.getByRole("button", { name: "Version 1" });
+    render(<LinkSwitcher others={OTHERS} />);
+    const trigger = screen.getByRole("button", { name: "Other links" });
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
@@ -39,9 +38,30 @@ describe("LinkSwitcher", () => {
     expect(document.activeElement).toBe(items[0]);
   });
 
+  it("should open on ArrowDown from the button and move focus with the arrow keys when open", () => {
+    render(<LinkSwitcher others={OTHERS} />);
+    const trigger = screen.getByRole("button", { name: "Other links" });
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const items = screen.getAllByRole("menuitem");
+    expect(document.activeElement).toBe(items[0]);
+
+    fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+  });
+
+  it("should close on Tab", () => {
+    render(<LinkSwitcher others={OTHERS} />);
+    fireEvent.click(screen.getByRole("button", { name: "Other links" }));
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab" });
+
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("should close on Escape and put focus back on the button", () => {
-    render(<LinkSwitcher label="Version 1" others={OTHERS} />);
-    const trigger = screen.getByRole("button", { name: "Version 1" });
+    render(<LinkSwitcher others={OTHERS} />);
+    const trigger = screen.getByRole("button", { name: "Other links" });
     fireEvent.click(trigger);
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -50,15 +70,23 @@ describe("LinkSwitcher", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("should close on an outside click and after choosing an item", () => {
-    render(<LinkSwitcher label="Version 1" others={OTHERS} />);
-    fireEvent.click(screen.getByRole("button", { name: "Version 1" }));
+  it("should close on an outside click", () => {
+    render(<LinkSwitcher others={OTHERS} />);
+    fireEvent.click(screen.getByRole("button", { name: "Other links" }));
 
     fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole("menu")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Version 1" }));
-    fireEvent.click(screen.getAllByRole("menuitem")[1]!);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("should close and put focus back on the button after choosing an item", () => {
+    render(<LinkSwitcher others={OTHERS} />);
+    const trigger = screen.getByRole("button", { name: "Other links" });
+    fireEvent.click(trigger);
+
+    fireEvent.click(screen.getAllByRole("menuitem")[1]!);
+
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

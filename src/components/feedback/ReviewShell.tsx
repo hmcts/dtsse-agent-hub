@@ -523,14 +523,17 @@ export function ReviewShell(props: ReviewShellProps) {
               <span className="sr-only xl:not-sr-only">Scenarios</span>
             </button>
           ) : null}
-          <h1 className="flex min-w-0 items-baseline gap-2 px-1 text-sm" title={`${projectName} – ${linkLabel}`}>
-            <span className="min-w-0 shrink truncate font-semibold">{projectName}</span>
-            <span aria-hidden="true" className="shrink-0 text-asst-faint">
-              /
-            </span>
-            <span className="sr-only"> – </span>
-            <LinkSwitcher label={linkLabel} others={otherLinks} />
-          </h1>
+          <div className="flex min-w-0 items-baseline gap-1 px-1 text-sm">
+            <h1 className="flex min-w-0 items-baseline gap-2" title={`${projectName} – ${linkLabel}`}>
+              <span className="min-w-0 shrink truncate font-semibold">{projectName}</span>
+              <span aria-hidden="true" className="shrink-0 text-asst-faint">
+                /
+              </span>
+              <span className="sr-only"> – </span>
+              <span className="min-w-0 truncate text-asst-muted">{linkLabel}</span>
+            </h1>
+            <LinkSwitcher others={otherLinks} />
+          </div>
         </div>
         <div className="col-span-2 col-start-1 row-start-2 flex items-center justify-center gap-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1">
           <button

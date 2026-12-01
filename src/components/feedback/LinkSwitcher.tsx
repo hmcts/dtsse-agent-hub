@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useDismiss } from "@/components/assistant/useDismiss";
+import { useMenuButton } from "@/components/assistant/useMenuButton";
 import { Icon } from "./shellLook";
 
 export interface LinkChoice {
@@ -10,51 +9,34 @@ export interface LinkChoice {
 }
 
 /**
- * The link's label in the review bar's title. With other live links in the project it becomes a menu of them, each
- * opening its own review page in a new tab; with none it is the plain label.
+ * The arrow after the link's label in the review bar's title: a menu of the project's other live links, each opening
+ * its own review page in a new tab. With no other links there is nothing to switch to, so it renders nothing.
  */
-export function LinkSwitcher({ label, others }: Readonly<{ label: string; others: LinkChoice[] }>) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-
-  const close = useCallback(() => {
-    if (ref.current?.contains(document.activeElement)) {
-      trigger.current?.focus();
-    }
-    setOpen(false);
-  }, []);
-
-  useDismiss(open, ref, close);
-
-  useEffect(() => {
-    if (open) {
-      menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    }
-  }, [open]);
-
+export function LinkSwitcher({ others }: Readonly<{ others: LinkChoice[] }>) {
+  const menu = useMenuButton();
   if (others.length === 0) {
-    return <span className="min-w-0 truncate text-asst-muted">{label}</span>;
+    return null;
   }
   return (
-    <span ref={ref} className="relative flex min-w-0">
+    <span ref={menu.container} className="relative flex shrink-0">
       <button
-        ref={trigger}
+        ref={menu.trigger}
         type="button"
+        aria-label="Other links"
         aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => (open ? close() : setOpen(true))}
-        className="flex min-w-0 items-center gap-1 rounded-md text-asst-muted hover:text-asst-text"
+        aria-expanded={menu.open}
+        onClick={menu.toggle}
+        onKeyDown={menu.onTriggerKeyDown}
+        className="flex items-center rounded-md text-asst-muted hover:text-asst-text"
       >
-        <span className="min-w-0 truncate">{label}</span>
         <Icon name="chevronDown" className="size-3.5" />
       </button>
-      {open ? (
+      {menu.open ? (
         <div
-          ref={menu}
+          ref={menu.menu}
           role="menu"
           aria-label="Other links"
+          onKeyDown={menu.onMenuKeyDown}
           className="absolute left-0 top-[calc(100%+6px)] z-30 flex w-60 flex-col gap-0.5 rounded-xl border border-asst-strong bg-asst-hover p-1.5 text-asst-text shadow-2xl"
         >
           {others.map((other) => (
@@ -64,8 +46,9 @@ export function LinkSwitcher({ label, others }: Readonly<{ label: string; others
               target="_blank"
               rel="noopener noreferrer"
               role="menuitem"
-              onClick={() => setOpen(false)}
-              className="truncate rounded-lg px-2.5 py-2 text-left text-sm hover:bg-asst-active"
+              tabIndex={-1}
+              onClick={menu.close}
+              className="truncate rounded-lg px-2.5 py-2 text-left text-sm hover:bg-asst-active focus:bg-asst-active focus:outline-hidden"
             >
               {other.label}
             </a>
