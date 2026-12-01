@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { MAX_SIGN_IN_ORIGINS } from "@/feedback/limits";
 import type { ProbeOutcome } from "@/feedback/probe";
 import type { RefineMode } from "@/feedback/refinement";
 import type { FeedbackLinkView, FeedbackPerson, FeedbackProjectView } from "@/feedback/store";
@@ -31,6 +32,7 @@ export interface ProjectActions {
   rotateLink: (input: Id & { linkId: unknown }) => Promise<ActionResult<{ link: FeedbackLinkView }>>;
   setMembers: (input: Id & { memberOids: unknown }) => Promise<ActionResult<{ members: FeedbackPerson[] }>>;
   updateSettings: (input: Id & { settings: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
+  setSignInOrigins: (input: Id & { origins: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView; merged: number }>>;
   archive: (input: Id) => Promise<ActionResult>;
   reply: (input: Id & { threadId: unknown; body: unknown }) => Promise<ActionResult<{ comment: FeedbackCommentView }>>;
   setStatus: (input: Id & { threadId: unknown; status: unknown }) => Promise<ActionResult<{ thread: FeedbackThreadView }>>;
@@ -517,6 +519,8 @@ function Settings({
         {archived ? null : <AddLink projectId={project.id} actions={actions} allowHttp={allowHttp} />}
       </section>
 
+      <SignInOrigins projectId={project.id} saved={project.signInOrigins} hubWide={data.hubSignInOrigins} disabled={archived} actions={actions} />
+
       {archived ? null : (
         <section aria-labelledby={`${ids}-archive`} className="flex flex-col gap-2">
           <h2 id={`${ids}-archive`} className="text-[15px] font-semibold">
@@ -532,6 +536,134 @@ function Settings({
       )}
       {confirming ? <ArchiveDialog name={project.name} busy={busy} onCancel={() => setConfirming(false)} onConfirm={() => void archive()} /> : null}
     </div>
+  );
+}
+
+/** The origins of `urls` as the host names a person knows them by, for the hint. */
+function hostsOf(urls: readonly string[]): string[] {
+  return urls.filter((url) => URL.canParse(url)).map((url) => new URL(url).host);
+}
+
+/** The row an error from the action names, `sign_in_origins.<row>: …`, and what it says. */
+function rowErrorOf(error: string): { row: number; text: string } | null {
+  const match = /^sign_in_origins\.(\d+): (.*)$/.exec(error);
+  return match === null ? null : { row: Number(match[1]), text: match[2] as string };
+}
+
+interface OriginRow {
+  id: number;
+  value: string;
+}
+
+function SignInOrigins({
+  projectId,
+  saved,
+  hubWide,
+  disabled,
+  actions
+}: Readonly<{ projectId: string; saved: string[]; hubWide: string[]; disabled: boolean; actions: ProjectActions }>) {
+  const router = useRouter();
+  const ids = useId();
+  const nextId = useRef(0);
+  const rowsOf = (values: readonly string[]): OriginRow[] => values.map((value) => ({ id: nextId.current++, value }));
+  const [rows, setRows] = useState(() => rowsOf(saved));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [rowError, setRowError] = useState<{ id: number; text: string } | null>(null);
+  const always = hostsOf(hubWide);
+  const locked = disabled || busy;
+
+  async function save(): Promise<void> {
+    setBusy(true);
+    setMessage(null);
+    setRowError(null);
+    const sent = rows.filter((row) => row.value.trim() !== "");
+    const result = await call(() => actions.setSignInOrigins({ projectId, origins: sent.map((row) => row.value.trim()) }));
+    setBusy(false);
+    if (result.ok) {
+      setRows(rowsOf(result.project.signInOrigins));
+      setMessage({ ok: true, text: result.merged > 0 ? `Saved; ${plural(result.merged, "repeated URL")} merged.` : "Sign-in URLs saved." });
+      router.refresh();
+      return;
+    }
+    const found = rowErrorOf(result.error);
+    // The action counts the rows it was sent, which are the non-blank ones.
+    const row = found === null ? undefined : sent[found.row];
+    if (found !== null && row !== undefined) {
+      setRowError({ id: row.id, text: found.text });
+    } else {
+      setMessage({ ok: false, text: result.error });
+    }
+  }
+
+  return (
+    <form
+      method="post"
+      aria-labelledby={`${ids}-title`}
+      className="flex max-w-xl flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <h2 id={`${ids}-title`} className="text-[15px] font-semibold">
+        Allowed sign-in URLs
+      </h2>
+      <p id={`${ids}-hint`} className="text-[13px] text-asst-body">
+        Sign-in services, such as an IDAM simulator, that this prototype's links and scenarios may use.
+        {always.length === 0 ? "" : ` Always allowed: ${always.join(", ")}.`}
+      </p>
+      <ul className="flex flex-col gap-2">
+        {rows.map((row, index) => (
+          <li key={row.id} className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <input
+                aria-label={`Sign-in URL ${index + 1}`}
+                aria-describedby={rowError?.id === row.id ? `${ids}-error-${row.id}` : `${ids}-hint`}
+                aria-invalid={rowError?.id === row.id}
+                type="url"
+                placeholder="https://"
+                value={row.value}
+                disabled={locked}
+                onChange={(event) => {
+                  setRowError((current) => (current?.id === row.id ? null : current));
+                  setRows(rows.map((other) => (other.id === row.id ? { ...other, value: event.target.value } : other)));
+                }}
+                className={`${FIELD} flex-1`}
+              />
+              <button
+                type="button"
+                className={SECONDARY}
+                disabled={locked}
+                aria-label={`Remove sign-in URL ${index + 1}`}
+                onClick={() => {
+                  setRowError((current) => (current?.id === row.id ? null : current));
+                  setRows(rows.filter((other) => other.id !== row.id));
+                }}
+              >
+                Remove
+              </button>
+            </div>
+            {rowError?.id === row.id ? (
+              <p id={`${ids}-error-${row.id}`} className="text-[13px] text-asst-error">
+                {rowError.text}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <button type="button" className={SECONDARY} disabled={locked || rows.length >= MAX_SIGN_IN_ORIGINS} onClick={() => setRows([...rows, ...rowsOf([""])])}>
+          Add a sign-in URL
+        </button>
+        <button type="submit" className={PRIMARY} disabled={locked}>
+          Save sign-in URLs
+        </button>
+      </div>
+      <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
+        {message?.text ?? ""}
+      </p>
+    </form>
   );
 }
 

@@ -492,6 +492,19 @@ describe("feedback links on the viewer", () => {
       expect(consumeScenarioRun).not.toHaveBeenCalled();
     });
 
+    it("should include the project's own sign-in service in the hops, after the hub-wide ones", async () => {
+      const read$ = read();
+      const own = { ...LINK, project: { ...LINK.project, signInOrigins: [OTHER] } };
+
+      const response = await serveViewer(
+        await browser(hopPath("idam.example")),
+        hopPath("idam.example"),
+        withFeedback({ readScenarioRun: read$, consumeScenarioRun: consume(), signInOrigins: [IDAM], findLink: async () => own })
+      );
+
+      expect(response.headers.get("location")).toBe(hopPath("other.example:8443"));
+    });
+
     it("should take the run at the last hop and send the reviewer to where the scenario starts", async () => {
       const readScenarioRun = read();
       const consumeScenarioRun = consume();
@@ -731,6 +744,23 @@ describe("feedback links on the viewer", () => {
       expect(response.headers.get("location")).toBe(
         `${SPREFIX}/o/authorize?redirect_uri=${encodeURIComponent("https://prototype.example/oauth2/callback")}&state=s`
       );
+    });
+
+    it("should serve a sign-in service only the link's project allows under that link's prefix, and no other link's", async () => {
+      const SIM = "https://idam-sim.example";
+      const fetchImpl = vi.fn<Fetch>(
+        async () => new Response("<html><head><title>Sign in</title></head></html>", { headers: [["content-type", "text/html"]] })
+      );
+      const own = { ...LINK, project: { ...LINK.project, signInOrigins: [SIM] } };
+      const path = `${FPREFIX}/_sign-in/idam-sim.example/login?client_id=c`;
+
+      const served = await serveViewer(await reviewing(path), path, withFeedback({ signInOrigins: [IDAM], findLink: async () => own }, { fetch: fetchImpl }));
+      expect(fetchImpl).toHaveBeenCalledWith(`${SIM}/login?client_id=c`, expect.anything());
+      expect(served.status).toBe(200);
+
+      const redirect = vi.fn<Fetch>(async () => new Response(null, { status: 302, headers: { location: `${SIM}/login?client_id=c` } }));
+      const unlisted = await serveViewer(await reviewing(`${FPREFIX}/start`), `${FPREFIX}/start`, withFeedback({ signInOrigins: [IDAM] }, { fetch: redirect }));
+      expect(unlisted.headers.get("location")).toBe(`${SIM}/login?client_id=c`);
     });
 
     it("should leave a redirect to a sign-in service alone when it is not one the viewer serves", async () => {

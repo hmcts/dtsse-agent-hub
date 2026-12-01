@@ -24,6 +24,7 @@ import {
   MAX_SCENARIOS_PER_PROJECT,
   MAX_SEGMENT_BYTES,
   MAX_SEGMENT_SEQ,
+  MAX_SIGN_IN_ORIGINS,
   MAX_TARGET_URL,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
@@ -117,6 +118,12 @@ export const feedbackSettingsBody = z
   .transform((body) => ({ name: body.name, maskInputs: body.mask_inputs, retentionDays: body.retention_days }));
 
 export type FeedbackSettingsInput = z.output<typeof feedbackSettingsBody>;
+
+export const feedbackSignInOriginsBody = z
+  .strictObject({
+    sign_in_origins: boundedArray(z.string().trim().min(1).max(MAX_TARGET_URL), MAX_SIGN_IN_ORIGINS, { message: `at most ${MAX_SIGN_IN_ORIGINS} sign-in URLs` })
+  })
+  .transform((body) => ({ signInOrigins: body.sign_in_origins }));
 
 const offsetMs = z.number().int().min(0).max(MAX_RECORDING_MS);
 

@@ -41,10 +41,12 @@ import {
   feedbackMembersBody,
   feedbackReplyBody,
   feedbackSettingsBody,
+  feedbackSignInOriginsBody,
   renameScenarioGroupBody,
   scenarioImportBody
 } from "@/feedback/schemas";
 import { feedbackEnabled } from "@/feedback/settings";
+import { checkSignInOrigins } from "@/feedback/sign-in-origins";
 import {
   addLink,
   archiveProject,
@@ -53,13 +55,16 @@ import {
   type FeedbackPerson,
   type FeedbackProjectView,
   getProject,
+  ownedLinkOrigins,
   revokeLink,
   rotateLink,
   setMembers,
+  setSignInOrigins,
   updateSettings
 } from "@/feedback/store";
 import { checkTargetUrl, publicAddresses } from "@/feedback/targets";
 import { type FeedbackCommentView, type FeedbackThreadView, listThreads, patchThread, replyToThread } from "@/feedback/thread-store";
+import { viewerSettings } from "@/port-viewer/settings";
 import { prisma } from "@/store/prisma";
 import { requireViewer } from "@/viewer/current";
 import { type ActionResult, runAction, text } from "@/web/action";
@@ -174,6 +179,39 @@ export async function updateFeedbackSettings(input: { projectId: unknown; settin
     const project = await updateSettings(prisma, viewer.oid, text(input.projectId), settings);
     revalidatePath(PAGES, "layout");
     return { ok: true, project };
+  });
+}
+
+/** Replaces the sign-in services, beyond the hub-wide ones, that the project's links and scenarios may use. */
+export async function setFeedbackSignInOrigins(input: {
+  projectId: unknown;
+  origins: unknown;
+}): Promise<ActionResult<{ project: FeedbackProjectView; merged: number }>> {
+  return await runAction<{ project: FeedbackProjectView; merged: number }>("set feedback sign-in origins", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const projectId = text(input.projectId);
+    const { signInOrigins } = parse(feedbackSignInOriginsBody, { sign_in_origins: input.origins });
+    const linkOrigins = await ownedLinkOrigins(prisma, viewer.oid, projectId);
+    const checked = checkSignInOrigins(signInOrigins, undefined, { settings: viewerSettings(), linkOrigins });
+    if (!checked.ok) {
+      throw new HttpError(400, checked.error);
+    }
+    const reachable = await Promise.all(checked.origins.map(async ({ hostname }) => (await publicAddresses(hostname)).length > 0));
+    const unreachable = checked.origins[reachable.indexOf(false)];
+    if (unreachable !== undefined) {
+      throw new HttpError(400, `sign_in_origins.${unreachable.index}: must be on the public internet`);
+    }
+    const project = await setSignInOrigins(
+      prisma,
+      viewer.oid,
+      projectId,
+      checked.origins.map(({ origin }) => origin)
+    );
+    revalidatePath(PAGES, "layout");
+    return { ok: true, project, merged: checked.merged };
   });
 }
 

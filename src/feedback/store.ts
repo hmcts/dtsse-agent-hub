@@ -26,7 +26,7 @@ export interface FoundFeedbackLink {
   label: string;
   prototypeVersion: string | null;
   revokedAt: Date | null;
-  project: { id: string; name: string; ownerOid: string; archivedAt: Date | null; maskInputs: boolean; retentionDays: number };
+  project: { id: string; name: string; ownerOid: string; archivedAt: Date | null; maskInputs: boolean; retentionDays: number; signInOrigins: string[] };
   memberOids: string[];
 }
 
@@ -54,6 +54,8 @@ export interface FeedbackProjectView {
   access: Exclude<FeedbackProjectAccess, "none">;
   maskInputs: boolean;
   retentionDays: number;
+  /** The project's own sign-in services, besides the hub-wide ones. */
+  signInOrigins: string[];
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -136,7 +138,16 @@ export async function findLink(db: Database, token: string): Promise<FoundFeedba
       prototypeVersion: true,
       revokedAt: true,
       project: {
-        select: { id: true, name: true, ownerOid: true, archivedAt: true, maskInputs: true, retentionDays: true, members: { select: { memberOid: true } } }
+        select: {
+          id: true,
+          name: true,
+          ownerOid: true,
+          archivedAt: true,
+          maskInputs: true,
+          retentionDays: true,
+          signInOrigins: true,
+          members: { select: { memberOid: true } }
+        }
       }
     }
   });
@@ -331,6 +342,7 @@ export async function getProject(db: Database, viewerOid: string, projectId: str
       name: true,
       maskInputs: true,
       retentionDays: true,
+      signInOrigins: true,
       archivedAt: true,
       createdAt: true,
       updatedAt: true,
@@ -346,6 +358,7 @@ export async function getProject(db: Database, viewerOid: string, projectId: str
     access,
     maskInputs: row.maskInputs,
     retentionDays: row.retentionDays,
+    signInOrigins: row.signInOrigins,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -451,6 +464,28 @@ export async function updateSettings(
   return await getProject(prisma, viewerOid, projectId);
 }
 
+/** The origins of the project's links, for the project's owner: the addresses a sign-in service must not be. */
+export async function ownedLinkOrigins(prisma: PrismaClient, viewerOid: string, projectId: string): Promise<string[]> {
+  await ownedProject(prisma, viewerOid, projectId);
+  const links = await prisma.feedbackLink.findMany({ where: { projectId }, select: { origin: true } });
+  return links.map(({ origin }) => origin);
+}
+
+/** Replaces the sign-in services, beyond the hub-wide ones, that the project's links and scenarios may use. */
+export async function setSignInOrigins(
+  prisma: PrismaClient,
+  viewerOid: string,
+  projectId: string,
+  signInOrigins: readonly string[],
+  now: Date = new Date()
+): Promise<FeedbackProjectView> {
+  await ownedProject(prisma, viewerOid, projectId);
+  await prisma.$transaction(async (tx) => {
+    await tx.feedbackProject.update({ where: { id: projectId }, data: { signInOrigins: [...signInOrigins], updatedAt: now } });
+    await announce(tx, projectId);
+  });
+  return await getProject(prisma, viewerOid, projectId);
+}
 /**
  * Archives the project: every link stops working at once, and the sweep deletes the project, its rows and its blobs
  * once it has been archived for `ARCHIVED_PROJECT_DAYS`.

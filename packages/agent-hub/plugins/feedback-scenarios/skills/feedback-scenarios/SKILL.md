@@ -114,8 +114,9 @@ A captured name cannot be a built-in or repeat a var.
 **Templates.** Any string may use `{{name}}`: a declared var, a value captured by an earlier step, or a built-in:
 - `{{uuid}}` and `{{now}}`: fresh at each use, so put one in a `var` to use it twice;
 - `{{target}}`: the link's origin;
-- `{{signIn:<host>}}`: the origin of a sign-in service the hub allows, by its host name, such as an IDAM simulator. The
-  first message lists the allowed ones. A service that is not listed cannot be called;
+- `{{signIn:<host[:port]>}}`: the origin of a sign-in service the hub allows, by its host and its port if it has one, such as an IDAM simulator. The
+  first message lists the allowed ones. A service that is not listed cannot be called: if the recipe needs one, ask the
+  project's owner to add its URL under the project's Settings, Allowed sign-in URLs, and do not try to work round it;
 - `{{secret:<name>}}`: a named secret of the project (a password, an API key). The first message lists the names. The
   value is only ever sent to the runner, never shown, and is replaced by `***` in any error.
 
@@ -199,7 +200,7 @@ prototype put in the address, which `start` then uses to land the reviewer part-
 
 After `put`, `test` every scenario. A failure message names the step and the action: fix the recipe, `put` again and
 `test` that scenario until it passes or you can say why it cannot. Then report, in plain language:
-- the stories you could not script, and why (a sign-in service the hub does not allow, data the recipe cannot create, a
+- the stories you could not script, and why (a sign-in service the hub does not allow, which the owner can add under Settings, Allowed sign-in URLs, data the recipe cannot create, a
   page the prototype does not have, a step that needs a person such as a one-time code);
 - the scenarios that still fail, with the failing step.
 

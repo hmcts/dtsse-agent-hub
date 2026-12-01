@@ -7,6 +7,7 @@ import { type FeedbackRecordingDetail, type FeedbackRecordingView, getRecording,
 import { type GenerationView, listGenerations } from "../feedback/scenario-generation-store.ts";
 import { listScenarioSecretNames } from "../feedback/scenario-run-store.ts";
 import { listScenarioGroups, type ScenarioGroupView } from "../feedback/scenario-store.ts";
+import { feedbackSignInOrigins } from "../feedback/settings.ts";
 import { type FeedbackProjectSummary, type FeedbackProjectView, getProject, listProjects, mentionablePeople } from "../feedback/store.ts";
 import { type FeedbackThreadView, listThreads } from "../feedback/thread-store.ts";
 import { prisma } from "../store/prisma.ts";
@@ -42,6 +43,8 @@ export interface FeedbackRecordingRow extends FeedbackRecordingView {
 
 export interface FeedbackProjectPageData {
   project: FeedbackProjectView;
+  /** `FEEDBACK_SIGN_IN_ORIGINS`, which every project may use besides its own. */
+  hubSignInOrigins: string[];
   threads: FeedbackThreadView[];
   recordings: FeedbackRecordingRow[];
   /** Who a reply may `@` name. */
@@ -80,6 +83,7 @@ export async function feedbackProjectPage(viewer: Identity, projectId: string): 
     }
     return {
       project,
+      hubSignInOrigins: feedbackSignInOrigins(),
       threads,
       people,
       recordings: recordings.map((recording) => ({ ...recording, pages: pages.get(recording.id) ?? [], comments: comments.get(recording.id) ?? 0 }))

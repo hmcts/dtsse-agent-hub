@@ -14,6 +14,8 @@ export const DEFAULT_RETENTION_DAYS = 90;
 export const MAX_LINKS_PER_PROJECT = 20;
 /** People on one project's team besides its owner. */
 export const MAX_MEMBERS = 50;
+/** Sign-in services one project allows besides the hub-wide ones. */
+export const MAX_SIGN_IN_ORIGINS = 10;
 
 /** The longest recording, which also bounds every offset into one. */
 export const MAX_RECORDING_MS = 2 * 60 * 60 * 1000;

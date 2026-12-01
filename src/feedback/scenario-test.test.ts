@@ -11,7 +11,7 @@ const RECIPE = {
   ],
   start: "/start"
 };
-const SCENARIO = { recipe: RECIPE, target: "https://claims.herokuapp.com", secrets: { PASSWORD: "p", TOKEN: "t", UNUSED: "u" } };
+const SCENARIO = { recipe: RECIPE, target: "https://claims.herokuapp.com", signInOrigins: [], secrets: { PASSWORD: "p", TOKEN: "t", UNUSED: "u" } };
 const ENV = { FEEDBACK_SIGN_IN_ORIGINS: "https://idam.platform.hmcts.net, http://bad.test, https://idam.platform.hmcts.net/path" };
 
 const reachable = () => Promise.resolve([{ address: "20.0.0.1", family: 4 }]);
@@ -22,9 +22,23 @@ function clock() {
 }
 
 describe("signInOrigins", () => {
-  it("should name each sign-in service by its host name, leaving out an address the hub would not use", () => {
+  it("should name each sign-in service by its host, leaving out an address the hub would not use", () => {
     expect(signInOrigins(ENV)).toEqual({ "idam.platform.hmcts.net": "https://idam.platform.hmcts.net" });
     expect(signInOrigins({})).toEqual({});
+  });
+
+  it("should name a service on a port by its host and port, so two ports are two services", () => {
+    expect(signInOrigins({ NODE_ENV: "development", FEEDBACK_ALLOW_PRIVATE_TARGETS: "true" }, ["http://localhost:5062", "http://localhost:5063"])).toEqual({
+      "localhost:5062": "http://localhost:5062",
+      "localhost:5063": "http://localhost:5063"
+    });
+  });
+
+  it("should add the project's own services to the hub-wide ones, each once", () => {
+    expect(signInOrigins(ENV, ["https://idam-sim.example.com", "https://idam.platform.hmcts.net"])).toEqual({
+      "idam.platform.hmcts.net": "https://idam.platform.hmcts.net",
+      "idam-sim.example.com": "https://idam-sim.example.com"
+    });
   });
 });
 
@@ -41,6 +55,23 @@ describe("testScenario", () => {
       signIn: { "idam.platform.hmcts.net": "https://idam.platform.hmcts.net" },
       secrets: { PASSWORD: "p", TOKEN: "t" }
     });
+  });
+
+  it("should send the runner a sign-in service only the project allows, when the recipe names it", async () => {
+    const run = vi.fn().mockResolvedValue({ status: "done", startPath: "/", cookies: [], signInCookies: {} } satisfies RunOutcome);
+    const recipe = { ...RECIPE, vars: { idam: "{{signIn:idam-sim.example.com}}" } };
+
+    await testScenario({ ...SCENARIO, recipe, signInOrigins: ["https://idam-sim.example.com"] }, { env: ENV, publicAddresses: reachable, run, now: clock() });
+
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ signIn: { "idam-sim.example.com": "https://idam-sim.example.com" } });
+  });
+
+  it("should not send a project's sign-in service the recipe does not name", async () => {
+    const run = vi.fn().mockResolvedValue({ status: "done", startPath: "/", cookies: [], signInCookies: {} } satisfies RunOutcome);
+
+    await testScenario({ ...SCENARIO, signInOrigins: ["https://idam-sim.example.com"] }, { env: ENV, publicAddresses: reachable, run, now: clock() });
+
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ signIn: { "idam.platform.hmcts.net": "https://idam.platform.hmcts.net" } });
   });
 
   it("should fail with the step the runner reports", async () => {

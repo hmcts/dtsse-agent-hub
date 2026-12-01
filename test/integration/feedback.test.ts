@@ -17,6 +17,7 @@ import {
   revokeLink,
   rotateLink,
   setMembers,
+  setSignInOrigins,
   updateSettings
 } from "../../src/feedback/store.ts";
 import { sweepFeedback } from "../../src/feedback/sweep.ts";
@@ -123,6 +124,39 @@ describe("feedback projects", () => {
     expect((await updateSettings(prisma, ALICE.oid, made.id, { name: "Renamed", maskInputs: true, retentionDays: undefined })).maskInputs).toBe(true);
   });
 
+  it("should let the owner alone replace the project's sign-in origins, and keep them with the link and the project", async () => {
+    const made = await project();
+    const token = made.links[0]!.token;
+
+    expect(made.signInOrigins).toEqual([]);
+    expect(await refusal(setSignInOrigins(prisma, BOB.oid, made.id, ["https://idam-sim.example.com"]))).toBe(403);
+    expect(await refusal(setSignInOrigins(prisma, CAROL.oid, made.id, ["https://idam-sim.example.com"]))).toBe(404);
+    expect((await getProject(prisma, ALICE.oid, made.id)).signInOrigins).toEqual([]);
+
+    const saved = await setSignInOrigins(prisma, ALICE.oid, made.id, ["https://idam-sim.example.com", "https://other.example.com"]);
+
+    expect(saved.signInOrigins).toEqual(["https://idam-sim.example.com", "https://other.example.com"]);
+    expect((await findLink(prisma, token))?.project.signInOrigins).toEqual(["https://idam-sim.example.com", "https://other.example.com"]);
+    expect((await setSignInOrigins(prisma, ALICE.oid, made.id, [])).signInOrigins).toEqual([]);
+  });
+
+  it("should refuse to change the sign-in origins of an archived project", async () => {
+    const made = await project();
+    await archiveProject(prisma, ALICE.oid, made.id);
+
+    expect(await refusal(setSignInOrigins(prisma, ALICE.oid, made.id, ["https://idam-sim.example.com"]))).toBe(409);
+  });
+
+  it("should announce a change of sign-in origins inside its transaction", async () => {
+    const made = await project();
+
+    const heard = await announced(async () => {
+      await setSignInOrigins(prisma, ALICE.oid, made.id, ["https://idam-sim.example.com"]);
+    });
+
+    expect(heard).toEqual([{ project_id: made.id, link_id: null }]);
+  });
+
   it("should announce a project's changes inside their transactions", async () => {
     let made: Awaited<ReturnType<typeof project>> | undefined;
     const heard = await announced(async () => {
@@ -160,7 +194,7 @@ describe("feedback links", () => {
       label: "Version 1",
       prototypeVersion: "1.0",
       revokedAt: null,
-      project: { id: made.id, name: "Claims prototype", ownerOid: ALICE.oid, archivedAt: null, maskInputs: false, retentionDays: 90 },
+      project: { id: made.id, name: "Claims prototype", ownerOid: ALICE.oid, archivedAt: null, maskInputs: false, retentionDays: 90, signInOrigins: [] },
       memberOids: [BOB.oid]
     });
     expect(await findLink(prisma, "not a token")).toBeUndefined();

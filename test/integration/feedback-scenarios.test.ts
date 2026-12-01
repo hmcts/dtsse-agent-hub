@@ -17,7 +17,7 @@ import {
   updateScenario
 } from "../../src/feedback/scenario-store.ts";
 import { scenarioImportBody } from "../../src/feedback/schemas.ts";
-import { archiveProject, createProject, revokeLink } from "../../src/feedback/store.ts";
+import { archiveProject, createProject, revokeLink, setSignInOrigins } from "../../src/feedback/store.ts";
 import { createThread } from "../../src/feedback/thread-store.ts";
 import { insertUser, person, prisma, resetDatabase } from "./database.ts";
 
@@ -300,6 +300,17 @@ describe("epics and stories added on the page", () => {
     await archiveProject(prisma, ALICE.oid, project.id);
     expect(await status(addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Y" }))).toBe(409);
     expect(await status(addScenarios(prisma, ALICE.oid, epic.id, [{ title: "A", story: "a" }]))).toBe(409);
+  });
+
+  it("should give the scenario to try the project's own sign-in origins", async () => {
+    const project = await setUp();
+    await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A"));
+    const [group] = await listScenarioGroups(prisma, ALICE.oid, project.id);
+    await setSignInOrigins(prisma, ALICE.oid, project.id, ["https://idam-sim.example.com"]);
+
+    const found = await scenarioForTest(prisma, ALICE.oid, group?.scenarios[0]?.id as string);
+
+    expect(found.signInOrigins).toEqual(["https://idam-sim.example.com"]);
   });
 
   it("should not try a story with no set-up", async () => {

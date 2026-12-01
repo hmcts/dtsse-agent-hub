@@ -8,7 +8,7 @@ const REFERENCE = /\{\{\s*([^{}\s][^{}]*?)\s*\}\}/g;
 export const VAR_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 const FIXED_BUILTINS: ReadonlySet<string> = new Set(["uuid", "now", "target"]);
-const PARAMETERISED_BUILTIN = /^(?:signIn|secret):[A-Za-z0-9_.-]+$/;
+const PARAMETERISED_BUILTIN = /^(?:signIn:[A-Za-z0-9_.-]+(?::\d+)?|secret:[A-Za-z0-9_.-]+)$/;
 
 /** Whether `name` is supplied by the runner rather than declared by the recipe. */
 export function isBuiltin(name: string): boolean {

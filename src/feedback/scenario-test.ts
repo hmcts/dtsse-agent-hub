@@ -3,6 +3,7 @@ import { templateNames } from "./scenario-recipe.ts";
 import { type RunInput, type RunOutcome, runScenario } from "./scenario-runner-client.ts";
 import type { ScenarioRecipe } from "./schemas.ts";
 import { feedbackSignInOrigins } from "./settings.ts";
+import { effectiveSignInOrigins } from "./sign-in-origins.ts";
 import { checkTargetUrl, publicAddresses, type Resolve } from "./targets.ts";
 
 /**
@@ -23,6 +24,8 @@ export interface TestableScenario {
   recipe: ScenarioRecipe;
   /** The link's origin, which `{{target}}` is. */
   target: string;
+  /** The project's own sign-in services, besides the hub-wide ones. */
+  signInOrigins: readonly string[];
   secrets: Readonly<Record<string, string>>;
 }
 
@@ -35,9 +38,9 @@ export interface TestDependencies {
 
 const defaults = (): TestDependencies => ({ env: process.env, publicAddresses: (hostname) => publicAddresses(hostname), run: runScenario, now: Date.now });
 
-/** The sign-in services a recipe may name, by host name: `{{signIn:<host name>}}` is that service's origin. */
-export function signInOrigins(env: Environment): Record<string, string> {
-  return Object.fromEntries(feedbackSignInOrigins(env).map((origin) => [new URL(origin).hostname, origin]));
+/** The sign-in services a recipe may name, by host, with its port if it has one: `{{signIn:<host[:port]>}}` is that service's origin. The hub-wide ones and the project's own. */
+export function signInOrigins(env: Environment, projectOrigins: readonly string[] = []): Record<string, string> {
+  return Object.fromEntries(effectiveSignInOrigins(projectOrigins, feedbackSignInOrigins(env)).map((origin) => [new URL(origin).host, origin]));
 }
 
 /** Only the secrets the recipe names, so the runner is never sent one it will not use. */
@@ -46,7 +49,7 @@ function usedSecrets(recipe: ScenarioRecipe, secrets: Readonly<Record<string, st
   return Object.fromEntries(Object.entries(secrets).filter(([name]) => named.has(name)));
 }
 
-/** Only the sign-in services the recipe names with `{{signIn:<host name>}}`, so the runner is never sent, or held to, one it will not use. */
+/** Only the sign-in services the recipe names with `{{signIn:<host[:port]>}}`, so the runner is never sent, or held to, one it will not use. */
 function usedSignIn(recipe: ScenarioRecipe, signIn: Readonly<Record<string, string>>): Record<string, string> {
   const named = new Set(templateNames(recipe).flatMap(({ name }) => (name.startsWith("signIn:") ? [name.slice("signIn:".length)] : [])));
   return Object.fromEntries(Object.entries(signIn).filter(([name]) => named.has(name)));
@@ -71,7 +74,7 @@ export async function runRecipe(
   overrides: Partial<TestDependencies> = {}
 ): Promise<RunOutcome> {
   const deps = { ...defaults(), ...overrides };
-  const signIn = usedSignIn(scenario.recipe, signInOrigins(deps.env));
+  const signIn = usedSignIn(scenario.recipe, signInOrigins(deps.env, scenario.signInOrigins));
   const refusals = await Promise.all([scenario.target, ...Object.values(signIn)].map((origin) => refusalFor(origin, deps)));
   const refusal = refusals.find((reason) => reason !== undefined);
   if (refusal !== undefined) {

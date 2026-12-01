@@ -12,6 +12,7 @@ import { listScenarioSecretNames } from "./scenario-run-store.ts";
 import { addScenarioGroup, addScenarios, listScenarioGroups, refreshScenarios, scenarioGroupDetails } from "./scenario-store.ts";
 import { addScenarioBody, addScenarioGroupBody, issueLines, updateScenarioBody } from "./schemas.ts";
 import { feedbackSignInOrigins } from "./settings.ts";
+import { effectiveSignInOrigins } from "./sign-in-origins.ts";
 import { getProject } from "./store.ts";
 
 /**
@@ -270,7 +271,7 @@ export async function prepareGeneration(
     projectId: project.id,
     projectName: project.name,
     links: liveLinks,
-    signInOrigins: feedbackSignInOrigins(),
+    signInOrigins: effectiveSignInOrigins(project.signInOrigins, feedbackSignInOrigins()),
     secretNames: await listScenarioSecretNames(db, viewerOid, project.id),
     input: body,
     now: new Date()

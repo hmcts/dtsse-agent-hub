@@ -1,6 +1,7 @@
 import { canOpenVirtualAgentPort, feedbackLinkAccess } from "../access/rules.ts";
 import type { Environment } from "../auth/settings.ts";
 import type { RunCookies } from "../feedback/reviewer-run-store.ts";
+import { effectiveSignInOrigins } from "../feedback/sign-in-origins.ts";
 import { checkTargetUrl, type Resolve } from "../feedback/targets.ts";
 import { publicUrl } from "../virtual-agents/ports.ts";
 import { declaresTooLongBody, type Fetch, type ForwardRoute, forward, isRewritableHtml, PROXY_BODY_LIMIT_BYTES, UpstreamUnreachable } from "./forward.ts";
@@ -67,7 +68,8 @@ export interface ViewerFeedbackLink {
   origin: string;
   prototypeVersion: string | null;
   revokedAt: Date | null;
-  project: { ownerOid: string; archivedAt: Date | null; maskInputs: boolean };
+  /** `signInOrigins` are the project's own sign-in services, served under this link besides `FeedbackDependencies.signInOrigins`. */
+  project: { ownerOid: string; archivedAt: Date | null; maskInputs: boolean; signInOrigins?: readonly string[] };
   memberOids: string[];
 }
 
@@ -85,7 +87,7 @@ export interface FeedbackDependencies {
   consumeScenarioRun: (run: { token: string; runId: string; oid: string }) => Promise<RunCookies | undefined>;
   /** A fresh nonce for each page's widget script. */
   nonce?: () => string;
-  /** `FEEDBACK_SIGN_IN_ORIGINS` (`feedbackSignInOrigins`): the sign-in services served under every link's prefix. */
+  /** `FEEDBACK_SIGN_IN_ORIGINS` (`feedbackSignInOrigins`): the sign-in services served under every link's prefix, besides a link's project's own. */
   signInOrigins?: readonly string[];
   env?: Environment;
 }
@@ -348,8 +350,8 @@ async function serveWidget(request: Request, feedback: FeedbackDependencies | un
 
 type SignInRoute = ForwardRoute & { host: string };
 
-function signInRoutesOf(token: string, feedback: FeedbackDependencies): SignInRoute[] {
-  return (feedback.signInOrigins ?? []).map((origin) => {
+function signInRoutesOf(token: string, origins: readonly string[]): SignInRoute[] {
+  return origins.map((origin) => {
     const host = new URL(origin).host;
     return { origin, host, prefix: signInPrefix(token, host) };
   });
@@ -432,20 +434,26 @@ async function serveFeedback(
   if (!stillLive(link, grant.oid)) {
     return text(404, "This feedback link is no longer open.");
   }
+  const linkSignIn = effectiveSignInOrigins(link.project.signInOrigins ?? [], feedback.signInOrigins ?? []);
   const runId = scenarioRunOf(rest);
   if (runId !== undefined) {
-    return await serveScenarioHandoff(request, { token, runId, oid: grant.oid, origin: link.origin }, deps, feedback);
+    return await serveScenarioHandoff(request, { token, runId, oid: grant.oid, origin: link.origin, signInOrigins: linkSignIn }, deps, feedback);
   }
   const signIn = signInPathOf(rest);
   const clearRunId = signIn === undefined ? undefined : scenarioClearOf(signIn.rest);
-  if (signIn !== undefined && clearRunId !== undefined && signInHostsOf(feedback).includes(signIn.host)) {
-    return await serveScenarioHandoff(request, { token, runId: clearRunId, oid: grant.oid, origin: link.origin, host: signIn.host }, deps, feedback);
+  if (signIn !== undefined && clearRunId !== undefined && signInHostsOf(linkSignIn).includes(signIn.host)) {
+    return await serveScenarioHandoff(
+      request,
+      { token, runId: clearRunId, oid: grant.oid, origin: link.origin, host: signIn.host, signInOrigins: linkSignIn },
+      deps,
+      feedback
+    );
   }
   if (declaresTooLongBody(request.headers)) {
     return text(413, `The viewer cannot carry a request body larger than ${PROXY_BODY_LIMIT_BYTES / (1024 * 1024)} MiB.`);
   }
   const prefix = feedbackPrefix(token);
-  const signInRoutes = signInRoutesOf(token, feedback);
+  const signInRoutes = signInRoutesOf(token, linkSignIn);
   const signInRoute =
     signIn === undefined
       ? undefined
@@ -503,8 +511,8 @@ async function serveFeedback(
 }
 
 /** The sign-in services the hub serves under every link, each once, in the order configured. */
-function signInHostsOf(feedback: FeedbackDependencies): string[] {
-  return [...new Set((feedback.signInOrigins ?? []).filter((origin) => URL.canParse(origin)).map((origin) => new URL(origin).host))];
+function signInHostsOf(origins: readonly string[]): string[] {
+  return [...new Set(origins.filter((origin) => URL.canParse(origin)).map((origin) => new URL(origin).host))];
 }
 
 /**
@@ -515,18 +523,23 @@ function signInHostsOf(feedback: FeedbackDependencies): string[] {
  * cookie names and a run of theirs on this link, and the next hop is worked out here from the configured services,
  * never from the request. The run is read at every hop but the last, which takes it: a second hand-off, or anyone
  * else's, is 410, and a chain left unfinished can be started again until the run expires.
+ *
+ * Every service is visited, not only those the run has cookies for: the cookies an earlier scenario left under a
+ * service's prefix are sent only to that prefix, and the hub cannot tell which services earlier runs used, so skipping
+ * one would leave its session in the browser. A hop for a service the run has no cookies for only expires; cookies are
+ * set only for the services in `run.signInCookies` (see `signInHandoffCookies`).
  */
 async function serveScenarioHandoff(
   request: Request,
-  target: { token: string; runId: string; oid: string; origin: string; host?: string },
+  target: { token: string; runId: string; oid: string; origin: string; signInOrigins: readonly string[]; host?: string },
   deps: ViewerDependencies,
   feedback: FeedbackDependencies
 ): Promise<Response> {
   if (request.method !== "GET") {
     return new Response(null, { status: 405, headers: { ...NO_STORE, allow: "GET" } });
   }
-  const { token, runId, oid, host } = target;
-  const hosts = signInHostsOf(feedback);
+  const { token, runId, oid, host, signInOrigins } = target;
+  const hosts = signInHostsOf(signInOrigins);
   const next = hosts[host === undefined ? 0 : hosts.indexOf(host) + 1];
   const run = await (next === undefined ? feedback.consumeScenarioRun : feedback.readScenarioRun)({ token, runId, oid });
   if (run === undefined) {
@@ -537,7 +550,7 @@ async function serveScenarioHandoff(
   const cookies =
     host === undefined
       ? prototypeHandoffCookies({ token, requestCookie, target: { hostname: new URL(target.origin).hostname }, cookies: run.cookies, now })
-      : signInHandoffCookies({ token, host, requestCookie, signInOrigins: feedback.signInOrigins ?? [], signInCookies: run.signInCookies, now });
+      : signInHandoffCookies({ token, host, requestCookie, signInOrigins, signInCookies: run.signInCookies, now });
   const location = next === undefined ? `${feedbackPrefix(token)}${landingPath(run.startPath)}` : scenarioClearPath(token, next, runId);
   const headers = new Headers({ ...NO_STORE, location });
   for (const cookie of cookies) {

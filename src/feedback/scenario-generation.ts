@@ -206,10 +206,10 @@ function body(input: GenerationRequestInput, shown: number): string {
     "",
     linksSection(links, input.input.linkLabel),
     "",
-    `Sign-in services a recipe may use as \`{{signIn:<host name>}}\`, which the hub allows (the host name is the part after https://):\n${list(
+    `Sign-in services a recipe may use as \`{{signIn:<host[:port]>}}\`, which the hub allows (the host is the part after https://, with its port if it has one):\n${list(
       signInOrigins,
       "(none are configured, so a recipe can only sign in through the prototype itself)"
-    )}\nA sign-in service that is not listed cannot be reached from a recipe; say so in your report rather than working round it.`,
+    )}\nA sign-in service that is not listed cannot be reached from a recipe; say so in your report, and that the project's owner can add it under Settings, Allowed sign-in URLs, rather than working round it.`,
     "",
     `Secrets the project holds, for \`{{secret:<name>}}\` (names only; their values are not shown to anyone):\n${list(secretNames, "(none)")}`,
     "",
