@@ -152,6 +152,18 @@ export async function setFeedbackMembers(input: { projectId: unknown; memberOids
   });
 }
 
+/** The project's owner and team, for the sidebar's share dialog. Any member may read it, as the project's page shows it to them. */
+export async function getFeedbackTeam(input: { projectId: unknown }): Promise<ActionResult<{ owner: FeedbackPerson; members: FeedbackPerson[] }>> {
+  return await runAction<{ owner: FeedbackPerson; members: FeedbackPerson[] }>("get feedback team", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const { owner, members } = await getProject(prisma, viewer.oid, text(input.projectId));
+    return { ok: true, owner, members };
+  });
+}
+
 export async function updateFeedbackSettings(input: { projectId: unknown; settings: unknown }): Promise<ActionResult<{ project: FeedbackProjectView }>> {
   return await runAction<{ project: FeedbackProjectView }>("update feedback settings", async () => {
     if (!feedbackEnabled()) {

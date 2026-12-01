@@ -4,10 +4,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationLink } from "@/assistant/views";
-import { AssistantShell, type ConversationActions } from "@/components/assistant/AssistantShell";
+import { AssistantShell } from "@/components/assistant/AssistantShell";
 import { ChatMenu } from "@/components/assistant/ChatMenu";
 import { EmptyChat, type EmptyChatActions, type EmptyFolder, folderDraftId } from "@/components/assistant/EmptyChat";
 import { createAndMoveInto, FolderList, type SidebarFolders } from "@/components/assistant/FolderList";
+import { conversationActions as actions, ok } from "./assistant-actions";
 import { stubWideWindow } from "./wide-window";
 
 const VIEWER = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -41,10 +42,6 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
 });
-
-function ok() {
-  return vi.fn(async () => ({ ok: true as const }));
-}
 
 function link(id: string, title: string, folderId: string | null = null): ConversationLink {
   return { kind: "cloud", id, title, product: "ccd", productLabel: "CCD", lastActiveAt: new Date().toISOString(), pinnedAt: null, mark: null, folderId };
@@ -425,10 +422,6 @@ describe("ChatMenu's Move to folder", () => {
 });
 
 describe("AssistantShell with folders", () => {
-  function actions(): ConversationActions {
-    return { rename: ok(), pin: ok(), remove: ok(), pinFeedback: ok(), archiveFeedback: ok(), renameForm: ok(), pinForm: ok(), removeForm: ok() };
-  }
-
   it("should list the folders in the sidebar and move a chat from its row's menu", async () => {
     const folders = sidebarFolders();
     render(

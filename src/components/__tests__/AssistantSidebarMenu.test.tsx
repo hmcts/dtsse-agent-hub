@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationLink } from "@/assistant/views";
 import { AssistantShell, type ConversationActions, SidebarToggle } from "@/components/assistant/AssistantShell";
+import { conversationActions as actions, ok } from "./assistant-actions";
 
 const refresh = vi.fn();
 const push = vi.fn();
@@ -38,14 +39,6 @@ afterEach(() => {
 
 function link(id: string, title: string): ConversationLink {
   return { kind: "cloud", id, title, product: "ccd", productLabel: "CCD", lastActiveAt: "2026-10-21T09:00:00.000Z", pinnedAt: null, mark: null };
-}
-
-function ok() {
-  return vi.fn(async () => ({ ok: true as const }));
-}
-
-function actions(overrides: Partial<ConversationActions> = {}): ConversationActions {
-  return { rename: ok(), pin: ok(), remove: ok(), pinFeedback: ok(), archiveFeedback: ok(), renameForm: ok(), pinForm: ok(), removeForm: ok(), ...overrides };
 }
 
 /** The sidebar with two chats, the second of which, "Story draft", is the one open. */
@@ -268,33 +261,26 @@ describe("AssistantShell conversation menu", () => {
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
-  it("should go to a new chat when the person deletes the chat they are looking at", async () => {
+  it.each([
+    { case: "should go to a new chat when the person deletes the chat they are looking at", title: "Story draft", id: "b", navigates: true },
+    { case: "should only read the list again when the person deletes a chat they are not looking at", title: "Event help", id: "a", navigates: false }
+  ])("$case", async ({ title, id, navigates }) => {
     const remove = ok();
     render(shell({ actions: actions({ remove }) }));
 
-    openMenu("Story draft");
+    openMenu(title);
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete chat" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     });
 
-    expect(remove).toHaveBeenCalledWith({ conversationId: "b" });
-    expect(push).toHaveBeenCalledWith("/assistant");
-  });
-
-  it("should only read the list again when the person deletes a chat they are not looking at", async () => {
-    const remove = ok();
-    render(shell({ actions: actions({ remove }) }));
-
-    openMenu("Event help");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete chat" }));
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    });
-
-    expect(remove).toHaveBeenCalledWith({ conversationId: "a" });
-    expect(push).not.toHaveBeenCalled();
-    expect(refresh).toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith({ conversationId: id });
+    if (navigates) {
+      expect(push).toHaveBeenCalledWith("/assistant");
+    } else {
+      expect(push).not.toHaveBeenCalled();
+      expect(refresh).toHaveBeenCalled();
+    }
   });
 
   it("should show the refusal and stay when a chat cannot be deleted", async () => {

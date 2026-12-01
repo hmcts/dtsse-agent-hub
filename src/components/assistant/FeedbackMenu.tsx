@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { panelPlacement, UNREACHABLE } from "@/components/assistant/ChatMenu";
+import { type ShareProjectActions, ShareProjectDialog } from "@/components/assistant/ShareProjectDialog";
 import { useDismiss } from "@/components/assistant/useDismiss";
 import { reviewPath } from "@/components/feedback/dev/look";
 import { ARCHIVED_PROJECT_DAYS } from "@/feedback/limits";
@@ -11,13 +12,17 @@ const NOT_COPIED = "the link could not be copied; open the project to copy it fr
 
 /**
  * A feedback project's options in the sidebar, in the shape of `ChatMenu`: pin it for the viewer alone, copy a share
- * link, or archive it. Archive is offered only to its owner (`archivable`), and Copy only while it has a live link.
+ * link, share it with collaborators, or archive it. Share and Archive are offered only to its owner (`archivable`), and
+ * Copy only while it has a live link.
  */
 export function FeedbackMenu({
   title,
   pinned,
   links,
   archivable,
+  projectId,
+  loadTeam,
+  setMembers,
   onPin,
   onArchive,
   onOpen,
@@ -27,12 +32,14 @@ export function FeedbackMenu({
   pinned: boolean;
   links: { label: string; token: string }[];
   archivable: boolean;
+  projectId: string;
   onPin: (pinned: boolean) => Promise<void>;
   onArchive: () => Promise<void>;
   onOpen?: () => void;
   triggerClassName: string;
-}) {
+} & ShareProjectActions) {
   const [open, setOpen] = useState<"closed" | "menu" | "links" | "archive" | "copied">("closed");
+  const [sharing, setSharing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [placed, setPlaced] = useState({ above: false, width: 240 });
   const ref = useRef<HTMLDivElement>(null);
@@ -122,6 +129,19 @@ export function FeedbackMenu({
                 </button>
               )}
               {archivable ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={item}
+                  onClick={() => {
+                    close();
+                    setSharing(true);
+                  }}
+                >
+                  Share project…
+                </button>
+              ) : null}
+              {archivable ? (
                 <button type="button" role="menuitem" className={`${item} text-asst-error`} onClick={() => show("archive")}>
                   Archive project
                 </button>
@@ -163,6 +183,9 @@ export function FeedbackMenu({
           )}
         </div>
       )}
+      {sharing ? (
+        <ShareProjectDialog projectId={projectId} title={title} loadTeam={loadTeam} setMembers={setMembers} onClose={() => setSharing(false)} />
+      ) : null}
     </div>
   );
 }

@@ -12,7 +12,8 @@ import type { ActionResult } from "@/web/action";
 import type { FeedbackProjectPageData, FeedbackRecordingRow } from "@/web/feedback-data";
 import { CommentsView, type ThreadHandlers } from "./CommentsView";
 import { Badge, DANGER, FIELD, isTargetUrl, PlayRecording, PRIMARY, type ProjectTab, plural, recordingTitle, reviewPath, SECONDARY, TABS, when } from "./look";
-import { CopyField, call, PeoplePicker, type PickedPerson, useOrigin } from "./parts";
+import { CopyField, call, useOrigin } from "./parts";
+import { TeamEditor } from "./TeamEditor";
 
 /**
  * One feedback project as its team sees it, in tabs: an overview with the share links, the comments laid out on
@@ -364,7 +365,7 @@ function People({ data, actions, owner }: Readonly<{ data: FeedbackProjectPageDa
             <li key={member.oid}>{member.name}</li>
           ))}
         </ul>
-        {owner ? <MembersEditor projectId={project.id} ownerOid={project.owner.oid} members={project.members} actions={actions} /> : null}
+        {owner ? <TeamEditor projectId={project.id} ownerOid={project.owner.oid} members={project.members} setMembers={actions.setMembers} /> : null}
       </section>
       <section aria-labelledby="feedback-reviewers" className="flex flex-col gap-3">
         <h2 id="feedback-reviewers" className="text-[15px] font-semibold">
@@ -420,47 +421,6 @@ function People({ data, actions, owner }: Readonly<{ data: FeedbackProjectPageDa
           </ol>
         </section>
       )}
-    </div>
-  );
-}
-
-function MembersEditor({
-  projectId,
-  ownerOid,
-  members,
-  actions
-}: Readonly<{ projectId: string; ownerOid: string; members: readonly FeedbackPerson[]; actions: ProjectActions }>) {
-  const router = useRouter();
-  const [people, setPeople] = useState<PickedPerson[]>([...members]);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const changed = people.length !== members.length || people.some((person) => !members.some((member) => member.oid === person.oid));
-
-  async function save(): Promise<void> {
-    setBusy(true);
-    setMessage(null);
-    const result = await call(() => actions.setMembers({ projectId, memberOids: people.map((person) => person.oid) }));
-    setBusy(false);
-    if (!result.ok) {
-      setMessage({ ok: false, text: result.error });
-      return;
-    }
-    setPeople(result.members);
-    setMessage({ ok: true, text: "The team is saved." });
-    router.refresh();
-  }
-
-  return (
-    <div className="flex max-w-md flex-col gap-2">
-      <PeoplePicker label="Change the team" people={people} onChange={setPeople} exclude={[ownerOid]} disabled={busy} />
-      <div>
-        <button type="button" className={PRIMARY} disabled={busy || !changed} onClick={() => void save()}>
-          Save team
-        </button>
-      </div>
-      <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
-        {message?.text ?? ""}
-      </p>
     </div>
   );
 }
