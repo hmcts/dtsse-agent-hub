@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { MAX_SIGN_IN_ORIGINS } from "@/feedback/limits";
 import type { ProbeOutcome } from "@/feedback/probe";
 import type { RefineMode } from "@/feedback/refinement";
 import type { FeedbackLinkView, FeedbackPerson, FeedbackProjectView } from "@/feedback/store";
@@ -31,6 +32,7 @@ export interface ProjectActions {
   rotateLink: (input: Id & { linkId: unknown }) => Promise<ActionResult<{ link: FeedbackLinkView }>>;
   setMembers: (input: Id & { memberOids: unknown }) => Promise<ActionResult<{ members: FeedbackPerson[] }>>;
   updateSettings: (input: Id & { settings: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
+  setSignInOrigins: (input: Id & { origins: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
   archive: (input: Id) => Promise<ActionResult>;
   reply: (input: Id & { threadId: unknown; body: unknown }) => Promise<ActionResult<{ comment: FeedbackCommentView }>>;
   setStatus: (input: Id & { threadId: unknown; status: unknown }) => Promise<ActionResult<{ thread: FeedbackThreadView }>>;
@@ -517,6 +519,8 @@ function Settings({
         {archived ? null : <AddLink projectId={project.id} actions={actions} allowHttp={allowHttp} />}
       </section>
 
+      <SignInOrigins projectId={project.id} saved={project.signInOrigins} hubWide={data.hubSignInOrigins} disabled={archived} actions={actions} />
+
       {archived ? null : (
         <section aria-labelledby={`${ids}-archive`} className="flex flex-col gap-2">
           <h2 id={`${ids}-archive`} className="text-[15px] font-semibold">
@@ -532,6 +536,121 @@ function Settings({
       )}
       {confirming ? <ArchiveDialog name={project.name} busy={busy} onCancel={() => setConfirming(false)} onConfirm={() => void archive()} /> : null}
     </div>
+  );
+}
+
+/** The origins of `urls` as the host names a person knows them by, for the hint. */
+function hostsOf(urls: readonly string[]): string[] {
+  return urls.filter((url) => URL.canParse(url)).map((url) => new URL(url).host);
+}
+
+/** The row an error from the action names, `signInOrigins.<row>: …`, and what it says. */
+function rowErrorOf(error: string): { row: number; text: string } | null {
+  const match = /^signInOrigins\.(\d+): (.*)$/.exec(error);
+  return match === null ? null : { row: Number(match[1]), text: match[2] as string };
+}
+
+function SignInOrigins({
+  projectId,
+  saved,
+  hubWide,
+  disabled,
+  actions
+}: Readonly<{ projectId: string; saved: string[]; hubWide: string[]; disabled: boolean; actions: ProjectActions }>) {
+  const router = useRouter();
+  const ids = useId();
+  const [rows, setRows] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [rowError, setRowError] = useState<{ row: number; text: string } | null>(null);
+  const always = hostsOf(hubWide);
+
+  async function save(): Promise<void> {
+    setBusy(true);
+    setMessage(null);
+    setRowError(null);
+    const kept = rows.map((row) => row.trim());
+    const origins = kept.filter((row) => row !== "");
+    const result = await call(() => actions.setSignInOrigins({ projectId, origins }));
+    setBusy(false);
+    if (result.ok) {
+      setRows(result.project.signInOrigins);
+      setMessage({ ok: true, text: "Sign-in URLs saved." });
+      router.refresh();
+      return;
+    }
+    const found = rowErrorOf(result.error);
+    // The action counts the rows it was sent, which are the non-blank ones.
+    const row = found === null ? -1 : kept.map((value, index) => (value === "" ? -1 : index)).filter((index) => index >= 0)[found.row];
+    if (found !== null && row !== undefined) {
+      setRowError({ row, text: found.text });
+    } else {
+      setMessage({ ok: false, text: result.error });
+    }
+  }
+
+  return (
+    <form
+      method="post"
+      aria-labelledby={`${ids}-title`}
+      className="flex max-w-xl flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <h2 id={`${ids}-title`} className="text-[15px] font-semibold">
+        Allowed sign-in URLs
+      </h2>
+      <p id={`${ids}-hint`} className="text-[13px] text-asst-body">
+        Sign-in services, such as an IDAM simulator, that this prototype's links and scenarios may use.
+        {always.length === 0 ? "" : ` Always allowed: ${always.join(", ")}.`}
+      </p>
+      <ul className="flex flex-col gap-2">
+        {rows.map((row, index) => (
+          <li key={index} className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <input
+                aria-label={`Sign-in URL ${index + 1}`}
+                aria-describedby={rowError?.row === index ? `${ids}-error-${index}` : `${ids}-hint`}
+                aria-invalid={rowError?.row === index}
+                type="url"
+                placeholder="https://"
+                value={row}
+                disabled={disabled}
+                onChange={(event) => setRows(rows.map((value, at) => (at === index ? event.target.value : value)))}
+                className={`${FIELD} flex-1`}
+              />
+              <button
+                type="button"
+                className={SECONDARY}
+                disabled={disabled}
+                aria-label={`Remove sign-in URL ${index + 1}`}
+                onClick={() => setRows(rows.filter((_, at) => at !== index))}
+              >
+                Remove
+              </button>
+            </div>
+            {rowError?.row === index ? (
+              <p id={`${ids}-error-${index}`} className="text-[13px] text-asst-error">
+                {rowError.text}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <button type="button" className={SECONDARY} disabled={disabled || rows.length >= MAX_SIGN_IN_ORIGINS} onClick={() => setRows([...rows, ""])}>
+          Add a sign-in URL
+        </button>
+        <button type="submit" className={PRIMARY} disabled={busy || disabled}>
+          Save sign-in URLs
+        </button>
+      </div>
+      <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
+        {message?.text ?? ""}
+      </p>
+    </form>
   );
 }
 

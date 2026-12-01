@@ -17,6 +17,7 @@ export function project(more: Partial<FeedbackProjectView> = {}): FeedbackProjec
     access: "owner",
     maskInputs: false,
     retentionDays: 90,
+    signInOrigins: [],
     archivedAt: null,
     createdAt: "2026-11-01T09:00:00.000Z",
     updatedAt: "2026-11-01T09:00:00.000Z",
@@ -102,6 +103,7 @@ export function recordingDetail(more: Partial<FeedbackRecordingDetail> = {}): Fe
 export function pageData(more: Partial<FeedbackProjectPageData> = {}): FeedbackProjectPageData {
   return {
     project: project(),
+    hubSignInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"],
     threads: [thread("t1"), thread("t2", { author: BEN, status: "resolved" })],
     recordings: [recordingRow("r1")],
     people: [ANN, BEN],

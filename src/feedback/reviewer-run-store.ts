@@ -188,7 +188,7 @@ export async function startScenarioRun(
     });
     return created.id;
   });
-  return { id, scenario: { recipe, target: link.origin, secrets }, sessionSecret };
+  return { id, scenario: { recipe, target: link.origin, signInOrigins: link.project.signInOrigins, secrets }, sessionSecret };
 }
 
 export interface ExecuteOverrides {

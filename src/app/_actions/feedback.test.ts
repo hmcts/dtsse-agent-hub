@@ -9,6 +9,7 @@ const store = {
   rotateLink: vi.fn(),
   setMembers: vi.fn(),
   updateSettings: vi.fn(),
+  setSignInOrigins: vi.fn(),
   archiveProject: vi.fn(),
   getProject: vi.fn()
 };
@@ -147,6 +148,51 @@ describe("the owner's changes", () => {
   });
 });
 
+describe("setFeedbackSignInOrigins", () => {
+  it("should save the checked origins, leaving out one the hub-wide list has", async () => {
+    store.setSignInOrigins.mockResolvedValue({ id: "p" });
+
+    expect(
+      await actions.setFeedbackSignInOrigins({
+        projectId: "p",
+        origins: ["https://idam-sim.example.com", "https://other.example.com/", "https://other.example.com"]
+      })
+    ).toEqual({ ok: true, project: { id: "p" } });
+    expect(store.setSignInOrigins).toHaveBeenCalledWith({}, "alice-oid", "p", ["https://other.example.com"]);
+  });
+
+  it("should refuse an origin with a path, naming its row, and save nothing", async () => {
+    expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: ["https://ok.example.com", "https://idam.example.com/login"] })).toEqual({
+      ok: false,
+      error: "signInOrigins.1: must be an origin only, with no path, query or fragment"
+    });
+    expect(store.setSignInOrigins).not.toHaveBeenCalled();
+  });
+
+  it("should refuse an origin that has no public address, naming its row", async () => {
+    resolves = false;
+
+    expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: ["https://gone.example.com"] })).toEqual({
+      ok: false,
+      error: "signInOrigins.0: must be on the public internet"
+    });
+    expect(store.setSignInOrigins).not.toHaveBeenCalled();
+  });
+
+  it("should show the store's refusal, such as a member who is not the owner", async () => {
+    store.setSignInOrigins.mockRejectedValue(new HttpError(403, "only the project's owner can change it"));
+
+    expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: [] })).toEqual({ ok: false, error: "only the project's owner can change it" });
+  });
+
+  it("should do nothing when feedback is off", async () => {
+    enabled = false;
+
+    expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: [] })).toMatchObject({ ok: false });
+    expect(store.setSignInOrigins).not.toHaveBeenCalled();
+  });
+});
+
 describe("the team's replies", () => {
   it("should reply and resolve through the project's scope", async () => {
     threads.replyToThread.mockResolvedValue({ id: "c" });
@@ -266,7 +312,7 @@ describe("refineFeedback", () => {
     enabled = true;
     refinements.refinableThreads.mockReset().mockResolvedValue(["t1", "t2"]);
     refinements.recordRefinement.mockReset().mockResolvedValue(undefined);
-    store.getProject.mockReset().mockResolvedValue({ name: "Claims", links: [{ id: "l1", label: "Version 1" }] });
+    store.getProject.mockReset().mockResolvedValue({ name: "Claims", signInOrigins: [], links: [{ id: "l1", label: "Version 1" }] });
     threads.listThreads.mockReset().mockResolvedValue([T("t1"), T("t2"), T("t3")]);
     startConversation.mockReset().mockResolvedValue({ ok: true, id: "conv-1" });
   });
@@ -347,6 +393,7 @@ describe("generateFeedbackScenarios", () => {
     name: "Claims",
     access: "member",
     archivedAt: null,
+    signInOrigins: ["https://project-idam.example.com"],
     links: [
       { id: "l1", label: "Version 1", origin: "https://claims.example.com", revokedAt: null },
       { id: "l2", label: "Old", origin: "https://old.example.com", revokedAt: "2026-11-01T00:00:00.000Z" }
@@ -376,6 +423,7 @@ describe("generateFeedbackScenarios", () => {
     expect(request.body).toContain("- Version 1: https://claims.example.com");
     expect(request.body).not.toContain("old.example.com");
     expect(request.body).toContain("- https://idam-sim.example.com");
+    expect(request.body).toContain("- https://project-idam.example.com");
     expect(request.body).toContain("- PASSWORD");
     expect(generation.recordGeneration).toHaveBeenCalledWith({}, "alice-oid", "p1", "conv-1", {
       jiraKeys: ["HDPI-10"],
@@ -473,6 +521,7 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     name: "Claims",
     access: "member",
     archivedAt: null,
+    signInOrigins: [],
     links: [{ id: "l1", label: "Version 1", origin: "https://claims.example.com", revokedAt: null }]
   };
   const story = (over: Record<string, unknown>) => ({
@@ -556,7 +605,7 @@ describe("the epic and story actions", () => {
     { key: "HDPI-2", summary: "Start", description: "As a landlord", acceptance_criteria: [{ title: "AC1", gherkin: "Given x" }], status: "To Do" },
     { key: "HDPI-3", summary: "Pay", description: "", acceptance_criteria: [], status: null }
   ];
-  const PROJECT = { id: "p1", name: "Claims", access: "member", archivedAt: null, links: [] };
+  const PROJECT = { id: "p1", name: "Claims", access: "member", archivedAt: null, signInOrigins: [], links: [] };
   const answer = (results: unknown[]) => jiraLookup.mockResolvedValue({ status: "done", results });
 
   beforeEach(() => {

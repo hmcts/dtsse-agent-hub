@@ -41,10 +41,12 @@ import {
   feedbackMembersBody,
   feedbackReplyBody,
   feedbackSettingsBody,
+  feedbackSignInOriginsBody,
   renameScenarioGroupBody,
   scenarioImportBody
 } from "@/feedback/schemas";
-import { feedbackEnabled } from "@/feedback/settings";
+import { feedbackEnabled, feedbackSignInOrigins } from "@/feedback/settings";
+import { checkSignInOrigins } from "@/feedback/sign-in-origins";
 import {
   addLink,
   archiveProject,
@@ -56,6 +58,7 @@ import {
   revokeLink,
   rotateLink,
   setMembers,
+  setSignInOrigins,
   updateSettings
 } from "@/feedback/store";
 import { checkTargetUrl, publicAddresses } from "@/feedback/targets";
@@ -172,6 +175,34 @@ export async function updateFeedbackSettings(input: { projectId: unknown; settin
     const viewer = await requireViewer();
     const settings = parse(feedbackSettingsBody, input.settings);
     const project = await updateSettings(prisma, viewer.oid, text(input.projectId), settings);
+    revalidatePath(PAGES, "layout");
+    return { ok: true, project };
+  });
+}
+
+/** Replaces the sign-in services, beyond the hub-wide ones, that the project's links and scenarios may use. */
+export async function setFeedbackSignInOrigins(input: { projectId: unknown; origins: unknown }): Promise<ActionResult<{ project: FeedbackProjectView }>> {
+  return await runAction<{ project: FeedbackProjectView }>("set feedback sign-in origins", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const { signInOrigins } = parse(feedbackSignInOriginsBody, { sign_in_origins: input.origins });
+    const checked = checkSignInOrigins(signInOrigins, feedbackSignInOrigins());
+    if (!checked.ok) {
+      throw new HttpError(400, checked.error);
+    }
+    for (const { hostname, index } of checked.origins) {
+      if ((await publicAddresses(hostname)).length === 0) {
+        throw new HttpError(400, `signInOrigins.${index}: must be on the public internet`);
+      }
+    }
+    const project = await setSignInOrigins(
+      prisma,
+      viewer.oid,
+      text(input.projectId),
+      checked.origins.map(({ origin }) => origin)
+    );
     revalidatePath(PAGES, "layout");
     return { ok: true, project };
   });

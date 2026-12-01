@@ -10,6 +10,7 @@ import {
   feedbackMembersBody,
   feedbackReplyBody,
   feedbackSettingsBody,
+  feedbackSignInOriginsBody,
   feedbackUploadBody,
   issueLines,
   MAX_PAGE_TITLE,
@@ -143,6 +144,21 @@ describe("feedbackSettingsBody", () => {
 
   it("should refuse a change of nothing", () => {
     expect(feedbackSettingsBody.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("feedbackSignInOriginsBody", () => {
+  it("should parse the list, trimmed", () => {
+    expect(feedbackSignInOriginsBody.parse({ sign_in_origins: [" https://idam.example.com "] })).toEqual({ signInOrigins: ["https://idam.example.com"] });
+    expect(feedbackSignInOriginsBody.parse({ sign_in_origins: [] })).toEqual({ signInOrigins: [] });
+  });
+
+  it.each([
+    ["more than ten", { sign_in_origins: Array.from({ length: 11 }, (_, index) => `https://idam${index}.example.com`) }],
+    ["a blank entry", { sign_in_origins: [" "] }],
+    ["an unknown field", { sign_in_origins: [], other: 1 }]
+  ])("should refuse %s", (_label, body) => {
+    expect(feedbackSignInOriginsBody.safeParse(body).success).toBe(false);
   });
 });
 

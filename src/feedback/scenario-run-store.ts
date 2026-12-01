@@ -51,13 +51,17 @@ export async function scenarioForTest(db: Database, viewerOid: string, scenarioI
   const row = isUuid(scenarioId)
     ? await db.feedbackScenario.findUnique({
         where: { id: scenarioId },
-        select: { recipe: true, link: { select: { origin: true, revokedAt: true } }, group: { select: { projectId: true } } }
+        select: {
+          recipe: true,
+          link: { select: { origin: true, revokedAt: true } },
+          group: { select: { projectId: true, project: { select: { signInOrigins: true } } } }
+        }
       })
     : null;
   if (row === null) {
     throw new HttpError(404, NO_SCENARIO);
   }
-  const { projectId } = row.group;
+  const { projectId, project } = row.group;
   const team = await teamProject(db, viewerOid, projectId);
   teamMayEdit(team.access, team.project.archivedAt);
   if (row.link.revokedAt !== null) {
@@ -66,7 +70,13 @@ export async function scenarioForTest(db: Database, viewerOid: string, scenarioI
   if (row.recipe === null) {
     throw new HttpError(409, NO_SET_UP);
   }
-  return { projectId, recipe: row.recipe as ScenarioRecipe, target: row.link.origin, secrets: await projectSecrets(db, projectId) };
+  return {
+    projectId,
+    recipe: row.recipe as ScenarioRecipe,
+    target: row.link.origin,
+    signInOrigins: project.signInOrigins,
+    secrets: await projectSecrets(db, projectId)
+  };
 }
 
 /** Keeps how the last try went, for the Scenarios page to show. */

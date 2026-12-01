@@ -1206,6 +1206,8 @@ model FeedbackProject {
   retentionDays Int       @default(90) @map("retention_days")
   /// The sealed map of recipe secrets by name (src/feedback/scenario-secrets.ts); null is none.
   scenarioSecrets String? @map("scenario_secrets")
+  /// Sign-in services, as https origins, that this project's links and scenarios may use besides the hub-wide ones.
+  signInOrigins String[] @default([]) @map("sign_in_origins")
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)

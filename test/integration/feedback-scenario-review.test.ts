@@ -16,7 +16,7 @@ import {
 import { changeScenarioSecret } from "../../src/feedback/scenario-run-store.ts";
 import { addScenarioGroup, addScenarios, listScenarioGroups, replaceScenarios } from "../../src/feedback/scenario-store.ts";
 import { scenarioImportBody } from "../../src/feedback/schemas.ts";
-import { createProject, revokeLink } from "../../src/feedback/store.ts";
+import { createProject, revokeLink, setSignInOrigins } from "../../src/feedback/store.ts";
 import { sweepFeedback } from "../../src/feedback/sweep.ts";
 import { createThread, listThreads } from "../../src/feedback/thread-store.ts";
 import { insertUser, person, prisma, resetDatabase } from "./database.ts";
@@ -186,7 +186,7 @@ describe("starting a run", () => {
 
     const started = await startScenarioRun(prisma, CAROL.oid, token, a);
 
-    expect(started.scenario).toEqual({ recipe: RECIPE, target: "https://claims-v1.herokuapp.com", secrets: { PASSWORD: "hunter2" } });
+    expect(started.scenario).toEqual({ recipe: RECIPE, target: "https://claims-v1.herokuapp.com", signInOrigins: [], secrets: { PASSWORD: "hunter2" } });
     expect(await prisma.feedbackScenarioRun.findUniqueOrThrow({ where: { id: started.id } })).toMatchObject({
       scenarioId: a,
       reviewerOid: CAROL.oid,
@@ -194,6 +194,15 @@ describe("starting a run", () => {
       progress: { stepCount: 2, labels: [] },
       cookies: null
     });
+  });
+
+  it("should carry the project's own sign-in origins to the run", async () => {
+    const { project, token, a } = await setUp();
+    await setSignInOrigins(prisma, ALICE.oid, project.id, ["https://idam-sim.example.com"]);
+
+    const started = await startScenarioRun(prisma, CAROL.oid, token, a);
+
+    expect(started.scenario.signInOrigins).toEqual(["https://idam-sim.example.com"]);
   });
 
   it("should refuse a scenario of another link, one that is not there, and a person with no hold on the link", async () => {

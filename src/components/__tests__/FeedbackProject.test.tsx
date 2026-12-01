@@ -29,6 +29,7 @@ function actions(): MockedActions {
     rotateLink: vi.fn().mockResolvedValue({ ok: true, link: {} }),
     setMembers: vi.fn().mockResolvedValue({ ok: true, members: [] }),
     updateSettings: vi.fn().mockResolvedValue({ ok: true, project: project() }),
+    setSignInOrigins: vi.fn().mockResolvedValue({ ok: true, project: project({ signInOrigins: ["https://idam-sim.example.com"] }) }),
     archive: vi.fn().mockResolvedValue({ ok: true }),
     reply: vi.fn().mockResolvedValue({ ok: true, comment: {} }),
     setStatus: vi.fn().mockResolvedValue({ ok: true, thread: {} }),
@@ -258,6 +259,70 @@ describe("ProjectPage", () => {
 
     expect(act$.updateSettings).toHaveBeenCalledWith({ projectId: "p1", settings: { name: "Renamed", mask_inputs: true, retention_days: 14 } });
     expect(screen.getByText("Settings saved.")).toBeTruthy();
+  });
+
+  it("should list the hub-wide sign-in services in the hint and the project's own in rows", () => {
+    render(
+      <ProjectPage
+        data={pageData({ project: project({ signInOrigins: ["https://idam-sim.example.com"] }) })}
+        tab="settings"
+        actions={actions()}
+        origin="https://hub.example.com"
+      />
+    );
+
+    expect(screen.getByRole("heading", { name: "Allowed sign-in URLs" })).toBeTruthy();
+    expect(screen.getByText(/Sign-in services, such as an IDAM simulator/).textContent).toContain("Always allowed: idam-web-public.aat.platform.hmcts.net.");
+    expect((screen.getByLabelText("Sign-in URL 1") as HTMLInputElement).value).toBe("https://idam-sim.example.com");
+  });
+
+  it("should save the sign-in URLs the owner adds and removes, leaving out blank rows", async () => {
+    const act$ = actions();
+    render(
+      <ProjectPage
+        data={pageData({ project: project({ signInOrigins: ["https://old.example.com"] }) })}
+        tab="settings"
+        actions={act$}
+        origin="https://hub.example.com"
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove sign-in URL 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a sign-in URL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a sign-in URL" }));
+    fireEvent.change(screen.getByLabelText("Sign-in URL 1"), { target: { value: " https://idam-sim.example.com " } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save sign-in URLs" })));
+
+    expect(act$.setSignInOrigins).toHaveBeenCalledWith({ projectId: "p1", origins: ["https://idam-sim.example.com"] });
+    expect(screen.getByText("Sign-in URLs saved.")).toBeTruthy();
+  });
+
+  it("should link a refusal to the row it names, counting the rows that were sent", async () => {
+    const act$ = actions();
+    act$.setSignInOrigins.mockResolvedValue({ ok: false, error: "signInOrigins.1: must be https" });
+    render(<ProjectPage data={pageData()} tab="settings" actions={act$} origin="https://hub.example.com" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add a sign-in URL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a sign-in URL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a sign-in URL" }));
+    fireEvent.change(screen.getByLabelText("Sign-in URL 1"), { target: { value: "https://ok.example.com" } });
+    fireEvent.change(screen.getByLabelText("Sign-in URL 3"), { target: { value: "http://bad.example.com" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save sign-in URLs" })));
+
+    const field = screen.getByLabelText("Sign-in URL 3");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(field.getAttribute("aria-describedby") as string)?.textContent).toBe("must be https");
+    expect(screen.getByLabelText("Sign-in URL 1").getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("should show a refusal that names no row as the section's error", async () => {
+    const act$ = actions();
+    act$.setSignInOrigins.mockResolvedValue({ ok: false, error: "only the project's owner can change it" });
+    render(<ProjectPage data={pageData()} tab="settings" actions={act$} origin="https://hub.example.com" />);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save sign-in URLs" })));
+
+    expect(screen.getByRole("alert").textContent).toBe("only the project's owner can change it");
   });
 
   it("should add a link after checking it, and refuse one the hub will not allow", async () => {
