@@ -45,7 +45,19 @@ function ok() {
 }
 
 function actions(overrides: Partial<ConversationActions> = {}): ConversationActions {
-  return { rename: ok(), pin: ok(), remove: ok(), pinFeedback: ok(), archiveFeedback: ok(), renameForm: ok(), pinForm: ok(), removeForm: ok(), ...overrides };
+  return {
+    rename: ok(),
+    pin: ok(),
+    remove: ok(),
+    pinFeedback: ok(),
+    archiveFeedback: ok(),
+    feedbackTeam: vi.fn(async () => ({ ok: true as const, owner: { oid: "o1", name: "Olive Owner", email: null }, members: [] })),
+    setFeedbackMembers: vi.fn(async () => ({ ok: true as const, members: [] })),
+    renameForm: ok(),
+    pinForm: ok(),
+    removeForm: ok(),
+    ...overrides
+  };
 }
 
 /** The sidebar with two chats, the second of which, "Story draft", is the one open. */

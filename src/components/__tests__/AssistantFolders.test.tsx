@@ -426,7 +426,18 @@ describe("ChatMenu's Move to folder", () => {
 
 describe("AssistantShell with folders", () => {
   function actions(): ConversationActions {
-    return { rename: ok(), pin: ok(), remove: ok(), pinFeedback: ok(), archiveFeedback: ok(), renameForm: ok(), pinForm: ok(), removeForm: ok() };
+    return {
+      rename: ok(),
+      pin: ok(),
+      remove: ok(),
+      pinFeedback: ok(),
+      archiveFeedback: ok(),
+      feedbackTeam: vi.fn(async () => ({ ok: true as const, owner: { oid: "o1", name: "Olive Owner", email: null }, members: [] })),
+      setFeedbackMembers: vi.fn(async () => ({ ok: true as const, members: [] })),
+      renameForm: ok(),
+      pinForm: ok(),
+      removeForm: ok()
+    };
   }
 
   it("should list the folders in the sidebar and move a chat from its row's menu", async () => {

@@ -5,7 +5,7 @@ import { readAssistantAgent, readGitIdentity, readSchedule, saveSchedule } from 
 import { pinBulkScanSpec, removeBulkScanSpec, renameBulkScanSpec } from "@/app/_actions/bulk-scan";
 import { clearGitIdentity, removeCredential, resetClaudeMd, saveClaudeMd, saveCredential, saveGitIdentity } from "@/app/_actions/credentials";
 import { saveExportDefaults } from "@/app/_actions/export-defaults";
-import { archiveFeedbackProject, pinFeedbackProject } from "@/app/_actions/feedback";
+import { archiveFeedbackProject, getFeedbackTeam, pinFeedbackProject, setFeedbackMembers } from "@/app/_actions/feedback";
 import { createFolder, moveConversationToFolder } from "@/app/_actions/folders";
 import { deleteTemplate, saveTemplate } from "@/app/_actions/templates";
 import { pasteLoginCode, reconnectSignIn, restartVirtualAgent, saveVirtualAgentPod } from "@/app/_actions/virtual-agents";
@@ -27,6 +27,8 @@ const ROW_ACTIONS: ConversationActions = {
   remove: deleteConversation,
   pinFeedback: pinFeedbackProject,
   archiveFeedback: archiveFeedbackProject,
+  feedbackTeam: getFeedbackTeam,
+  setFeedbackMembers,
   renameForm: renameBulkScanSpec,
   pinForm: pinBulkScanSpec,
   removeForm: removeBulkScanSpec

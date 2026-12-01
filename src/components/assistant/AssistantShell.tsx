@@ -34,6 +34,7 @@ import type { AssistantTemplates } from "@/components/assistant/TemplateSettings
 import { useResizableWidth } from "@/components/assistant/useResizableWidth";
 import { type StartChatAction, WorkflowsMenu } from "@/components/assistant/WorkflowsMenu";
 import { TickIcon } from "@/components/sidebar/icons";
+import type { FeedbackPerson } from "@/feedback/store";
 import type { ModelRoute } from "@/viewer/identity";
 import type { ActionResult } from "@/web/action";
 
@@ -44,6 +45,8 @@ export interface ConversationActions {
   remove: (input: { conversationId: unknown }) => Promise<ActionResult>;
   pinFeedback: (input: { projectId: unknown; pinned: unknown }) => Promise<ActionResult>;
   archiveFeedback: (input: { projectId: unknown }) => Promise<ActionResult>;
+  feedbackTeam: (input: { projectId: unknown }) => Promise<ActionResult<{ owner: FeedbackPerson; members: FeedbackPerson[] }>>;
+  setFeedbackMembers: (input: { projectId: string; memberOids: unknown }) => Promise<ActionResult<{ members: FeedbackPerson[] }>>;
   renameForm: (input: { formId: unknown; name: unknown }) => Promise<ActionResult>;
   pinForm: (input: { formId: unknown; pinned: unknown }) => Promise<ActionResult>;
   removeForm: (input: { formId: unknown }) => Promise<ActionResult>;
@@ -411,6 +414,9 @@ export function AssistantShell({
                                   pinned={item.pinnedAt !== null}
                                   links={item.links}
                                   archivable={item.archivable}
+                                  projectId={item.id}
+                                  loadTeam={actions.feedbackTeam}
+                                  setMembers={actions.setFeedbackMembers}
                                   triggerClassName={triggerClassName}
                                   onOpen={() => setFailed(null)}
                                   onPin={async (pinned) => {

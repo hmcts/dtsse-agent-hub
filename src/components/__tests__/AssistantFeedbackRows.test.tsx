@@ -80,7 +80,19 @@ function form(overrides: Partial<FormLink> = {}): FormLink {
 const ok = () => vi.fn(async () => ({ ok: true as const }));
 
 function actions(overrides: Partial<ConversationActions> = {}): ConversationActions {
-  return { rename: ok(), pin: ok(), remove: ok(), pinFeedback: ok(), archiveFeedback: ok(), renameForm: ok(), pinForm: ok(), removeForm: ok(), ...overrides };
+  return {
+    rename: ok(),
+    pin: ok(),
+    remove: ok(),
+    pinFeedback: ok(),
+    archiveFeedback: ok(),
+    feedbackTeam: vi.fn(async () => ({ ok: true as const, owner: { oid: "o1", name: "Olive Owner", email: null }, members: [] })),
+    setFeedbackMembers: vi.fn(async () => ({ ok: true as const, members: [] })),
+    renameForm: ok(),
+    pinForm: ok(),
+    removeForm: ok(),
+    ...overrides
+  };
 }
 
 function shell(items: SidebarItem[], props: { actions?: ConversationActions; activeId?: string | null; mentions?: number | null } = {}) {
@@ -165,7 +177,7 @@ describe("a feedback project's menu", () => {
     const items = within(screen.getByRole("menu", { name: "Options for Claim journey" }))
       .getAllByRole("menuitem")
       .map((item) => item.textContent);
-    expect(items).toEqual(["Pin", "Archive project"]);
+    expect(items).toEqual(["Pin", "Share project…", "Archive project"]);
   });
 
   it("should pin it for the viewer when Pin is chosen, and offer Unpin once it is pinned", async () => {
@@ -256,6 +268,99 @@ describe("a feedback project's menu", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Archive" })));
 
     expect(screen.getByRole("alert").textContent).toBe("only the project's owner can change it");
+  });
+
+  it("should offer Share project only to the owner", () => {
+    const { unmount } = render(shell([project({ archivable: false })]));
+    openMenu();
+    expect(screen.queryByRole("menuitem", { name: "Share project…" })).toBeNull();
+    unmount();
+
+    render(shell([project({ archivable: true })]));
+    openMenu();
+    expect(screen.getByRole("menuitem", { name: "Share project…" })).toBeTruthy();
+  });
+
+  it("should list the owner and the team in the share dialog", async () => {
+    const feedbackTeam = vi.fn(async () => ({
+      ok: true as const,
+      owner: { oid: "o1", name: "Olive Owner", email: null },
+      members: [{ oid: "m1", name: "Mo Member", email: null }]
+    }));
+    render(shell([project({ archivable: true })], { actions: actions({ feedbackTeam }) }));
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+
+    expect(feedbackTeam).toHaveBeenCalledWith({ projectId: "p1" });
+    const team = within(screen.getByRole("dialog", { name: "Share Claim journey" })).getByRole("list", { name: "Team" });
+    expect(team.textContent).toBe("Olive Owner ownerMo Member");
+  });
+
+  it("should save the team's oids through setMembers from the share dialog", async () => {
+    const setFeedbackMembers = vi.fn(async () => ({ ok: true as const, members: [] }));
+    const feedbackTeam = vi.fn(async () => ({
+      ok: true as const,
+      owner: { oid: "o1", name: "Olive Owner", email: null },
+      members: [{ oid: "m1", name: "Mo Member", email: null }]
+    }));
+    render(shell([project({ archivable: true })], { actions: actions({ feedbackTeam, setFeedbackMembers }) }));
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Mo Member" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save team" })));
+
+    expect(setFeedbackMembers).toHaveBeenCalledWith({ projectId: "p1", memberOids: [] });
+    expect(screen.getByText("The team is saved.")).toBeTruthy();
+  });
+
+  it("should say why the team could not be read in the share dialog", async () => {
+    const feedbackTeam = vi.fn(async () => ({ ok: false as const, error: "that project does not exist" }));
+    render(shell([project({ archivable: true })], { actions: actions({ feedbackTeam }) }));
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+
+    expect(screen.getByRole("alert").textContent).toBe("that project does not exist");
+  });
+
+  it("should copy the project's page link from the share dialog", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    render(shell([project({ archivable: true })]));
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy project link" })));
+
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/assistant/feedback/p1`);
+    expect(screen.getByText("Project link copied.")).toBeTruthy();
+  });
+
+  it("should say so when the project link cannot be copied", async () => {
+    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => Promise.reject(new Error("denied"))) } });
+    render(shell([project({ archivable: true })]));
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy project link" })));
+
+    expect(screen.getByText(/could not be copied/)).toBeTruthy();
+  });
+
+  it("should close the share dialog on Close and on Escape", async () => {
+    render(shell([project({ archivable: true })]));
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    openMenu();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
