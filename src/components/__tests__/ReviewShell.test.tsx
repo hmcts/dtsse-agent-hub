@@ -194,6 +194,7 @@ function shell() {
       frameSrc={FRAME_SRC}
       projectName="Claims prototype"
       linkLabel="Version 1"
+      otherLinks={[]}
       viewerName="Ann Reviewer"
       maskInputs={true}
       retentionDays={30}
@@ -316,6 +317,7 @@ describe("ReviewShell", () => {
       token: TOKEN,
       projectName: "Claims prototype",
       linkLabel: "Version 1",
+      otherLinks: [],
       viewerName: "Ann Reviewer",
       maskInputs: true,
       retentionDays: 30

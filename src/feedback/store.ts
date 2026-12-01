@@ -482,3 +482,15 @@ export async function mentionablePeople(db: Database, projectId: string, linkId:
   });
   return rows;
 }
+
+/**
+ * The project's other live links, oldest first, for the review page's link switcher. Links made in one transaction
+ * share a `createdAt`, so they come back by label and then id.
+ */
+export async function otherLiveLinks(db: Database, link: Pick<FoundFeedbackLink, "id" | "projectId">): Promise<{ label: string; token: string }[]> {
+  return await db.feedbackLink.findMany({
+    where: { projectId: link.projectId, revokedAt: null, id: { not: link.id } },
+    orderBy: [{ createdAt: "asc" }, { label: "asc" }, { id: "asc" }],
+    select: { label: true, token: true }
+  });
+}

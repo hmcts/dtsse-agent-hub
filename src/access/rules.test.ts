@@ -34,6 +34,7 @@ import {
   canRequestPodJob,
   canSeeFeedbackRecording,
   canSeeFeedbackTeamNotes,
+  canSeeOtherFeedbackLinks,
   canSessionUseAttachment,
   canShareConversationWith,
   canSuggestPerson,
@@ -1089,6 +1090,14 @@ describe("prototype feedback", () => {
       expect(canChangeFeedbackProject("owner")).toBe(true);
       expect(canChangeFeedbackProject("member")).toBe(false);
       expect(canChangeFeedbackProject("none")).toBe(false);
+    });
+  });
+
+  describe("canSeeOtherFeedbackLinks", () => {
+    it("should show the other links to the team and to a reviewer, and to nobody else", () => {
+      expect(canSeeOtherFeedbackLinks("team")).toBe(true);
+      expect(canSeeOtherFeedbackLinks("reviewer")).toBe(true);
+      expect(canSeeOtherFeedbackLinks("none")).toBe(false);
     });
   });
 

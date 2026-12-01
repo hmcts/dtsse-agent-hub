@@ -662,6 +662,17 @@ export function feedbackLinkAccess(viewerOid: string, link: FeedbackLinkRef, mem
   return feedbackProjectAccess(viewerOid, link.project, memberOids) === "none" ? "reviewer" : "team";
 }
 
+/**
+ * Whether the viewer is shown the project's other live links, for the review page's link switcher: the team and a
+ * reviewer, and nobody who has no access to the link.
+ *
+ * This is deliberate, and it has a consequence: a viewer of one live link can reach every other live link of the
+ * project, since the switcher lists them with their tokens. Holding any one link is holding them all.
+ */
+export function canSeeOtherFeedbackLinks(linkAccess: FeedbackLinkAccess): boolean {
+  return linkAccess === "team" || linkAccess === "reviewer";
+}
+
 /** Whether the viewer may play a recording: the team plays every one, a reviewer only their own. */
 export function canSeeFeedbackRecording(access: FeedbackLinkAccess, viewerOid: string, authorOid: string): boolean {
   return access === "team" || (access === "reviewer" && viewerOid === authorOid);

@@ -71,6 +71,7 @@ export function Badge({ status, children }: Readonly<{ status: string; children?
 
 const PATHS = {
   chevron: "M6 4l4 4-4 4",
+  chevronDown: "M4 6l4 4 4-4",
   check: "M3.5 8.5l3 3 6-7",
   comment: "M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z",
   railLeft: "M2.5 3h11v10h-11zM6 3v10",
