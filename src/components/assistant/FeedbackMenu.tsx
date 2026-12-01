@@ -184,16 +184,7 @@ export function FeedbackMenu({
         </div>
       )}
       {sharing ? (
-        <ShareProjectDialog
-          projectId={projectId}
-          title={title}
-          loadTeam={loadTeam}
-          setMembers={setMembers}
-          onClose={() => {
-            setSharing(false);
-            trigger.current?.focus();
-          }}
-        />
+        <ShareProjectDialog projectId={projectId} title={title} loadTeam={loadTeam} setMembers={setMembers} onClose={() => setSharing(false)} />
       ) : null}
     </div>
   );

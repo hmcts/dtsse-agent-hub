@@ -12,12 +12,15 @@ export function TeamEditor({
   projectId,
   ownerOid,
   members,
-  setMembers
+  setMembers,
+  onSaved
 }: Readonly<{
   projectId: string;
   ownerOid: string;
   members: readonly FeedbackPerson[];
   setMembers: (input: { projectId: string; memberOids: unknown }) => Promise<ActionResult<{ members: FeedbackPerson[] }>>;
+  /** Told the saved team, for a parent that keeps the members this compares against. */
+  onSaved?: (members: FeedbackPerson[]) => void;
 }>) {
   const router = useRouter();
   const [people, setPeople] = useState<PickedPerson[]>([...members]);
@@ -35,6 +38,7 @@ export function TeamEditor({
       return;
     }
     setPeople(result.members);
+    onSaved?.(result.members);
     setMessage({ ok: true, text: "The team is saved." });
     router.refresh();
   }

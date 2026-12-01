@@ -293,8 +293,10 @@ describe("a feedback project's menu", () => {
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
 
     expect(feedbackTeam).toHaveBeenCalledWith({ projectId: "p1" });
-    const team = within(screen.getByRole("dialog", { name: "Share Claim journey" })).getByRole("list", { name: "Team" });
-    expect(team.textContent).toBe("Olive Owner ownerMo Member");
+    const dialog = screen.getByRole("dialog", { name: "Share Claim journey" });
+    expect(within(dialog).getByText("Owner: Olive Owner")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Remove Mo Member" })).toBeTruthy();
+    expect(within(dialog).queryByRole("list", { name: "Team" })).toBeNull();
   });
 
   it("should save the team's oids through setMembers from the share dialog", async () => {
@@ -313,6 +315,8 @@ describe("a feedback project's menu", () => {
 
     expect(setFeedbackMembers).toHaveBeenCalledWith({ projectId: "p1", memberOids: [] });
     expect(screen.getByText("The team is saved.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save team" }).hasAttribute("disabled")).toBe(true);
+    expect(refresh).toHaveBeenCalled();
   });
 
   it("should say why the team could not be read in the share dialog", async () => {
@@ -349,13 +353,28 @@ describe("a feedback project's menu", () => {
     expect(screen.getByText(/could not be copied/)).toBeTruthy();
   });
 
-  it("should close the share dialog on Close and on Escape", async () => {
+  it("should keep Tab inside the share dialog", async () => {
+    const user = userEvent.setup();
     render(shell([project({ archivable: true })]));
 
     openMenu();
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const dialog = screen.getByRole("dialog", { name: "Share Claim journey" });
+    for (let press = 0; press < 8; press += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  });
+
+  it("should close the share dialog on Close and on Escape", async () => {
+    render(shell([project({ archivable: true })]));
+
+    openMenu();
+    screen.getByRole("menuitem", { name: "Share project…" }).focus();
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Options for Claim journey" }));
 
     openMenu();
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
