@@ -107,6 +107,39 @@ describe("MentionInput", () => {
     expect(onSubmit).toHaveBeenCalled();
   });
 
+  it("should put the shortcut in the placeholder and on the textarea when it can submit", () => {
+    render(<MentionInput value="" onChange={vi.fn()} people={PEOPLE} label="Comment" placeholder="Your comment…" onSubmit={vi.fn()} />);
+    const box = screen.getByRole("combobox", { name: "Comment" });
+    expect(box.getAttribute("placeholder")).toBe("Your comment… (Ctrl+Enter to save)");
+    expect(box.getAttribute("aria-keyshortcuts")).toBe("Control+Enter Meta+Enter");
+  });
+
+  it("should leave the placeholder and shortcut off when it cannot submit", () => {
+    render(<MentionInput value="" onChange={vi.fn()} people={PEOPLE} label="Comment" placeholder="Your comment…" />);
+    const box = screen.getByRole("combobox", { name: "Comment" });
+    expect(box.getAttribute("placeholder")).toBe("Your comment…");
+    expect(box.hasAttribute("aria-keyshortcuts")).toBe(false);
+  });
+
+  it("should submit on Ctrl+Enter with the list open, and not insert the person", () => {
+    const onSubmit = vi.fn();
+    render(<Box onSubmit={onSubmit} />);
+    const box = screen.getByRole("combobox", { name: "Comment" }) as HTMLTextAreaElement;
+    type(box, "Hi @an");
+    expect(box.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(box.value).toBe("Hi @an");
+  });
+
+  it("should not submit on Ctrl+Enter while an input method is composing", () => {
+    const onSubmit = vi.fn();
+    render(<Box onSubmit={onSubmit} />);
+    const box = screen.getByRole("combobox", { name: "Comment" });
+    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("should hand its element to a ref object or function", () => {
     const object = { current: null as HTMLTextAreaElement | null };
     const callback = vi.fn();

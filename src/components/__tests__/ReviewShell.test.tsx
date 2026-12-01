@@ -630,6 +630,18 @@ describe("ReviewShell's refusals and dialogs", () => {
     expect(screen.queryByRole("form", { name: "New comment" })).toBeNull();
   });
 
+  it("should carry the save shortcut in the box and not in a line or on the button when a comment is being written", async () => {
+    shell();
+    await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+    await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: [] });
+    const box = screen.getByRole("combobox", { name: "Your comment" });
+    expect(box.getAttribute("placeholder")).toBe("What do you think? Type @ to name someone. (Ctrl+Enter to save)");
+    expect(screen.queryByText(/to save/)).toBeNull();
+    const save = screen.getByRole("button", { name: "Save comment" });
+    expect(save.getAttribute("title")).toBeNull();
+    expect(save.getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+
   it("should save a comment without a snapshot when the page sent none, and say so when the snapshot upload fails", async () => {
     blobStatus = 403;
     shell();

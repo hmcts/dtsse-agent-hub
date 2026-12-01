@@ -101,10 +101,7 @@ export function CommentsRail({
               disabled={saving}
               onSubmit={onSave}
             />
-            <div className="flex items-center gap-2">
-              <p className="mr-auto text-[11px] text-asst-faint">
-                <Key>Ctrl</Key>+<Key>Enter</Key> to save
-              </p>
+            <div className="flex items-center justify-end gap-2">
               <button type="button" onClick={onDiscard} className={button("quiet")}>
                 Discard
               </button>
