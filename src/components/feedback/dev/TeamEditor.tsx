@@ -51,9 +51,13 @@ export function TeamEditor({
           Save team
         </button>
       </div>
-      <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
-        {message?.text ?? ""}
-      </p>
+      {message?.ok === false ? (
+        <p role="alert" className="text-[13px] text-asst-error">
+          {message.text}
+        </p>
+      ) : (
+        <output className="block text-[13px] text-asst-ok">{message?.text ?? ""}</output>
+      )}
     </div>
   );
 }

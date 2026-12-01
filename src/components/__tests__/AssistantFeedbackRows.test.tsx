@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationLink, FeedbackProjectLink, FormLink, SidebarItem } from "@/assistant/views";
 import { AssistantShell, type ConversationActions } from "@/components/assistant/AssistantShell";
+import { conversationActions as actions, ok } from "./assistant-actions";
 
 const refresh = vi.fn();
 const push = vi.fn();
@@ -73,24 +74,6 @@ function form(overrides: Partial<FormLink> = {}): FormLink {
     pinnedAt: null,
     marked: true,
     signedOff: false,
-    ...overrides
-  };
-}
-
-const ok = () => vi.fn(async () => ({ ok: true as const }));
-
-function actions(overrides: Partial<ConversationActions> = {}): ConversationActions {
-  return {
-    rename: ok(),
-    pin: ok(),
-    remove: ok(),
-    pinFeedback: ok(),
-    archiveFeedback: ok(),
-    feedbackTeam: vi.fn(async () => ({ ok: true as const, owner: { oid: "o1", name: "Olive Owner", email: null }, members: [] })),
-    setFeedbackMembers: vi.fn(async () => ({ ok: true as const, members: [] })),
-    renameForm: ok(),
-    pinForm: ok(),
-    removeForm: ok(),
     ...overrides
   };
 }

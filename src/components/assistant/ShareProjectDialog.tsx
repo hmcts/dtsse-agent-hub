@@ -79,10 +79,13 @@ export function ShareProjectDialog({
           Copy project link
         </button>
       </div>
-      <p role="status" className="text-[13px]">
-        {copied === null ? "" : copied ? "Project link copied." : "The link could not be copied; copy it from the address bar of the project's page."}
-      </p>
+      <output className="block text-[13px]">{copiedText(copied)}</output>
     </AssistantModal>,
     document.body
   );
+}
+
+function copiedText(copied: boolean | null): string {
+  if (copied === null) return "";
+  return copied ? "Project link copied." : "The link could not be copied; copy it from the address bar of the project's page.";
 }
