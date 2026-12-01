@@ -251,7 +251,7 @@ describe("epics and stories added on the page", () => {
     expect(await status(moveScenarioGroup(prisma, ALICE.oid, "not-a-uuid", "up"))).toBe(404);
   });
 
-  it("should add stories after the epic's others on the first live link, with no recipe, and skip a Jira key the project has", async () => {
+  it("should add stories after the epic's others on the first live link, with no recipe, drop a key repeated in the list, and skip a Jira key the project has", async () => {
     const project = await setUp();
     const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
     const other = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Other" });
@@ -262,7 +262,7 @@ describe("epics and stories added on the page", () => {
         { title: "A again", jiraKey: "HDPI-2", story: "a" },
         { title: "B", story: "b", linkId: project.links[1]?.id }
       ])
-    ).toEqual({ added: 2, skipped: 1, left: 0 });
+    ).toEqual({ added: 2, skipped: 0, left: 0 });
     expect(await addScenarios(prisma, ALICE.oid, other.id, [{ title: "A elsewhere", jiraKey: "HDPI-2", story: "a" }])).toEqual({
       added: 0,
       skipped: 1,
