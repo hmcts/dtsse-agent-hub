@@ -67,7 +67,13 @@ describe("trying a scenario", () => {
 
     const scenario = await scenarioForTest(prisma, BOB.oid, scenarioId);
 
-    expect(scenario).toEqual({ projectId: project.id, recipe: RECIPE, target: "https://claims-v1.herokuapp.com", secrets: { PASSWORD: "hunter2" } });
+    expect(scenario).toEqual({
+      projectId: project.id,
+      recipe: RECIPE,
+      target: "https://claims-v1.herokuapp.com",
+      secrets: { PASSWORD: "hunter2" },
+      signInOrigins: []
+    });
   });
 
   it("should refuse anyone off the team, an archived project and a revoked link", async () => {
