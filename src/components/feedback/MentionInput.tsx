@@ -1,6 +1,7 @@
 "use client";
 
 import { type KeyboardEvent, type Ref, useId, useRef, useState } from "react";
+import { sendsMessage, useModifierName } from "@/components/assistant/shortcuts";
 
 /**
  * A comment box that offers people to `@` name as their name is typed. The hub matches a mention by the whole name
@@ -62,11 +63,12 @@ export function MentionInput({
   disabled?: boolean;
   rows?: number;
   autoFocus?: boolean;
-  /** Ctrl+Enter or Cmd+Enter. */
+  /** Ctrl+Enter or Cmd+Enter, which works with the list of people open too. The placeholder and `aria-keyshortcuts` say so. */
   onSubmit?: () => void;
   inputRef?: Ref<HTMLTextAreaElement>;
 }) {
   const ids = useId();
+  const mod = useModifierName();
   const listId = `${ids}-people`;
   const local = useRef<HTMLTextAreaElement | null>(null);
   const [caret, setCaret] = useState(0);
@@ -101,6 +103,11 @@ export function MentionInput({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (onSubmit !== undefined && sendsMessage({ ...event, isComposing: event.nativeEvent.isComposing }, "mod-enter")) {
+      event.preventDefault();
+      onSubmit();
+      return;
+    }
     if (open) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -123,10 +130,6 @@ export function MentionInput({
         return;
       }
     }
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && onSubmit !== undefined) {
-      event.preventDefault();
-      onSubmit();
-    }
   };
 
   return (
@@ -136,7 +139,8 @@ export function MentionInput({
         value={value}
         rows={rows}
         disabled={disabled}
-        placeholder={placeholder}
+        placeholder={onSubmit === undefined ? placeholder : [placeholder, `(${mod}+Enter to save)`].filter(Boolean).join(" ")}
+        aria-keyshortcuts={onSubmit === undefined ? undefined : "Control+Enter Meta+Enter"}
         aria-label={label}
         role="combobox"
         aria-autocomplete="list"

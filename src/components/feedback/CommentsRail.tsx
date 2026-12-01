@@ -105,13 +105,7 @@ export function CommentsRail({
               <button type="button" onClick={onDiscard} className={button("quiet")}>
                 Discard
               </button>
-              <button
-                type="submit"
-                disabled={saving || draftBody.trim() === ""}
-                title="Save comment (Ctrl+Enter)"
-                aria-keyshortcuts="Control+Enter Meta+Enter"
-                className={button("primary")}
-              >
+              <button type="submit" disabled={saving || draftBody.trim() === ""} className={button("primary")}>
                 {saving ? "Saving…" : "Save comment"}
               </button>
             </div>

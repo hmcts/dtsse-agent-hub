@@ -215,14 +215,7 @@ export function ThreadCard({
             {resolved ? null : <Icon name="check" className="size-3.5" />}
             {resolved ? "Reopen" : "Resolve"}
           </button>
-          <button
-            type="button"
-            disabled={pending || reply.trim() === ""}
-            onClick={sendReply}
-            title="Reply (Ctrl+Enter)"
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-            className={`${button("primary", "sm")} ml-auto`}
-          >
+          <button type="button" disabled={pending || reply.trim() === ""} onClick={sendReply} className={`${button("primary", "sm")} ml-auto`}>
             Reply
           </button>
         </div>
