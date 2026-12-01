@@ -13,6 +13,7 @@ import {
   listProjects,
   mentionablePeople,
   openFeedbackLink,
+  otherLiveLinks,
   revokeLink,
   rotateLink,
   setMembers,
@@ -176,6 +177,17 @@ describe("feedback links", () => {
     expect((await findLink(prisma, link.token))?.revokedAt).toBeInstanceOf(Date);
     expect(await refusal(openFeedbackLink(prisma, CAROL.oid, link.token))).toBe(404);
     expect(await refusal(rotateLink(prisma, ALICE.oid, made.id, link.id))).toBe(409);
+  });
+
+  it("should list the project's other live links, leaving out the current and revoked ones", async () => {
+    const made = await project();
+    const [first, second] = made.links;
+    const third = await addLink(prisma, ALICE.oid, made.id, { label: "Version 3", targetUrl: "https://claims-v3.herokuapp.com/", prototypeVersion: null });
+    await revokeLink(prisma, ALICE.oid, made.id, third.id);
+
+    const others = await otherLiveLinks(prisma, (await findLink(prisma, first!.token))!);
+
+    expect(others).toEqual([{ label: "Version 2", token: second!.token }]);
   });
 
   it("should give a rotated link a new token and retire the old one", async () => {

@@ -15,6 +15,7 @@ import {
 import type { ReviewerScenario, ReviewerScenarioGroup } from "@/feedback/reviewer-run-store";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { CommentsRail } from "./CommentsRail";
+import { type LinkChoice, LinkSwitcher } from "./LinkSwitcher";
 import { type RecordingSession, startRecordingSession } from "./recording";
 import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, withRetries } from "./reviewClient";
 import { ScenarioNav } from "./ScenarioNav";
@@ -38,6 +39,8 @@ export interface ReviewShellProps {
   frameSrc: string;
   projectName: string;
   linkLabel: string;
+  /** The project's other live links, for the switcher beside the label. */
+  otherLinks: LinkChoice[];
   viewerName: string;
   maskInputs: boolean;
   retentionDays: number;
@@ -74,7 +77,7 @@ function messageOf(error: unknown): string {
 }
 
 export function ReviewShell(props: ReviewShellProps) {
-  const { token, projectName, linkLabel, viewerName, maskInputs, retentionDays } = props;
+  const { token, projectName, linkLabel, otherLinks, viewerName, maskInputs, retentionDays } = props;
   const api = useMemo(() => props.api ?? reviewApi(token), [props.api, token]);
   // The first ticket until a scenario is set up: the page mints a fresh one each time it renders, as a refresh does,
   // and a new `src` would reload the prototype at the link's landing page, losing the reviewer's place and the page
@@ -526,7 +529,7 @@ export function ReviewShell(props: ReviewShellProps) {
               /
             </span>
             <span className="sr-only"> – </span>
-            <span className="min-w-0 truncate text-asst-muted">{linkLabel}</span>
+            <LinkSwitcher label={linkLabel} others={otherLinks} />
           </h1>
         </div>
         <div className="col-span-2 col-start-1 row-start-2 flex items-center justify-center gap-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1">
