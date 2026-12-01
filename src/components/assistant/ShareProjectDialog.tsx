@@ -19,17 +19,16 @@ export interface ShareProjectActions {
  * Shares a feedback project with collaborators: who is on its team, a picker to change it, and the project's link to
  * send them. The team is read when the dialog opens, so the sidebar's data stays small.
  *
- * It is portalled into the `.asst-theme` element `anchor` sits in, not `body`: it has to leave the transformed sidebar,
- * but every `--asst-*` colour is declared on the theme root, so a sibling of it has no backgrounds or borders.
+ * It is portalled into the `.asst-theme` root, not `body`: it has to leave the transformed sidebar, but every
+ * `--asst-*` colour is declared on the theme root, so a sibling of it has no backgrounds or borders.
  */
 export function ShareProjectDialog({
   projectId,
   title,
-  anchor,
   onClose,
   loadTeam,
   setMembers
-}: Readonly<{ projectId: string; title: string; anchor: HTMLElement | null; onClose: () => void } & ShareProjectActions>) {
+}: Readonly<{ projectId: string; title: string; onClose: () => void } & ShareProjectActions>) {
   const [team, setTeam] = useState<{ owner: FeedbackPerson; members: FeedbackPerson[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -59,6 +58,8 @@ export function ShareProjectDialog({
     }
   }
 
+  if (typeof document === "undefined") return null;
+
   return createPortal(
     <AssistantModal title={`Share ${title}`} onClose={onClose} className="max-w-md">
       <p className="text-[13px] text-asst-muted">Team members can see every comment and recording, manage links and scenarios, and edit the project.</p>
@@ -85,7 +86,7 @@ export function ShareProjectDialog({
       </div>
       <output className="block text-[13px]">{copiedText(copied)}</output>
     </AssistantModal>,
-    anchor?.closest<HTMLElement>(".asst-theme") ?? document.body
+    document.querySelector<HTMLElement>(".asst-theme") ?? document.body
   );
 }
 

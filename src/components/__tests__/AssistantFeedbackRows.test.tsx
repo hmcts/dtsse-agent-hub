@@ -291,8 +291,9 @@ describe("a feedback project's menu", () => {
     openMenu();
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Share project…" })));
 
-    expect(root.contains(screen.getByRole("dialog", { name: "Share Claim journey" }))).toBe(true);
-    root.remove();
+    const dialog = screen.getByRole("dialog", { name: "Share Claim journey" });
+    expect(root.contains(dialog)).toBe(true);
+    expect(screen.getByRole("complementary", { name: "Conversations" }).contains(dialog)).toBe(false);
   });
 
   it("should save the team's oids through setMembers from the share dialog", async () => {
