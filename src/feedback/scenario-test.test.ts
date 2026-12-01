@@ -22,9 +22,16 @@ function clock() {
 }
 
 describe("signInOrigins", () => {
-  it("should name each sign-in service by its host name, leaving out an address the hub would not use", () => {
+  it("should name each sign-in service by its host, leaving out an address the hub would not use", () => {
     expect(signInOrigins(ENV)).toEqual({ "idam.platform.hmcts.net": "https://idam.platform.hmcts.net" });
     expect(signInOrigins({})).toEqual({});
+  });
+
+  it("should name a service on a port by its host and port, so two ports are two services", () => {
+    expect(signInOrigins({ NODE_ENV: "development", FEEDBACK_ALLOW_PRIVATE_TARGETS: "true" }, ["http://localhost:5062", "http://localhost:5063"])).toEqual({
+      "localhost:5062": "http://localhost:5062",
+      "localhost:5063": "http://localhost:5063"
+    });
   });
 
   it("should add the project's own services to the hub-wide ones, each once", () => {

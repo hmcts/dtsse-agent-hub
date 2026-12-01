@@ -10,6 +10,7 @@ const store = {
   setMembers: vi.fn(),
   updateSettings: vi.fn(),
   setSignInOrigins: vi.fn(),
+  ownedLinkOrigins: vi.fn(),
   archiveProject: vi.fn(),
   getProject: vi.fn()
 };
@@ -149,7 +150,11 @@ describe("the owner's changes", () => {
 });
 
 describe("setFeedbackSignInOrigins", () => {
-  it("should save the checked origins, leaving out one the hub-wide list has", async () => {
+  beforeEach(() => {
+    store.ownedLinkOrigins.mockResolvedValue(["https://proto.example.com"]);
+  });
+
+  it("should save the checked origins, keeping one the hub-wide list has, and say how many repeats it merged", async () => {
     store.setSignInOrigins.mockResolvedValue({ id: "p" });
 
     expect(
@@ -157,14 +162,33 @@ describe("setFeedbackSignInOrigins", () => {
         projectId: "p",
         origins: ["https://idam-sim.example.com", "https://other.example.com/", "https://other.example.com"]
       })
-    ).toEqual({ ok: true, project: { id: "p" } });
-    expect(store.setSignInOrigins).toHaveBeenCalledWith({}, "alice-oid", "p", ["https://other.example.com"]);
+    ).toEqual({ ok: true, project: { id: "p" }, merged: 1 });
+    expect(store.setSignInOrigins).toHaveBeenCalledWith({}, "alice-oid", "p", ["https://idam-sim.example.com", "https://other.example.com"]);
+  });
+
+  it("should refuse the address of one of the project's links, naming its row", async () => {
+    expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: ["https://ok.example.com", "https://proto.example.com"] })).toEqual({
+      ok: false,
+      error: "sign_in_origins.1: that is this prototype's own address"
+    });
+    expect(store.setSignInOrigins).not.toHaveBeenCalled();
+  });
+
+  it("should check ownership before resolving any address", async () => {
+    store.ownedLinkOrigins.mockRejectedValue(new HttpError(403, "only the project's owner can change it"));
+    resolves = false;
+
+    expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: ["https://gone.example.com"] })).toEqual({
+      ok: false,
+      error: "only the project's owner can change it"
+    });
+    expect(store.setSignInOrigins).not.toHaveBeenCalled();
   });
 
   it("should refuse an origin with a path, naming its row, and save nothing", async () => {
     expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: ["https://ok.example.com", "https://idam.example.com/login"] })).toEqual({
       ok: false,
-      error: "signInOrigins.1: must be an origin only, with no path, query or fragment"
+      error: "sign_in_origins.1: must be an origin only, with no path, query or fragment"
     });
     expect(store.setSignInOrigins).not.toHaveBeenCalled();
   });
@@ -174,7 +198,7 @@ describe("setFeedbackSignInOrigins", () => {
 
     expect(await actions.setFeedbackSignInOrigins({ projectId: "p", origins: ["https://gone.example.com"] })).toEqual({
       ok: false,
-      error: "signInOrigins.0: must be on the public internet"
+      error: "sign_in_origins.0: must be on the public internet"
     });
     expect(store.setSignInOrigins).not.toHaveBeenCalled();
   });

@@ -464,6 +464,13 @@ export async function updateSettings(
   return await getProject(prisma, viewerOid, projectId);
 }
 
+/** The origins of the project's links, for the project's owner: the addresses a sign-in service must not be. */
+export async function ownedLinkOrigins(prisma: PrismaClient, viewerOid: string, projectId: string): Promise<string[]> {
+  await ownedProject(prisma, viewerOid, projectId);
+  const links = await prisma.feedbackLink.findMany({ where: { projectId }, select: { origin: true } });
+  return links.map(({ origin }) => origin);
+}
+
 /** Replaces the sign-in services, beyond the hub-wide ones, that the project's links and scenarios may use. */
 export async function setSignInOrigins(
   prisma: PrismaClient,

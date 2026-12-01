@@ -32,7 +32,7 @@ export interface ProjectActions {
   rotateLink: (input: Id & { linkId: unknown }) => Promise<ActionResult<{ link: FeedbackLinkView }>>;
   setMembers: (input: Id & { memberOids: unknown }) => Promise<ActionResult<{ members: FeedbackPerson[] }>>;
   updateSettings: (input: Id & { settings: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
-  setSignInOrigins: (input: Id & { origins: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
+  setSignInOrigins: (input: Id & { origins: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView; merged: number }>>;
   archive: (input: Id) => Promise<ActionResult>;
   reply: (input: Id & { threadId: unknown; body: unknown }) => Promise<ActionResult<{ comment: FeedbackCommentView }>>;
   setStatus: (input: Id & { threadId: unknown; status: unknown }) => Promise<ActionResult<{ thread: FeedbackThreadView }>>;
@@ -544,10 +544,15 @@ function hostsOf(urls: readonly string[]): string[] {
   return urls.filter((url) => URL.canParse(url)).map((url) => new URL(url).host);
 }
 
-/** The row an error from the action names, `signInOrigins.<row>: …`, and what it says. */
+/** The row an error from the action names, `sign_in_origins.<row>: …`, and what it says. */
 function rowErrorOf(error: string): { row: number; text: string } | null {
-  const match = /^signInOrigins\.(\d+): (.*)$/.exec(error);
+  const match = /^sign_in_origins\.(\d+): (.*)$/.exec(error);
   return match === null ? null : { row: Number(match[1]), text: match[2] as string };
+}
+
+interface OriginRow {
+  id: number;
+  value: string;
 }
 
 function SignInOrigins({
@@ -559,31 +564,33 @@ function SignInOrigins({
 }: Readonly<{ projectId: string; saved: string[]; hubWide: string[]; disabled: boolean; actions: ProjectActions }>) {
   const router = useRouter();
   const ids = useId();
-  const [rows, setRows] = useState(saved);
+  const nextId = useRef(0);
+  const rowsOf = (values: readonly string[]): OriginRow[] => values.map((value) => ({ id: nextId.current++, value }));
+  const [rows, setRows] = useState(() => rowsOf(saved));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [rowError, setRowError] = useState<{ row: number; text: string } | null>(null);
+  const [rowError, setRowError] = useState<{ id: number; text: string } | null>(null);
   const always = hostsOf(hubWide);
+  const locked = disabled || busy;
 
   async function save(): Promise<void> {
     setBusy(true);
     setMessage(null);
     setRowError(null);
-    const kept = rows.map((row) => row.trim());
-    const origins = kept.filter((row) => row !== "");
-    const result = await call(() => actions.setSignInOrigins({ projectId, origins }));
+    const sent = rows.filter((row) => row.value.trim() !== "");
+    const result = await call(() => actions.setSignInOrigins({ projectId, origins: sent.map((row) => row.value.trim()) }));
     setBusy(false);
     if (result.ok) {
-      setRows(result.project.signInOrigins);
-      setMessage({ ok: true, text: "Sign-in URLs saved." });
+      setRows(rowsOf(result.project.signInOrigins));
+      setMessage({ ok: true, text: result.merged > 0 ? `Saved; ${plural(result.merged, "repeated URL")} merged.` : "Sign-in URLs saved." });
       router.refresh();
       return;
     }
     const found = rowErrorOf(result.error);
     // The action counts the rows it was sent, which are the non-blank ones.
-    const row = found === null ? -1 : kept.map((value, index) => (value === "" ? -1 : index)).filter((index) => index >= 0)[found.row];
+    const row = found === null ? undefined : sent[found.row];
     if (found !== null && row !== undefined) {
-      setRowError({ row, text: found.text });
+      setRowError({ id: row.id, text: found.text });
     } else {
       setMessage({ ok: false, text: result.error });
     }
@@ -608,31 +615,37 @@ function SignInOrigins({
       </p>
       <ul className="flex flex-col gap-2">
         {rows.map((row, index) => (
-          <li key={index} className="flex flex-col gap-1">
+          <li key={row.id} className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
               <input
                 aria-label={`Sign-in URL ${index + 1}`}
-                aria-describedby={rowError?.row === index ? `${ids}-error-${index}` : `${ids}-hint`}
-                aria-invalid={rowError?.row === index}
+                aria-describedby={rowError?.id === row.id ? `${ids}-error-${row.id}` : `${ids}-hint`}
+                aria-invalid={rowError?.id === row.id}
                 type="url"
                 placeholder="https://"
-                value={row}
-                disabled={disabled}
-                onChange={(event) => setRows(rows.map((value, at) => (at === index ? event.target.value : value)))}
+                value={row.value}
+                disabled={locked}
+                onChange={(event) => {
+                  setRowError((current) => (current?.id === row.id ? null : current));
+                  setRows(rows.map((other) => (other.id === row.id ? { ...other, value: event.target.value } : other)));
+                }}
                 className={`${FIELD} flex-1`}
               />
               <button
                 type="button"
                 className={SECONDARY}
-                disabled={disabled}
+                disabled={locked}
                 aria-label={`Remove sign-in URL ${index + 1}`}
-                onClick={() => setRows(rows.filter((_, at) => at !== index))}
+                onClick={() => {
+                  setRowError((current) => (current?.id === row.id ? null : current));
+                  setRows(rows.filter((other) => other.id !== row.id));
+                }}
               >
                 Remove
               </button>
             </div>
-            {rowError?.row === index ? (
-              <p id={`${ids}-error-${index}`} className="text-[13px] text-asst-error">
+            {rowError?.id === row.id ? (
+              <p id={`${ids}-error-${row.id}`} className="text-[13px] text-asst-error">
                 {rowError.text}
               </p>
             ) : null}
@@ -640,10 +653,10 @@ function SignInOrigins({
         ))}
       </ul>
       <div className="flex gap-2">
-        <button type="button" className={SECONDARY} disabled={disabled || rows.length >= MAX_SIGN_IN_ORIGINS} onClick={() => setRows([...rows, ""])}>
+        <button type="button" className={SECONDARY} disabled={locked || rows.length >= MAX_SIGN_IN_ORIGINS} onClick={() => setRows([...rows, ...rowsOf([""])])}>
           Add a sign-in URL
         </button>
-        <button type="submit" className={PRIMARY} disabled={busy || disabled}>
+        <button type="submit" className={PRIMARY} disabled={locked}>
           Save sign-in URLs
         </button>
       </div>

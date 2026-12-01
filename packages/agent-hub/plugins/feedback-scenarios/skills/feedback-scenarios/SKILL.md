@@ -114,7 +114,7 @@ A captured name cannot be a built-in or repeat a var.
 **Templates.** Any string may use `{{name}}`: a declared var, a value captured by an earlier step, or a built-in:
 - `{{uuid}}` and `{{now}}`: fresh at each use, so put one in a `var` to use it twice;
 - `{{target}}`: the link's origin;
-- `{{signIn:<host>}}`: the origin of a sign-in service the hub allows, by its host name, such as an IDAM simulator. The
+- `{{signIn:<host[:port]>}}`: the origin of a sign-in service the hub allows, by its host and its port if it has one, such as an IDAM simulator. The
   first message lists the allowed ones. A service that is not listed cannot be called: if the recipe needs one, ask the
   project's owner to add its URL under the project's Settings, Allowed sign-in URLs, and do not try to work round it;
 - `{{secret:<name>}}`: a named secret of the project (a password, an API key). The first message lists the names. The

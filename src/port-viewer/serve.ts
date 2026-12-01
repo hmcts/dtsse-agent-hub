@@ -523,6 +523,11 @@ function signInHostsOf(origins: readonly string[]): string[] {
  * cookie names and a run of theirs on this link, and the next hop is worked out here from the configured services,
  * never from the request. The run is read at every hop but the last, which takes it: a second hand-off, or anyone
  * else's, is 410, and a chain left unfinished can be started again until the run expires.
+ *
+ * Every service is visited, not only those the run has cookies for: the cookies an earlier scenario left under a
+ * service's prefix are sent only to that prefix, and the hub cannot tell which services earlier runs used, so skipping
+ * one would leave its session in the browser. A hop for a service the run has no cookies for only expires; cookies are
+ * set only for the services in `run.signInCookies` (see `signInHandoffCookies`).
  */
 async function serveScenarioHandoff(
   request: Request,
