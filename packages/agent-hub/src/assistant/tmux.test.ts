@@ -1,4 +1,4 @@
-// The tmux wrapper: the argv each call builds, and the real `execFile` path against a fake tmux on PATH.
+// The tmux wrapper: the argv each call builds, and the real `execFile` path against a fake tmux given by path.
 //
 // The workspace suite tested none of this — `assistant.test.mjs` only ever used a fake tmux — so these are new,
 // and the fake tmux below is the one the supervisor's own tests drive through `createAssistantSupervisor`.
@@ -8,11 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { canRunProgram, claudeCommand, commandProgram, createTmux, PROMPT_FILE, type TmuxExec, type TmuxResult, tmuxName } from "./tmux.ts";
+import { canRunProgram, claudeCommand, commandProgram, createTmux, PROMPT_FILE, TMUX_BINARY, type TmuxExec, type TmuxResult, tmuxName } from "./tmux.ts";
 
 let binDir: string;
 
-// A `tmux` on PATH that prints its arguments and exits 7 for any call naming the session "fail".
+// A `tmux` that prints its arguments and exits 7 for any call naming the session "fail".
 beforeAll(() => {
   binDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-tmux-"));
   fs.writeFileSync(
@@ -219,6 +219,10 @@ describe("canRunProgram", () => {
 });
 
 describe("createTmux", () => {
+  it("should default to the absolute path the pod image installs tmux at", () => {
+    expect(TMUX_BINARY).toBe("/usr/bin/tmux");
+  });
+
   it("should pass the name, size, working directory and environment when it starts a session", async () => {
     // Arrange
     const { args, exec } = recorder();
@@ -300,7 +304,7 @@ describe("createTmux", () => {
 
     try {
       // Act
-      await createTmux({ env: { PATH: `${dir}:/usr/bin:/bin` }, sleep: async () => {} }).paste("c-1", text);
+      await createTmux({ binary: path.join(dir, "tmux"), sleep: async () => {} }).paste("c-1", text);
 
       // Assert
       const written = fs.readFileSync(captured);
@@ -374,7 +378,7 @@ describe("createTmux", () => {
 
   it("should report the exit code and stderr of the real tmux when send-keys fails", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: binDir } });
+    const tmux = createTmux({ binary: path.join(binDir, "tmux") });
 
     // Act & Assert
     await expect(tmux.sendKeys("fail", "Escape")).rejects.toThrow("tmux send-keys exited 7: no server running");
@@ -382,7 +386,7 @@ describe("createTmux", () => {
 
   it("should list the trimmed session names and say a session exists when tmux answers 0", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: binDir } });
+    const tmux = createTmux({ binary: path.join(binDir, "tmux") });
 
     // Act
     const names = await tmux.list();
@@ -404,15 +408,15 @@ describe("createTmux", () => {
 
   it("should report the exit code and stderr of the real tmux when it fails", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: binDir } });
+    const tmux = createTmux({ binary: path.join(binDir, "tmux") });
 
     // Act & Assert
     await expect(tmux.start({ name: "fail", cwd: "/w", command: "x" })).rejects.toThrow("tmux new-session exited 7: no server running");
   });
 
-  it("should report a code of 1 when tmux is not on PATH at all", async () => {
+  it("should report a code of 1 when the tmux binary does not exist", async () => {
     // Arrange
-    const tmux = createTmux({ env: { PATH: path.join(binDir, "empty") } });
+    const tmux = createTmux({ binary: path.join(binDir, "empty", "tmux") });
 
     // Act & Assert
     expect(await tmux.list()).toEqual([]);

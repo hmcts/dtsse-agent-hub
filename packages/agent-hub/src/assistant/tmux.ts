@@ -17,6 +17,9 @@ export const PROMPT_FILE = fileURLToPath(new URL("../../virtual-agent/assistant-
 
 const TMUX_TIMEOUT_MS = 10000;
 
+/** Where the pod image's apt package puts tmux. Run by this path so no PATH lookup decides which binary starts. */
+export const TMUX_BINARY = "/usr/bin/tmux";
+
 export type TmuxResult = {
   code: number;
   stdout: string;
@@ -103,10 +106,14 @@ export const canRunProgram: ProgramCheck = (program, { cwd, env }) => {
   return search.split(path.delimiter).some((dir) => executableFile(path.resolve(cwd, dir === "" ? "." : dir, program)));
 };
 
-const runTmux: TmuxExec = (args, { env, input }) => {
+function tmuxRunner(binary: string): TmuxExec {
+  return (args, { env, input }) => runTmux(binary, args, { env, input });
+}
+
+const runTmux = (binary: string, args: string[], { env, input }: { env: NodeJS.ProcessEnv; input?: string }): Promise<TmuxResult> => {
   return new Promise((resolve, reject) => {
     let stdinError: Error | undefined;
-    const child = execFile("tmux", args, { env, timeout: TMUX_TIMEOUT_MS }, (err, stdout, stderr) => {
+    const child = execFile(binary, args, { env, timeout: TMUX_TIMEOUT_MS }, (err, stdout, stderr) => {
       // `code` is the exit status for a command that ran and a string like ENOENT for one that could not.
       const status = (err as (Error & { code?: number | string }) | null)?.code;
       const code = err ? (typeof status === "number" ? status : 1) : 0;
@@ -144,6 +151,8 @@ export type Tmux = {
 
 export type CreateTmuxOptions = {
   env?: NodeJS.ProcessEnv;
+  /** The tmux executable, an absolute path; ignored when `exec` is given. */
+  binary?: string;
   exec?: TmuxExec;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -167,7 +176,7 @@ function refusal(command: string, r: TmuxResult): Error {
   return new Error(`tmux ${command} exited ${r.code}${detail}`);
 }
 
-export function createTmux({ env = process.env, exec = runTmux, sleep = realSleep }: CreateTmuxOptions = {}): Tmux {
+export function createTmux({ env = process.env, binary = TMUX_BINARY, exec = tmuxRunner(binary), sleep = realSleep }: CreateTmuxOptions = {}): Tmux {
   const tmux = (args: string[], input?: string) => exec(args, { env, input });
   return {
     // No tmux server, which is what no sessions looks like, is not an error.
