@@ -37,13 +37,15 @@ afterAll(() => {
   fs.rmSync(binDir, { recursive: true, force: true });
 });
 
-function recorder(result: Partial<TmuxResult> = {}): { args: string[][]; exec: TmuxExec } {
+function recorder(result: Partial<TmuxResult> = {}): { args: string[][]; inputs: (string | undefined)[]; exec: TmuxExec } {
   const args: string[][] = [];
-  const exec: TmuxExec = async (a) => {
+  const inputs: (string | undefined)[] = [];
+  const exec: TmuxExec = async (a, opts) => {
     args.push(a);
+    inputs.push(opts.input);
     return { code: 0, stdout: "", stderr: "", ...result };
   };
-  return { args, exec };
+  return { args, inputs, exec };
 }
 
 describe("tmuxName", () => {
@@ -262,17 +264,31 @@ describe("createTmux", () => {
 
   it("should paste a multi-line prompt as one bracketed paste with its line breaks kept, then press Enter, when asked to type it", async () => {
     // Arrange
-    const { args, exec } = recorder();
+    const { args, inputs, exec } = recorder();
 
     // Act
     await createTmux({ exec }).paste("c-1", "line one\nline two");
 
     // Assert
+    expect(inputs).toEqual(["line one\nline two", undefined, undefined]);
     expect(args).toEqual([
-      ["set-buffer", "-b", "ah-c-1", "--", "line one\nline two"],
+      ["load-buffer", "-b", "ah-c-1", "-"],
       ["paste-buffer", "-p", "-r", "-d", "-b", "ah-c-1", "-t", "c-1"],
       ["send-keys", "-t", "c-1", "Enter"]
     ]);
+  });
+
+  it("should keep a prompt over tmux's 16 KiB command limit out of argv when pasting it", async () => {
+    // Arrange
+    const { args, inputs, exec } = recorder();
+    const text = "\u201cquote\u201d \u2013 \u{1F600}\n".repeat(2000);
+
+    // Act
+    await createTmux({ exec }).paste("c-1", text);
+
+    // Assert
+    expect(inputs[0]).toBe(text);
+    expect(args.flat().every((a) => a.length < 100)).toBe(true);
   });
 
   it("should name the failing tmux step, and press nothing, when the buffer cannot be set or pasted", async () => {
@@ -280,7 +296,7 @@ describe("createTmux", () => {
     const { exec } = recorder({ code: 1, stderr: "no server\n" });
 
     // Act & Assert
-    await expect(createTmux({ exec }).paste("c-1", "hi")).rejects.toThrow("tmux set-buffer exited 1: no server");
+    await expect(createTmux({ exec }).paste("c-1", "hi")).rejects.toThrow("tmux load-buffer exited 1: no server");
   });
 
   it("should name paste-buffer and press nothing when the buffer is set but cannot be pasted", async () => {
@@ -293,7 +309,7 @@ describe("createTmux", () => {
 
     // Act & Assert
     await expect(createTmux({ exec }).paste("c-1", "hi")).rejects.toThrow("tmux paste-buffer exited 1: can't find pane");
-    expect(args.map((a) => a[0])).toEqual(["set-buffer", "paste-buffer"]);
+    expect(args.map((a) => a[0])).toEqual(["load-buffer", "paste-buffer"]);
   });
 
   // The supervisor logs a refused `send-keys`, and that log is only honest if this throws: keys are how a session is
