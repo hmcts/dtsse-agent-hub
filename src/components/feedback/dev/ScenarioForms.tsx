@@ -23,11 +23,17 @@ export interface ScenarioFormActions {
 
 /** What importing an epic's stories came to, in a sentence for a status line. */
 export function importedText(counts: StoriesAdded): string {
-  const added = counts.added === 0 ? "No new stories were found in Jira." : `Imported ${plural(counts.added, "story", "stories")} from Jira.`;
-  const skipped = counts.skipped === 0 || counts.added === 0 ? "" : ` ${plural(counts.skipped, "story", "stories")} already here were left as they were.`;
+  const added = plural(counts.added, "story", "stories");
+  let head = "Nothing changed in Jira";
+  if (counts.updated > 0) {
+    head = `Updated ${plural(counts.updated, "story", "stories")}${counts.added > 0 ? ` and added ${counts.added}` : ""} from Jira`;
+  } else if (counts.added > 0) {
+    head = `Added ${added} from Jira`;
+  }
+  const skipped = counts.skipped === 0 ? "" : `; ${counts.skipped} ${counts.skipped === 1 ? "was" : "were"} already in another epic`;
   const left = counts.left === 0 ? "" : ` ${plural(counts.left, "story", "stories")} did not fit in the epic or the project; make room, then import again.`;
   const cut = counts.truncated ? " The epic has more stories than could be read at once; import again for the rest." : "";
-  return `${added}${skipped}${left}${cut}`;
+  return `${head}${skipped}.${left}${cut}`;
 }
 
 /** What an action came to, announced to a screen reader as a status when it worked and as an alert when it did not. */

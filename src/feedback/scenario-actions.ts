@@ -9,7 +9,7 @@ import { jiraKeyFrom, readEpic, readIssue, storyFromJira } from "./jira-source.t
 import { nameableLink } from "./scenario-export.ts";
 import { generateScenariosBody, generationRequest, inputsOf } from "./scenario-generation.ts";
 import { listScenarioSecretNames } from "./scenario-run-store.ts";
-import { addScenarioGroup, addScenarios, listScenarioGroups, scenarioGroupDetails } from "./scenario-store.ts";
+import { addScenarioGroup, addScenarios, listScenarioGroups, refreshScenarios, scenarioGroupDetails } from "./scenario-store.ts";
 import { addScenarioBody, addScenarioGroupBody, issueLines, updateScenarioBody } from "./schemas.ts";
 import { feedbackSignInOrigins } from "./settings.ts";
 import { getProject } from "./store.ts";
@@ -75,19 +75,22 @@ async function storiesWithoutSetUp(
 
 export interface StoriesAdded {
   added: number;
+  /** Stories already in the epic that Jira had changed; always 0 for a new epic. */
+  updated: number;
+  /** Stories left alone because another epic of the project has their key. */
   skipped: number;
   /** Stories that were new but would not fit in the epic or the project, which the team can import again after making room. */
   left: number;
   truncated: boolean;
 }
 
-/** Reads an epic's stories from Jira as the viewer and adds those the project does not have to the epic, as many as fit. */
+/** Reads an epic's stories from Jira as the viewer, refreshes those already in the epic and adds the new ones, as many as fit. */
 async function importStories(db: PrismaClient, viewerOid: string, groupId: string, key: string): Promise<ActionResult<StoriesAdded>> {
   const epic = await readEpic(jiraLookupFor(db, viewerOid), key);
   if (!epic.ok) {
     return { ok: false, error: epic.error };
   }
-  const counts = await addScenarios(db, viewerOid, groupId, epic.value.stories.map(storyFromJira), { partial: true });
+  const counts = await refreshScenarios(db, viewerOid, groupId, epic.value.stories.map(storyFromJira));
   return { ok: true, ...counts, truncated: epic.value.truncated === true };
 }
 
@@ -126,10 +129,10 @@ export async function addEpic(
   const epic = read?.ok ? read.value : null;
   const stories = wantStories && epic !== null ? epic.stories.map(storyFromJira) : [];
   const { id, ...counts } = await addScenarioGroup(db, viewerOid, projectId, { ...body, title: (body.title ?? epic?.summary) as string }, stories);
-  return { ok: true, id, imported: wantStories ? { ...counts, truncated: epic?.truncated === true } : null };
+  return { ok: true, id, imported: wantStories ? { updated: 0, ...counts, truncated: epic?.truncated === true } : null };
 }
 
-/** Adds the stories of an epic that has a Jira key which the project does not have yet; it can be run again. */
+/** Brings the stories of an epic that has a Jira key up to date with Jira, adding new ones; it can be run again. */
 export async function importEpicStories(db: PrismaClient, viewerOid: string, input: { groupId: unknown }): Promise<ActionResult<StoriesAdded>> {
   const groupId = text(input.groupId);
   const group = await scenarioGroupDetails(db, viewerOid, groupId);

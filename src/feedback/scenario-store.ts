@@ -620,3 +620,66 @@ export async function addScenarios(
     NO_GROUP
   );
 }
+
+export interface StoryRefresh extends StoryCounts {
+  /** Stories already in the epic whose title, text or criteria Jira had changed. */
+  updated: number;
+}
+
+const sameCriteria = (stored: unknown, incoming: readonly AcceptanceCriterion[]): boolean =>
+  JSON.stringify((stored as AcceptanceCriterion[]).map(({ title, gherkin }) => [title, gherkin])) ===
+  JSON.stringify(incoming.map(({ title, gherkin }) => [title, gherkin]));
+
+/**
+ * Brings an epic in line with its Jira stories in one transaction: a story whose key is already in the epic has its
+ * title, text and criteria rewritten when they differ (its recipe, background, link, position and runs stay), a key in
+ * another epic of the project is skipped, and new keys are added as `addScenarios` with `partial` does. Stories the
+ * epic has that Jira no longer lists are left alone.
+ */
+export async function refreshScenarios(prisma: PrismaClient, viewerOid: string, groupId: string, stories: readonly NewStory[]): Promise<StoryRefresh> {
+  const { projectId } = await editableGroup(prisma, viewerOid, groupId);
+  return await whileThere(
+    () =>
+      prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM feedback_project WHERE id = ${projectId}::uuid FOR UPDATE`;
+        const rows = await tx.feedbackScenario.findMany({
+          where: { group: { projectId }, jiraKey: { not: null } },
+          select: { id: true, groupId: true, jiraKey: true, title: true, story: true, acceptanceCriteria: true }
+        });
+        const byKey = new Map(rows.map((row) => [row.jiraKey, row]));
+        const seen = new Set<string>();
+        const fresh: NewStory[] = [];
+        const changed: { id: string; story: NewStory }[] = [];
+        let elsewhere = 0;
+        for (const story of stories) {
+          if (story.jiraKey === undefined || seen.has(story.jiraKey)) {
+            continue;
+          }
+          seen.add(story.jiraKey);
+          const row = byKey.get(story.jiraKey);
+          if (row === undefined) {
+            fresh.push(story);
+          } else if (row.groupId !== groupId) {
+            elsewhere += 1;
+          } else if (row.title !== story.title || row.story !== story.story || !sameCriteria(row.acceptanceCriteria, story.acceptanceCriteria ?? [])) {
+            changed.push({ id: row.id, story });
+          }
+        }
+        const now = new Date();
+        await Promise.all(
+          changed.map(({ id, story }) =>
+            tx.feedbackScenario.update({
+              where: { id },
+              data: { title: story.title, story: story.story, acceptanceCriteria: json(story.acceptanceCriteria ?? []), updatedAt: now }
+            })
+          )
+        );
+        const counts = await insertStories(tx, projectId, groupId, fresh, true);
+        if (counts.added > 0 || changed.length > 0) {
+          await notify(tx, { type: "feedback", project_id: projectId, link_id: null });
+        }
+        return { ...counts, skipped: elsewhere, updated: changed.length };
+      }),
+    NO_GROUP
+  );
+}

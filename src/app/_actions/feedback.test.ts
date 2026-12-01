@@ -22,6 +22,7 @@ const runStore = { listScenarioSecretNames: vi.fn() };
 const scenarioStore = {
   addScenarioGroup: vi.fn(),
   addScenarios: vi.fn(),
+  refreshScenarios: vi.fn(),
   deleteScenario: vi.fn(),
   deleteScenarioGroup: vi.fn(),
   listScenarioGroups: vi.fn(),
@@ -582,7 +583,7 @@ describe("the epic and story actions", () => {
 
     const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-1", importStories: true });
 
-    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 2, skipped: 0, left: 0, truncated: false } });
+    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 2, updated: 0, skipped: 0, left: 0, truncated: false } });
     expect(jiraLookup).toHaveBeenCalledWith("jira_epic", "HDPI-1");
     expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Claims", jiraKey: "HDPI-1" }, [
       { title: "Start", jiraKey: "HDPI-2", story: "As a landlord", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] },
@@ -597,7 +598,7 @@ describe("the epic and story actions", () => {
 
     const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true });
 
-    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 1, skipped: 0, left: 1, truncated: false } });
+    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 1, updated: 0, skipped: 0, left: 1, truncated: false } });
   });
 
   it("should keep the typed name and read nothing from Jira when the box is not ticked", async () => {
@@ -642,10 +643,14 @@ describe("the epic and story actions", () => {
   it("should import an epic's stories again from its key, and refuse an epic with none", async () => {
     scenarioStore.scenarioGroupDetails.mockResolvedValueOnce({ projectId: "p1", title: "Claims", jiraKey: "HDPI-1" });
     answer([{ ...EPIC, stories }]);
-    scenarioStore.addScenarios.mockResolvedValue({ added: 1, skipped: 1, left: 0 });
+    scenarioStore.refreshScenarios.mockResolvedValue({ added: 1, updated: 3, skipped: 1, left: 0 });
 
-    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: true, added: 1, skipped: 1, left: 0, truncated: false });
-    expect(scenarioStore.addScenarios.mock.calls[0]?.[4]).toEqual({ partial: true });
+    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: true, added: 1, updated: 3, skipped: 1, left: 0, truncated: false });
+    expect(scenarioStore.refreshScenarios).toHaveBeenCalledWith({}, "alice-oid", "g1", [
+      { title: "Start", jiraKey: "HDPI-2", story: "As a landlord", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] },
+      { title: "Pay", jiraKey: "HDPI-3", story: "Pay", acceptanceCriteria: [] }
+    ]);
+    expect(scenarioStore.addScenarios).not.toHaveBeenCalled();
     scenarioStore.scenarioGroupDetails.mockResolvedValueOnce({ projectId: "p1", title: "Claims", jiraKey: null });
     expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: false, error: "that epic has no Jira key to import stories from" });
   });
@@ -655,7 +660,7 @@ describe("the epic and story actions", () => {
     jiraLookup.mockResolvedValue({ status: "timeout" });
 
     expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: false, error: expect.stringContaining("did not answer in time") });
-    expect(scenarioStore.addScenarios).not.toHaveBeenCalled();
+    expect(scenarioStore.refreshScenarios).not.toHaveBeenCalled();
   });
 
   it("should change a scenario with its recipe and criteria as JSON text, and refuse text that is not JSON or a patch that changes nothing", async () => {
