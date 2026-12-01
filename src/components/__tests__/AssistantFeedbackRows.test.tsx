@@ -469,13 +469,31 @@ describe("AssistantShell's Mentions", () => {
     expect(screen.queryByRole("link", { name: /Mentions/ })).toBeNull();
   });
 
-  it("should offer Mentions, counting the unseen ones for a screen reader too", () => {
+  it("should show Mentions below the search, counting the unseen ones for a screen reader too, when one is new", () => {
     render(shell([], { mentions: 3 }));
 
     const link = screen.getByRole("link", { name: /Mentions/ });
     expect(link.getAttribute("href")).toBe("/assistant/feedback/mentions");
     expect(link.textContent).toContain(", 3 new");
     expect(link.getAttribute("aria-current")).toBeNull();
+    const search = screen.getByRole("combobox", { name: "Search" });
+    expect(search.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("should leave Mentions out of the sidebar and offer it in the plus when every mention has been seen", () => {
+    render(shell([], { mentions: 0 }));
+
+    expect(screen.queryByRole("link", { name: /Mentions/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Workflows" }));
+    const item = within(screen.getByRole("menu", { name: "Workflows" })).getByRole("menuitem", { name: /Mentions/ });
+    expect(item.getAttribute("href")).toBe("/assistant/feedback/mentions");
+  });
+
+  it("should not offer Mentions in the plus when nobody has mentioned the viewer", () => {
+    render(shell([]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Workflows" }));
+    expect(within(screen.getByRole("menu", { name: "Workflows" })).queryByRole("menuitem", { name: /Mentions/ })).toBeNull();
   });
 
   it("should show no count when every mention has been seen, and mark the row open on its page", () => {

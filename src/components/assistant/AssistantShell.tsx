@@ -32,7 +32,7 @@ import type { AssistantSize } from "@/components/assistant/SizeSettings";
 import { ShortcutsDialog, useShellShortcuts } from "@/components/assistant/shortcuts";
 import type { AssistantTemplates } from "@/components/assistant/TemplateSettings";
 import { useResizableWidth } from "@/components/assistant/useResizableWidth";
-import { type StartChatAction, WorkflowsMenu } from "@/components/assistant/WorkflowsMenu";
+import { MENTIONS_PATH, type StartChatAction, WorkflowsMenu } from "@/components/assistant/WorkflowsMenu";
 import { TickIcon } from "@/components/sidebar/icons";
 import type { FeedbackPerson } from "@/feedback/store";
 import type { ModelRoute } from "@/viewer/identity";
@@ -308,6 +308,25 @@ export function AssistantShell({
     showShortcuts: () => setShowingShortcuts(true)
   });
 
+  // Mentions has a row under the search only while one is new, and while its own page is open, so that page stays
+  // marked as the current one. Mentions already seen are reached from the plus.
+  const mentionsRow =
+    mentions !== null && (mentions > 0 || activeId === MENTIONS_PATH) ? (
+      <div className="px-3 pb-2">
+        <Link
+          href={MENTIONS_PATH}
+          aria-current={activeId === MENTIONS_PATH ? "page" : undefined}
+          className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm ${activeId === MENTIONS_PATH ? "bg-asst-active text-asst-text" : "text-asst-body hover:bg-asst-raised"}`}
+        >
+          <span aria-hidden="true" className="w-4 text-center font-semibold text-asst-accent">
+            @
+          </span>
+          Mentions
+          {mentions > 0 ? <UnreadBadge count={mentions} /> : null}
+        </Link>
+      </div>
+    ) : null;
+
   return (
     <ShellContext.Provider
       value={{
@@ -356,25 +375,10 @@ export function AssistantShell({
               New chat
             </Link>
             {/* The workflows a person can open beside their chats, behind one plus. */}
-            <WorkflowsMenu welsh={welsh} briefing={briefing} feedback={feedback} start={start} />
+            <WorkflowsMenu welsh={welsh} briefing={briefing} feedback={feedback} mentions={mentions !== null} start={start} />
           </div>
-          {mentions === null ? null : (
-            <div className="px-3 pb-2">
-              <Link
-                href={MENTIONS_PATH}
-                aria-current={activeId === MENTIONS_PATH ? "page" : undefined}
-                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm ${activeId === MENTIONS_PATH ? "bg-asst-active text-asst-text" : "text-asst-body hover:bg-asst-raised"}`}
-              >
-                <span aria-hidden="true" className="w-4 text-center font-semibold text-asst-accent">
-                  @
-                </span>
-                Mentions
-                {mentions > 0 ? <UnreadBadge count={mentions} /> : null}
-              </Link>
-            </div>
-          )}
           <LiveLocalSessions served={served}>
-            <ConversationSearch>
+            <ConversationSearch under={mentionsRow}>
               {folders === undefined ? null : <FolderList folders={folders} activeId={activeId} />}
               {groups.length === 0 ? <p className="px-2.5 text-[13px] text-asst-faint">Your chats appear here.</p> : null}
               {groups.map((group) => (
@@ -603,8 +607,7 @@ function SignedOffMark() {
   );
 }
 
-/** Where the viewer's Mentions list is, which is also the `activeId` its page passes, so its row reads as open. */
-export const MENTIONS_PATH = "/assistant/feedback/mentions";
+export { MENTIONS_PATH } from "@/components/assistant/WorkflowsMenu";
 
 /** How many new comments and recordings a feedback project has, or new mentions, in words for a screen reader. */
 function UnreadBadge({ count }: { count: number }) {

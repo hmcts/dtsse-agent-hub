@@ -60,7 +60,11 @@ function summary(results: Results): string {
   return results.found.length === 0 ? "Nothing matches that." : `${results.found.length} ${results.found.length === 1 ? "result" : "results"} found.`;
 }
 
-export function ConversationSearch({ search = fetchMatches, children }: { search?: SearchSidebar; children: React.ReactNode }) {
+/**
+ * `under` sits just below the box, staying put while a search is on and while the list scrolls: the sidebar's Mentions
+ * row, while there is a new one to read.
+ */
+export function ConversationSearch({ search = fetchMatches, under, children }: { search?: SearchSidebar; under?: React.ReactNode; children: React.ReactNode }) {
   const router = useRouter();
   const listId = useId();
   const [query, setQuery] = useState("");
@@ -154,6 +158,7 @@ export function ConversationSearch({ search = fetchMatches, children }: { search
           className="w-full rounded-[10px] border border-asst-strong bg-asst-field px-3 py-2 text-sm text-asst-text outline-hidden placeholder:text-asst-faint focus:border-asst-accent-line"
         />
       </div>
+      {under}
       <nav aria-label="Chats" className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-2 pb-4 pt-1">
         {searching ? null : children}
         <div className="flex flex-col gap-1">
