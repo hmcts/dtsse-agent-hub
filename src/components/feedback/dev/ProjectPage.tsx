@@ -30,6 +30,7 @@ export interface ProjectActions {
   addLink: (input: Id & { link: unknown }) => Promise<ActionResult<{ link: FeedbackLinkView }>>;
   revokeLink: (input: Id & { linkId: unknown }) => Promise<ActionResult>;
   rotateLink: (input: Id & { linkId: unknown }) => Promise<ActionResult<{ link: FeedbackLinkView }>>;
+  renameLink: (input: Id & { linkId: unknown; label: unknown }) => Promise<ActionResult<{ link: FeedbackLinkView }>>;
   setMembers: (input: Id & { memberOids: unknown }) => Promise<ActionResult<{ members: FeedbackPerson[] }>>;
   updateSettings: (input: Id & { settings: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView }>>;
   setSignInOrigins: (input: Id & { origins: unknown }) => Promise<ActionResult<{ project: FeedbackProjectView; merged: number }>>;
@@ -235,6 +236,7 @@ function LinkList({
   const router = useRouter();
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
 
   async function run(id: string, work: () => Promise<ActionResult>): Promise<void> {
     setBusy(id);
@@ -248,6 +250,19 @@ function LinkList({
     router.refresh();
   }
 
+  async function saveRename(link: FeedbackLinkView, label: string): Promise<void> {
+    setBusy(link.id);
+    setError(null);
+    const result = await call(() => actions.renameLink({ projectId, linkId: link.id, label }));
+    setBusy(null);
+    if (!result.ok) {
+      setError({ id: link.id, message: result.error });
+      return;
+    }
+    setRenaming(null);
+    router.refresh();
+  }
+
   if (links.length === 0) {
     return <p className="text-[13px] text-asst-muted">This project has no links.</p>;
   }
@@ -256,7 +271,28 @@ function LinkList({
       {links.map((link) => (
         <li key={link.id} className="flex flex-col gap-2 rounded-xl border border-asst-line px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold">{link.label}</span>
+            {renaming?.id === link.id ? (
+              <input
+                aria-label={`Name of ${link.label}`}
+                className={FIELD}
+                value={renaming.label}
+                // biome-ignore lint/a11y/noAutofocus: the field appears because the owner asked to rename
+                autoFocus
+                disabled={busy !== null}
+                onChange={(event) => setRenaming({ id: link.id, label: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void saveRename(link, renaming.label);
+                  } else if (event.key === "Escape") {
+                    setRenaming(null);
+                    setError(null);
+                  }
+                }}
+              />
+            ) : (
+              <span className="text-sm font-semibold">{link.label}</span>
+            )}
             {link.prototypeVersion === null ? null : <span className="text-xs text-asst-faint">version {link.prototypeVersion}</span>}
             {link.revokedAt === null ? null : <Badge status="failed">turned off</Badge>}
           </div>
@@ -264,6 +300,37 @@ function LinkList({
           {link.revokedAt === null ? <CopyField label={`Share link for ${link.label}`} value={`${origin}${reviewPath(link.token)}`} openLabel="Open" /> : null}
           {owner && link.revokedAt === null ? (
             <div className="flex flex-wrap gap-2">
+              {renaming?.id === link.id ? (
+                <>
+                  <button type="button" className={PRIMARY} disabled={busy !== null} onClick={() => void saveRename(link, renaming.label)}>
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className={SECONDARY}
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setRenaming(null);
+                      setError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={SECONDARY}
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setError(null);
+                    setRenaming({ id: link.id, label: link.label });
+                  }}
+                >
+                  <span aria-hidden="true">Rename</span>
+                  <span className="sr-only">{`Rename ${link.label}`}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className={SECONDARY}

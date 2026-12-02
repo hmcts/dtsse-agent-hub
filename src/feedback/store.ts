@@ -423,6 +423,27 @@ export async function rotateLink(prisma: PrismaClient, viewerOid: string, projec
   });
 }
 
+/**
+ * Renames a live link. Scenario import resolves `linkLabel` by exact label, so a label another live link has is refused;
+ * a revoked link's label is free to reuse.
+ */
+export async function renameLink(prisma: PrismaClient, viewerOid: string, projectId: string, linkId: string, label: string): Promise<FeedbackLinkView> {
+  await ownedProject(prisma, viewerOid, projectId);
+  const link = await ownedLink(prisma, projectId, linkId);
+  if (link.revokedAt !== null) {
+    throw new HttpError(409, "that link is turned off; add a new one instead");
+  }
+  return await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM feedback_project WHERE id = ${projectId}::uuid FOR UPDATE`;
+    if ((await tx.feedbackLink.count({ where: { projectId, label, revokedAt: null, id: { not: linkId } } })) > 0) {
+      throw new HttpError(400, "another link is already called that");
+    }
+    const renamed = await tx.feedbackLink.update({ where: { id: linkId }, data: { label }, select: LINK_COLUMNS });
+    await announce(tx, projectId, linkId);
+    return linkView(renamed);
+  });
+}
+
 /** Replaces the team with `memberOids`, keeping when each person still on it was first added. */
 export async function setMembers(
   prisma: PrismaClient,

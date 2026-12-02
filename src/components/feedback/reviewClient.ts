@@ -88,6 +88,33 @@ export function scenarioHandoffUrl(viewerOrigin: string, token: string, runId: s
   return `${viewerOrigin}/f/${token}/_scenario/${runId}`;
 }
 
+/** The frame's address for a page of the prototype: the page's path under the link's prefix on the viewer's origin. */
+export function prototypePageUrl(viewerOrigin: string, token: string, pagePath: string): string {
+  return `${viewerOrigin}/f/${token}${pagePath}`;
+}
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+const FORBIDDEN = /[\\\u0000-\u001f\u007f]/;
+
+/**
+ * A page path a reviewer typed, made ready for the frame: trimmed and given a leading "/", with a query and hash kept.
+ * It must stay a path under the prototype, so a scheme, a "//" start, a backslash or a control character is refused.
+ */
+export function checkPagePath(input: string): { ok: true; path: string } | { ok: false; error: string } {
+  const trimmed = input.trim();
+  if (trimmed === "") {
+    return { ok: false, error: "Enter a page path, such as /start" };
+  }
+  if (SCHEME.test(trimmed) || trimmed.startsWith("//")) {
+    return { ok: false, error: "Enter a path within the prototype, not a full address" };
+  }
+  if (FORBIDDEN.test(trimmed)) {
+    return { ok: false, error: "A page path cannot contain backslashes or control characters" };
+  }
+  return { ok: true, path: trimmed.startsWith("/") ? trimmed : `/${trimmed}` };
+}
+
 export function reviewApi(token: string): ReviewApi {
   const base = `/api/ui/feedback/review/${encodeURIComponent(token)}`;
   return {
