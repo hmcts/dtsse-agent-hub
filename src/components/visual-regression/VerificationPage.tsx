@@ -8,7 +8,7 @@ import { ArchiveDialog, call, RetentionField, SaveMessage } from "@/components/f
 import { TeamEditor } from "@/components/feedback/dev/TeamEditor";
 import { ARCHIVED_VERIFICATION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
 import type { VerificationPerson, VerificationView } from "@/visual-regression/store";
-import { COMPARISONS, comparisonOf, scopeText } from "@/visual-regression/verification";
+import { scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
 import { type CheckDraft, CheckFields, checkInput, checkProblem, nameProblem, retentionProblem } from "./CheckFields";
 import { TAB_LABELS, TABS, type VerificationTab, VISUAL_REGRESSION_PATH, verificationPath } from "./look";
@@ -67,13 +67,10 @@ function Overview({ verification }: Readonly<{ verification: VerificationView }>
         What it checks
       </h2>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
-        <dt className="text-asst-muted">Compares</dt>
-        <dd>{comparisonOf(verification.comparison)?.label}</dd>
-        <dt className="text-asst-muted">New service at</dt>
-        <dd className="break-all">
-          {verification.targetUrl}
-          {verification.defaultTarget ? <span className="text-asst-faint"> (the default)</span> : null}
-        </dd>
+        <dt className="text-asst-muted">Reference service</dt>
+        <dd className="break-all">{verification.referenceUrl}</dd>
+        <dt className="text-asst-muted">New service</dt>
+        <dd className="break-all">{verification.targetUrl}</dd>
         <dt className="text-asst-muted">Checks</dt>
         <dd>{scopeText(verification.scope, verification.scopeValue)}</dd>
         <dt className="text-asst-muted">Runs kept for</dt>
@@ -133,10 +130,10 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
   const router = useRouter();
   const ids = useId();
   const archived = verification.archivedAt !== null;
-  const comparison = comparisonOf(verification.comparison) ?? COMPARISONS[0];
   const [name, setName] = useState(verification.name);
   const [check, setCheck] = useState<CheckDraft>({
-    targetUrl: verification.defaultTarget ? "" : verification.targetUrl,
+    referenceUrl: verification.referenceUrl,
+    targetUrl: verification.targetUrl,
     scope: verification.scope,
     scopeValue: verification.scopeValue ?? ""
   });
@@ -191,7 +188,7 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
           <label htmlFor={`${ids}-name`}>Name</label>
           <input id={`${ids}-name`} value={name} disabled={archived} onChange={(event) => setName(event.target.value)} className={FIELD} />
         </div>
-        <CheckFields comparison={comparison} draft={check} onChange={setCheck} disabled={archived} />
+        <CheckFields draft={check} onChange={setCheck} disabled={archived} />
         <RetentionField
           id={`${ids}-retention`}
           label="Keep runs for (days)"

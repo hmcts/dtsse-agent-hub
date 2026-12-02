@@ -24,8 +24,8 @@ Wherever the Assistant is: it has no flag of its own, and needs nothing beyond t
 
 | Field | What it is |
 | --- | --- |
-| Comparison | The pair of services compared, each an adapter of ui-baseline's. One for now, `pip-cath`: CaTH against pip-frontend. It cannot be changed once made |
-| Target address | Where runs check the new service: an https address such as a pull request's preview, or none for the comparison's default (`https://cath.aat.platform.hmcts.net`) |
+| Reference service | The https address of the service that is right, such as the one being replaced, which baselines are recorded from: `https://pip-frontend.test.platform.hmcts.net` to check CaTH against pip |
+| New service | The https address runs check, such as its AAT address or a pull request's preview. The owner can change either address |
 | Scope | What a run checks unless asked otherwise: everything, or one ticket, list type, page or journey. Each value must have the shape ui-baseline's command line takes (`cli-input.ts`): a ticket is the cath-service GitHub issue number |
 | Retention | 1–365 days a run's report is kept, 30 by default as ui-baseline's hosted runs are |
 

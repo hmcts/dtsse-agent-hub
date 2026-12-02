@@ -2,25 +2,31 @@
 
 import { useId } from "react";
 import { FIELD } from "@/components/feedback/dev/look";
-import { MAX_RETENTION_DAYS, MAX_SCOPE_VALUE, MAX_TARGET_URL, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
-import { type Comparison, isTargetUrl, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
+import { MAX_RETENTION_DAYS, MAX_SCOPE_VALUE, MAX_SERVICE_URL, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
+import { isServiceUrl, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
 
-/** Where a verification checks the new service and how much of it, as the wizard and the settings tab both ask. */
+/** The two services a verification compares and how much of them, as the wizard and the settings tab both ask. */
 export interface CheckDraft {
+  referenceUrl: string;
   targetUrl: string;
   scope: Scope;
   scopeValue: string;
 }
 
-export const EMPTY_CHECK: CheckDraft = { targetUrl: "", scope: "all", scopeValue: "" };
+export const EMPTY_CHECK: CheckDraft = { referenceUrl: "", targetUrl: "", scope: "all", scopeValue: "" };
+
+function addressProblem(value: string, which: string): string | null {
+  const url = value.trim();
+  return url !== "" && url.length <= MAX_SERVICE_URL && isServiceUrl(url)
+    ? null
+    : `Enter the ${which}'s address, starting https:// and with no user name or password`;
+}
 
 /** Why the draft cannot be saved, in the words the form shows, or null when it can. The server checks the same. */
 export function checkProblem(draft: CheckDraft): string | null {
-  const url = draft.targetUrl.trim();
-  if (url !== "") {
-    if (url.length > MAX_TARGET_URL || !isTargetUrl(url)) {
-      return "Enter the new service's address, starting https:// and with no user name or password, or leave it blank for the default";
-    }
+  const address = addressProblem(draft.referenceUrl, "reference service") ?? addressProblem(draft.targetUrl, "new service");
+  if (address !== null) {
+    return address;
   }
   if (draft.scope === "all") {
     return null;
@@ -36,36 +42,64 @@ export function checkProblem(draft: CheckDraft): string | null {
 }
 
 /** The draft as the actions take it. */
-export function checkInput(draft: CheckDraft): { target_url: string; scope: Scope; scope_value: string | null } {
-  return { target_url: draft.targetUrl.trim(), scope: draft.scope, scope_value: draft.scope === "all" ? null : draft.scopeValue.trim() };
+export function checkInput(draft: CheckDraft): { reference_url: string; target_url: string; scope: Scope; scope_value: string | null } {
+  return {
+    reference_url: draft.referenceUrl.trim(),
+    target_url: draft.targetUrl.trim(),
+    scope: draft.scope,
+    scope_value: draft.scope === "all" ? null : draft.scopeValue.trim()
+  };
 }
 
-export function CheckFields({
-  comparison,
-  draft,
-  onChange,
-  disabled = false
-}: Readonly<{ comparison: Comparison; draft: CheckDraft; onChange: (draft: CheckDraft) => void; disabled?: boolean }>) {
+function AddressField({
+  id,
+  label,
+  hint,
+  value,
+  disabled,
+  onChange
+}: Readonly<{ id: string; label: string; hint: string; value: string; disabled: boolean; onChange: (value: string) => void }>) {
+  return (
+    <div className="flex flex-col gap-1 text-[13px]">
+      <label htmlFor={id}>{label}</label>
+      <p id={`${id}-hint`} className="text-xs text-asst-faint">
+        {hint}
+      </p>
+      <input
+        id={id}
+        type="url"
+        inputMode="url"
+        placeholder="https://"
+        value={value}
+        disabled={disabled}
+        aria-describedby={`${id}-hint`}
+        onChange={(event) => onChange(event.target.value)}
+        className={`${FIELD} max-w-md`}
+      />
+    </div>
+  );
+}
+
+export function CheckFields({ draft, onChange, disabled = false }: Readonly<{ draft: CheckDraft; onChange: (draft: CheckDraft) => void; disabled?: boolean }>) {
   const ids = useId();
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1 text-[13px]">
-        <label htmlFor={`${ids}-target`}>Address of the new service (optional)</label>
-        <p id={`${ids}-target-hint`} className="text-xs text-asst-faint">
-          Leave blank to check {comparison.defaultTargetUrl}. Give a pull request's preview address to check that instead.
-        </p>
-        <input
-          id={`${ids}-target`}
-          type="url"
-          inputMode="url"
-          placeholder="https://"
-          value={draft.targetUrl}
-          disabled={disabled}
-          aria-describedby={`${ids}-target-hint`}
-          onChange={(event) => onChange({ ...draft, targetUrl: event.target.value })}
-          className={`${FIELD} max-w-md`}
-        />
-      </div>
+      <AddressField
+        id={`${ids}-reference`}
+        label="Address of the reference service"
+        hint="The service that is right, such as the one being replaced. Baselines are recorded from it."
+        value={draft.referenceUrl}
+        disabled={disabled}
+        onChange={(referenceUrl) => onChange({ ...draft, referenceUrl })}
+      />
+      <AddressField
+        id={`${ids}-target`}
+        label="Address of the new service"
+        hint="Where each run checks it, such as its AAT address or a pull request's preview."
+        value={draft.targetUrl}
+        disabled={disabled}
+        onChange={(targetUrl) => onChange({ ...draft, targetUrl })}
+      />
       <fieldset className="flex flex-col gap-2 text-[13px]">
         <legend className="mb-1">What to check</legend>
         {SCOPES.map((scope) => (

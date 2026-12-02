@@ -5,11 +5,11 @@ import {
   MAX_MEMBERS,
   MAX_RETENTION_DAYS,
   MAX_SCOPE_VALUE,
-  MAX_TARGET_URL,
+  MAX_SERVICE_URL,
   MAX_VERIFICATION_NAME,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
-import { COMPARISON_IDS, isTargetUrl, SCOPES, scopeValueProblem } from "./verification.ts";
+import { isServiceUrl, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
  * Request bodies of visual regression verifications, for `parse` from `src/agent-api/http.ts`. In snake_case like the
@@ -20,13 +20,8 @@ const name = z.string().trim().min(1).max(MAX_VERIFICATION_NAME);
 const retentionDays = z.number().int().min(MIN_RETENTION_DAYS).max(MAX_RETENTION_DAYS);
 const oid = z.string().trim().min(1).max(64);
 
-/** An https address with a host and no user name or password, or blank for the comparison's own default. */
-const targetUrl = z
-  .string()
-  .trim()
-  .max(MAX_TARGET_URL)
-  .refine((value) => value === "" || isTargetUrl(value), "must be an https address")
-  .transform((value) => (value === "" ? null : value));
+/** A service's https address, with a host and no user name or password. */
+const serviceUrl = z.string().trim().max(MAX_SERVICE_URL).refine(isServiceUrl, "must be an https address");
 
 const scope = z.enum(SCOPES);
 const scopeValue = z.string().trim().max(MAX_SCOPE_VALUE);
@@ -57,8 +52,8 @@ const memberOids = boundedArray(oid, MAX_MEMBERS, { message: `at most ${MAX_MEMB
 export const createVerificationBody = z
   .strictObject({
     name,
-    comparison: z.enum(COMPARISON_IDS),
-    target_url: targetUrl.optional(),
+    reference_url: serviceUrl,
+    target_url: serviceUrl,
     scope: scope.optional(),
     scope_value: scopeValue.nullable().optional(),
     member_oids: memberOids.optional(),
@@ -67,8 +62,8 @@ export const createVerificationBody = z
   .superRefine(scoped)
   .transform((body) => ({
     name: body.name,
-    comparison: body.comparison,
-    targetUrl: body.target_url ?? null,
+    referenceUrl: body.reference_url,
+    targetUrl: body.target_url,
     ...scopeOf(body),
     memberOids: body.member_oids ?? [],
     retentionDays: body.retention_days ?? DEFAULT_RETENTION_DAYS
@@ -76,17 +71,24 @@ export const createVerificationBody = z
 
 export type CreateVerificationInput = z.output<typeof createVerificationBody>;
 
-/** The whole of what the owner can change at once on the settings tab: the comparison is what the verification is, and stays. */
+/** The whole of what the owner can change at once on the settings tab. */
 export const verificationSettingsBody = z
   .strictObject({
     name,
-    target_url: targetUrl,
+    reference_url: serviceUrl,
+    target_url: serviceUrl,
     scope,
     scope_value: scopeValue.nullable(),
     retention_days: retentionDays
   })
   .superRefine(scoped)
-  .transform((body) => ({ name: body.name, targetUrl: body.target_url, ...scopeOf(body), retentionDays: body.retention_days }));
+  .transform((body) => ({
+    name: body.name,
+    referenceUrl: body.reference_url,
+    targetUrl: body.target_url,
+    ...scopeOf(body),
+    retentionDays: body.retention_days
+  }));
 
 export type VerificationSettingsInput = z.output<typeof verificationSettingsBody>;
 

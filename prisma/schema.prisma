@@ -1622,10 +1622,10 @@ model VisualRegressionVerification {
   id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   ownerOid      String    @map("owner_oid")
   name          String
-  /// Which pair of services is compared. See src/visual-regression/comparisons.ts.
-  comparison    String
-  /// Where the new service is deployed, when not the comparison's default; https only.
-  targetUrl     String?   @map("target_url")
+  /// The service that is right, which a baseline is recorded from; https only.
+  referenceUrl  String    @map("reference_url")
+  /// The new service each run checks; https only.
+  targetUrl     String    @map("target_url")
   /// all, ticket, list-type, route or journey; `scopeValue` names which unless it is all.
   scope         String    @default("all")
   scopeValue    String?   @map("scope_value")

@@ -28,6 +28,8 @@ const ALICE = person("alice");
 const BOB = person("bob");
 const CAROL = person("carol");
 
+const PIP = "https://pip-frontend.test.platform.hmcts.net";
+const CATH = "https://cath.aat.platform.hmcts.net";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 beforeEach(async () => {
@@ -40,8 +42,8 @@ beforeEach(async () => {
 function input(overrides: Partial<CreateVerificationInput> = {}): CreateVerificationInput {
   return {
     name: "CaTH release 4",
-    comparison: "pip-cath",
-    targetUrl: null,
+    referenceUrl: PIP,
+    targetUrl: CATH,
     scope: "all",
     scopeValue: null,
     memberOids: [BOB.oid],
@@ -88,7 +90,7 @@ async function announced(act: () => Promise<unknown>): Promise<string[]> {
 }
 
 describe("visual regression verifications", () => {
-  it("should make a verification with its team, and read its address as the comparison's default when it names none", async () => {
+  it("should make a verification of two services with its team", async () => {
     // Act
     const made = await createVerification(prisma, ALICE.oid, input());
 
@@ -96,9 +98,8 @@ describe("visual regression verifications", () => {
     expect(made).toMatchObject({
       name: "CaTH release 4",
       access: "owner",
-      comparison: "pip-cath",
-      targetUrl: "https://cath.aat.platform.hmcts.net",
-      defaultTarget: true,
+      referenceUrl: PIP,
+      targetUrl: CATH,
       scope: "all",
       scopeValue: null,
       retentionDays: 30,
@@ -152,7 +153,7 @@ describe("visual regression verifications", () => {
   it("should let only the owner change the settings, the team or archive it", async () => {
     // Arrange
     const made = await createVerification(prisma, ALICE.oid, input());
-    const settings = { name: "Renamed", targetUrl: null, scope: "all" as const, scopeValue: null, retentionDays: 30 };
+    const settings = { name: "Renamed", referenceUrl: PIP, targetUrl: CATH, scope: "all" as const, scopeValue: null, retentionDays: 30 };
 
     // Act and assert
     expect(await refusal(updateVerificationSettings(prisma, BOB.oid, made.id, settings))).toBe(403);
@@ -170,6 +171,7 @@ describe("visual regression verifications", () => {
     const heard = await announced(async () => {
       changed = await updateVerificationSettings(prisma, ALICE.oid, made.id, {
         name: "PR 812",
+        referenceUrl: PIP,
         targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
         scope: "ticket",
         scopeValue: "812",
@@ -181,7 +183,6 @@ describe("visual regression verifications", () => {
     expect(changed).toMatchObject({
       name: "PR 812",
       targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
-      defaultTarget: false,
       scope: "ticket",
       scopeValue: "812",
       retentionDays: 7

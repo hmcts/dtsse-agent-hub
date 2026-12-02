@@ -6,7 +6,7 @@ import { FIELD, LINK, PRIMARY, plural, SECONDARY } from "@/components/feedback/d
 import { call, PeoplePicker, type PickedPerson, RetentionField, WizardSteps } from "@/components/feedback/dev/parts";
 import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
 import type { VerificationView } from "@/visual-regression/store";
-import { COMPARISONS, type ComparisonId, comparisonOf, scopeText } from "@/visual-regression/verification";
+import { scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
 import { type CheckDraft, CheckFields, checkInput, checkProblem, EMPTY_CHECK, nameProblem, retentionProblem } from "./CheckFields";
 import { VISUAL_REGRESSION_PATH, verificationPath } from "./look";
@@ -30,7 +30,6 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
   const ids = useId();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [comparisonId, setComparisonId] = useState<ComparisonId>(COMPARISONS[0].id);
   const [check, setCheck] = useState<CheckDraft>(EMPTY_CHECK);
   const [people, setPeople] = useState<PickedPerson[]>([]);
   const [retention, setRetention] = useState(String(DEFAULT_RETENTION_DAYS));
@@ -39,7 +38,6 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
   const [created, setCreated] = useState<VerificationView | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
-  const comparison = comparisonOf(comparisonId) ?? COMPARISONS[0];
 
   // Focus moves to the new step's heading, so a keyboard or screen reader user is told where they are now.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moving to a step is the trigger, so the effect keys on the step it does not read
@@ -79,7 +77,6 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
     const result = await call(() =>
       actions.create({
         name: name.trim(),
-        comparison: comparisonId,
         ...checkInput(check),
         member_oids: people.map((person) => person.oid),
         retention_days: Number(retention)
@@ -130,27 +127,7 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
               className={`${FIELD} max-w-md`}
             />
           </div>
-          <fieldset className="flex flex-col gap-2 text-[13px]">
-            <legend className="mb-1">Compare</legend>
-            {COMPARISONS.map((option) => (
-              <div key={option.id} className="flex items-start gap-2">
-                <input
-                  id={`${ids}-comparison-${option.id}`}
-                  type="radio"
-                  name={`${ids}-comparison`}
-                  value={option.id}
-                  checked={comparisonId === option.id}
-                  onChange={() => setComparisonId(option.id)}
-                  className="mt-0.5"
-                />
-                <label htmlFor={`${ids}-comparison-${option.id}`} className="flex flex-col">
-                  <span>{option.label}</span>
-                  <span className="text-xs text-asst-faint">{option.hint}</span>
-                </label>
-              </div>
-            ))}
-          </fieldset>
-          <CheckFields comparison={comparison} draft={check} onChange={setCheck} />
+          <CheckFields draft={check} onChange={setCheck} />
           <Problem error={error} />
           <div className="flex gap-2">
             {back}
@@ -198,10 +175,10 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
             <dt className="text-asst-muted">Name</dt>
             <dd>{name.trim()}</dd>
-            <dt className="text-asst-muted">Compares</dt>
-            <dd>{comparison.label}</dd>
-            <dt className="text-asst-muted">New service at</dt>
-            <dd className="break-all">{check.targetUrl.trim() === "" ? comparison.defaultTargetUrl : check.targetUrl.trim()}</dd>
+            <dt className="text-asst-muted">Reference service</dt>
+            <dd className="break-all">{check.referenceUrl.trim()}</dd>
+            <dt className="text-asst-muted">New service</dt>
+            <dd className="break-all">{check.targetUrl.trim()}</dd>
             <dt className="text-asst-muted">Checks</dt>
             <dd>{scopeText(check.scope, check.scope === "all" ? null : check.scopeValue.trim())}</dd>
             <dt className="text-asst-muted">Team</dt>

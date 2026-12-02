@@ -3,35 +3,6 @@
  * so the client components and the server share the one list.
  */
 
-/**
- * A pair of services a verification compares: the one being replaced, recorded as the baseline, and the new one each
- * run captures. Each is an adapter of ui-baseline's, which knows how to seed, sign in to and map the pages of both.
- */
-export interface Comparison {
-  id: string;
-  label: string;
-  hint: string;
-  /** Where the new service is checked when the verification names nowhere else. */
-  defaultTargetUrl: string;
-}
-
-export const COMPARISONS = [
-  {
-    id: "pip-cath",
-    label: "CaTH against the original CaTH (pip)",
-    hint: "Every page, list and download of the new Courts and Tribunals Hearings service, against pip-frontend's",
-    defaultTargetUrl: "https://cath.aat.platform.hmcts.net"
-  }
-] as const satisfies readonly Comparison[];
-
-export type ComparisonId = (typeof COMPARISONS)[number]["id"];
-
-export const COMPARISON_IDS = COMPARISONS.map((comparison) => comparison.id) as [ComparisonId, ...ComparisonId[]];
-
-export function comparisonOf(id: string): Comparison | undefined {
-  return COMPARISONS.find((comparison) => comparison.id === id);
-}
-
 /** How much of the service a run checks unless asked otherwise: ui-baseline's `--all`, `--ticket`, `--list-type`, `--route` and `--journey`. */
 export const SCOPES = ["all", "ticket", "list-type", "route", "journey"] as const;
 
@@ -72,13 +43,22 @@ export function scopeValueProblem(scope: Exclude<Scope, "all">, value: string): 
 }
 
 /**
- * Whether `value` is an address a run may check: written out as `https://` (the migration's check reads the text, not
+ * Whether `value` is an address of a service a verification compares: written out as `https://` (the migration's check reads the text, not
  * the URL it parses to), with a host and no user name or password.
  */
-export function isTargetUrl(value: string): boolean {
+export function isServiceUrl(value: string): boolean {
   if (!value.startsWith("https://") || !URL.canParse(value)) {
     return false;
   }
   const url = new URL(value);
   return url.hostname !== "" && url.username === "" && url.password === "";
+}
+
+function hostOf(url: string): string {
+  return URL.canParse(url) ? new URL(url).host : url;
+}
+
+/** The two services as one phrase, the new one first: "cath.aat.platform.hmcts.net against pip-frontend.test…". */
+export function comparesText(referenceUrl: string, targetUrl: string): string {
+  return `${hostOf(targetUrl)} against ${hostOf(referenceUrl)}`;
 }

@@ -1,7 +1,7 @@
 /** The bounds of a visual regression verification, shared by the request schemas, the store and the pages. The migration checks the same. */
 
 export const MAX_VERIFICATION_NAME = 120;
-export const MAX_TARGET_URL = 2048;
+export const MAX_SERVICE_URL = 2048;
 export const MAX_SCOPE_VALUE = 200;
 export const MIN_RETENTION_DAYS = 1;
 export const MAX_RETENTION_DAYS = 365;

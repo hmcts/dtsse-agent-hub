@@ -11,7 +11,7 @@ import type { Database, PrismaClient } from "../store/prisma.ts";
 import { checkedTeam } from "../users/store.ts";
 import { MAX_VERIFICATIONS_LISTED } from "./limits.ts";
 import type { CreateVerificationInput, VerificationSettingsInput } from "./schemas.ts";
-import { type ComparisonId, comparisonOf, isScope, type Scope } from "./verification.ts";
+import { isScope, type Scope } from "./verification.ts";
 
 /**
  * Visual regression verifications and their teams: what the owner sets up and the team comes back to. Who may do what
@@ -29,11 +29,10 @@ export interface VerificationView {
   name: string;
   owner: VerificationPerson;
   access: Exclude<VisualRegressionAccess, "none">;
-  comparison: ComparisonId;
-  /** Where runs check the new service: the verification's own address, or its comparison's default. */
+  /** The service that is right, which a baseline is recorded from. */
+  referenceUrl: string;
+  /** The new service each run checks. */
   targetUrl: string;
-  /** Whether `targetUrl` is the comparison's default rather than one the owner gave. */
-  defaultTarget: boolean;
   scope: Scope;
   scopeValue: string | null;
   retentionDays: number;
@@ -48,7 +47,8 @@ export interface VerificationSummary {
   name: string;
   owner: VerificationPerson;
   access: Exclude<VisualRegressionAccess, "none">;
-  comparison: ComparisonId;
+  referenceUrl: string;
+  targetUrl: string;
   scope: Scope;
   scopeValue: string | null;
   archivedAt: string | null;
@@ -81,13 +81,12 @@ const ARCHIVED = "that verification is archived";
 
 const PERSON = { select: { oid: true, name: true, email: true } } as const;
 
-/** A stored comparison and scope, which the migration's checks keep to the lists in `verification.ts`. */
-function stored(row: { comparison: string; scope: string }): { comparison: ComparisonId; defaultTargetUrl: string; scope: Scope } {
-  const comparison = comparisonOf(row.comparison);
-  if (comparison === undefined || !isScope(row.scope)) {
-    throw new Error(`a verification holds a comparison or scope this build does not know: ${row.comparison}, ${row.scope}`);
+/** A stored scope, which the migration's check keeps to the list in `verification.ts`. */
+function storedScope(scope: string): Scope {
+  if (!isScope(scope)) {
+    throw new Error(`a verification holds a scope this build does not know: ${scope}`);
   }
-  return { comparison: comparison.id as ComparisonId, defaultTargetUrl: comparison.defaultTargetUrl, scope: row.scope };
+  return scope;
 }
 
 async function announce(db: Database, verificationId: string, removedOids: readonly string[] = []): Promise<void> {
@@ -137,7 +136,7 @@ export async function createVerification(
         id,
         ownerOid,
         name: input.name,
-        comparison: input.comparison,
+        referenceUrl: input.referenceUrl,
         targetUrl: input.targetUrl,
         scope: input.scope,
         scopeValue: input.scopeValue,
@@ -167,7 +166,8 @@ export async function listVerifications(
       id: true,
       name: true,
       ownerOid: true,
-      comparison: true,
+      referenceUrl: true,
+      targetUrl: true,
       scope: true,
       scopeValue: true,
       archivedAt: true,
@@ -188,8 +188,9 @@ export async function listVerifications(
       row,
       row.members.map((member) => member.memberOid)
     ) as VerificationSummary["access"],
-    comparison: stored(row).comparison,
-    scope: stored(row).scope,
+    referenceUrl: row.referenceUrl,
+    targetUrl: row.targetUrl,
+    scope: storedScope(row.scope),
     scopeValue: row.scopeValue,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -214,7 +215,7 @@ export async function getVerification(db: Database, viewerOid: string, verificat
     select: {
       id: true,
       name: true,
-      comparison: true,
+      referenceUrl: true,
       targetUrl: true,
       scope: true,
       scopeValue: true,
@@ -226,16 +227,14 @@ export async function getVerification(db: Database, viewerOid: string, verificat
       members: { select: { member: PERSON }, orderBy: [{ createdAt: "asc" }, { memberOid: "asc" }] }
     }
   });
-  const { comparison, defaultTargetUrl, scope } = stored(row);
   return {
     id: row.id,
     name: row.name,
     owner: row.owner,
     access,
-    comparison,
-    targetUrl: row.targetUrl ?? defaultTargetUrl,
-    defaultTarget: row.targetUrl === null,
-    scope,
+    referenceUrl: row.referenceUrl,
+    targetUrl: row.targetUrl,
+    scope: storedScope(row.scope),
     scopeValue: row.scopeValue,
     retentionDays: row.retentionDays,
     archivedAt: row.archivedAt?.toISOString() ?? null,
@@ -286,6 +285,7 @@ export async function updateVerificationSettings(
       where: { id: verificationId },
       data: {
         name: input.name,
+        referenceUrl: input.referenceUrl,
         targetUrl: input.targetUrl,
         scope: input.scope,
         scopeValue: input.scopeValue,

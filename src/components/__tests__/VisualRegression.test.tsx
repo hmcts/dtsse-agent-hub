@@ -33,9 +33,8 @@ function view(overrides: Partial<VerificationView> = {}): VerificationView {
     name: "CaTH release 4",
     owner: OWNER,
     access: "owner",
-    comparison: "pip-cath",
+    referenceUrl: "https://pip-frontend.test.platform.hmcts.net",
     targetUrl: "https://cath.aat.platform.hmcts.net",
-    defaultTarget: true,
     scope: "all",
     scopeValue: null,
     retentionDays: 30,
@@ -53,7 +52,8 @@ function summary(overrides: Partial<VerificationSummary> = {}): VerificationSumm
     name: "CaTH release 4",
     owner: OWNER,
     access: "owner",
-    comparison: "pip-cath",
+    referenceUrl: "https://pip-frontend.test.platform.hmcts.net",
+    targetUrl: "https://cath.aat.platform.hmcts.net",
     scope: "all",
     scopeValue: null,
     archivedAt: null,
@@ -115,8 +115,8 @@ describe("the tool's landing page", () => {
       .getAllByRole("row")
       .slice(1);
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining("CaTH release 4yoursCaTH against the original CaTH (pip)Everything"),
-      expect.stringContaining("Lists onlySam Smith'sCaTH against the original CaTH (pip)List type: CIVIL_DAILY_CAUSE_LIST")
+      expect.stringContaining("CaTH release 4yourscath.aat.platform.hmcts.net against pip-frontend.test.platform.hmcts.netEverything"),
+      expect.stringContaining("Lists onlySam Smith'scath.aat.platform.hmcts.net against pip-frontend.test.platform.hmcts.netList type: CIVIL_DAILY_CAUSE_LIST")
     ]);
     expect(
       within(rows[0] as HTMLElement)
@@ -152,6 +152,11 @@ describe("the new verification wizard", () => {
     });
   }
 
+  function services(): void {
+    fireEvent.change(screen.getByLabelText("Address of the reference service"), { target: { value: "https://pip-frontend.test.platform.hmcts.net" } });
+    fireEvent.change(screen.getByLabelText("Address of the new service"), { target: { value: "https://cath.aat.platform.hmcts.net" } });
+  }
+
   it("should refuse to go on without a name", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
 
@@ -164,6 +169,7 @@ describe("the new verification wizard", () => {
   it("should refuse a narrowed scope with a value a check would not take", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Ticket 743" } });
+    services();
     fireEvent.click(screen.getByLabelText("One ticket's pages"));
     fireEvent.change(screen.getByLabelText("Ticket"), { target: { value: "VIBE-743" } });
 
@@ -176,7 +182,8 @@ describe("the new verification wizard", () => {
   it("should refuse an address the server would not take, before going on", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Release 4" } });
-    fireEvent.change(screen.getByLabelText("Address of the new service (optional)"), { target: { value: "https://user:pass@cath.example.com" } });
+    services();
+    fireEvent.change(screen.getByLabelText("Address of the new service"), { target: { value: "https://user:pass@cath.example.com" } });
 
     await click("Next");
 
@@ -187,6 +194,7 @@ describe("the new verification wizard", () => {
   it("should create the verification from all three steps and link to it", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "  CaTH release 4 " } });
+    services();
     fireEvent.click(screen.getByLabelText("One list type"));
     fireEvent.change(screen.getByLabelText("List type"), { target: { value: "CIVIL_DAILY_CAUSE_LIST" } });
     await click("Next");
@@ -201,8 +209,8 @@ describe("the new verification wizard", () => {
 
     expect(create).toHaveBeenCalledWith({
       name: "CaTH release 4",
-      comparison: "pip-cath",
-      target_url: "",
+      reference_url: "https://pip-frontend.test.platform.hmcts.net",
+      target_url: "https://cath.aat.platform.hmcts.net",
       scope: "list-type",
       scope_value: "CIVIL_DAILY_CAUSE_LIST",
       member_oids: [],
@@ -216,6 +224,7 @@ describe("the new verification wizard", () => {
     create.mockResolvedValue({ ok: false, error: "someone named has not used the hub yet, so cannot be added" });
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "CaTH release 4" } });
+    services();
     await click("Next");
     await click("Next");
 
@@ -249,11 +258,11 @@ describe("a verification's page", () => {
     expect(tabs()).toEqual(["Overview", "Runs", "People"]);
   });
 
-  it("should say what it checks, and that the address is the comparison's default", () => {
+  it("should say which two services it compares and how much of them", () => {
     render(<VerificationPage verification={view()} tab="overview" actions={actions()} />);
 
-    expect(screen.getByText("CaTH against the original CaTH (pip)")).toBeTruthy();
-    expect(screen.getByText("(the default)")).toBeTruthy();
+    expect(screen.getByText("https://pip-frontend.test.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText("https://cath.aat.platform.hmcts.net")).toBeTruthy();
     expect(screen.getByText("Everything")).toBeTruthy();
   });
 
@@ -273,7 +282,7 @@ describe("a verification's page", () => {
     expect(screen.getByText("Olive Owner")).toBeTruthy();
   });
 
-  it("should save the settings whole, leaving the address blank while it is the default", async () => {
+  it("should save the settings whole, both addresses included", async () => {
     const mocked = actions();
     render(<VerificationPage verification={view()} tab="settings" actions={mocked} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "CaTH release 5" } });
@@ -286,7 +295,14 @@ describe("a verification's page", () => {
 
     expect(mocked.updateSettings).toHaveBeenCalledWith({
       verificationId: "v1",
-      settings: { name: "CaTH release 5", target_url: "", scope: "journey", scope_value: "subscription-basket", retention_days: 30 }
+      settings: {
+        name: "CaTH release 5",
+        reference_url: "https://pip-frontend.test.platform.hmcts.net",
+        target_url: "https://cath.aat.platform.hmcts.net",
+        scope: "journey",
+        scope_value: "subscription-basket",
+        retention_days: 30
+      }
     });
     expect(screen.getByRole("status").textContent).toBe("Settings saved.");
     expect(refresh).toHaveBeenCalled();

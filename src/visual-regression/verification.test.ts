@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { COMPARISONS, comparisonOf, isScope, isTargetUrl, scopeText, scopeValueProblem } from "./verification.ts";
+import { comparesText, isScope, isServiceUrl, scopeText, scopeValueProblem } from "./verification.ts";
 
-describe("comparisonOf", () => {
-  it("should find a comparison by its id", () => {
-    expect(comparisonOf("pip-cath")).toBe(COMPARISONS[0]);
-  });
-
-  it("should find nothing for an id it does not list", () => {
-    expect(comparisonOf("cath-pip")).toBeUndefined();
+describe("comparesText", () => {
+  it("should name the new service against the reference, by host", () => {
+    expect(comparesText("https://pip-frontend.test.platform.hmcts.net/en", "https://cath.aat.platform.hmcts.net")).toBe(
+      "cath.aat.platform.hmcts.net against pip-frontend.test.platform.hmcts.net"
+    );
   });
 });
 
@@ -50,9 +48,9 @@ describe("scopeValueProblem", () => {
   });
 });
 
-describe("isTargetUrl", () => {
+describe("isServiceUrl", () => {
   it("should take an https address with a host", () => {
-    expect(isTargetUrl("https://cath-pr-812.preview.platform.hmcts.net/en")).toBe(true);
+    expect(isServiceUrl("https://cath-pr-812.preview.platform.hmcts.net/en")).toBe(true);
   });
 
   it.each([
@@ -63,6 +61,6 @@ describe("isTargetUrl", () => {
     ["carries a user name", "https://user@cath.example.com"],
     ["is not an address", "https://"]
   ])("should refuse an address that %s", (_, value) => {
-    expect(isTargetUrl(value)).toBe(false);
+    expect(isServiceUrl(value)).toBe(false);
   });
 });

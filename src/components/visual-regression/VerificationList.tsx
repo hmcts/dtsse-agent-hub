@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Badge, LINK, PRIMARY, plural, when } from "@/components/feedback/dev/look";
 import { FeedbackHeader } from "@/components/feedback/dev/ProjectList";
 import type { VerificationSummary } from "@/visual-regression/store";
-import { comparisonOf, scopeText } from "@/visual-regression/verification";
+import { comparesText, scopeText } from "@/visual-regression/verification";
 import { NEW_VERIFICATION_PATH, TOOL_SUBTITLE, TOOL_TITLE, VISUAL_REGRESSION_PATH, verificationPath } from "./look";
 
 /** The tool's landing page: the way to start a verification, and the viewer's own and their team's. */
@@ -67,7 +67,7 @@ export function VerificationList({ verifications, archived }: Readonly<{ verific
                     </span>
                   )}
                 </td>
-                <td className="py-2.5 pr-3">{comparisonOf(verification.comparison)?.label}</td>
+                <td className="py-2.5 pr-3">{comparesText(verification.referenceUrl, verification.targetUrl)}</td>
                 <td className="py-2.5 pr-3">{scopeText(verification.scope, verification.scopeValue)}</td>
                 <td className="py-2.5">
                   <time dateTime={verification.updatedAt}>{when(verification.updatedAt)}</time>

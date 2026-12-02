@@ -568,8 +568,8 @@ describe("visual regression verifications beside the chats", () => {
   async function verification(name: string): Promise<string> {
     const made = await createVerification(prisma, ALICE.oid, {
       name,
-      comparison: "pip-cath",
-      targetUrl: null,
+      referenceUrl: "https://pip-frontend.test.platform.hmcts.net",
+      targetUrl: "https://cath.aat.platform.hmcts.net",
       scope: "all",
       scopeValue: null,
       memberOids: [BOB.oid],
