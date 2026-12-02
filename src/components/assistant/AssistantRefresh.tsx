@@ -28,5 +28,7 @@ export function AssistantRefresh() {
   useHubEvent("bulk_scan_spec", refresh);
   // Sent only to the people a comment named, whose sidebar counts their unseen mentions.
   useHubEvent("feedback_mention", refresh);
+  // Sent only for a verification the viewer owns or is on the team of, each a row of their sidebar.
+  useHubEvent("visual_regression", refresh);
   return null;
 }

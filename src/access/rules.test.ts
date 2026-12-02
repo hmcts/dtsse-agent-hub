@@ -11,6 +11,7 @@ import {
   canChangeDocmosis,
   canChangeFeedbackProject,
   canChangeNotify,
+  canChangeVisualRegression,
   canConnectMicrosoft,
   canEditFeedbackScenarios,
   canForkConversation,
@@ -58,7 +59,8 @@ import {
   replyRoute,
   type SharedConversationRef,
   tagRefusal,
-  type UploadRef
+  type UploadRef,
+  visualRegressionAccess
 } from "./rules.ts";
 
 const OWNER = "oid-owner";
@@ -1090,6 +1092,29 @@ describe("prototype feedback", () => {
       expect(canChangeFeedbackProject("owner")).toBe(true);
       expect(canChangeFeedbackProject("member")).toBe(false);
       expect(canChangeFeedbackProject("none")).toBe(false);
+    });
+  });
+
+  describe("visualRegressionAccess", () => {
+    it("should answer owner when the viewer owns the verification", () => {
+      expect(visualRegressionAccess(OWNER, PROJECT, MEMBERS)).toBe("owner");
+    });
+
+    it("should answer member when the viewer is in a member row", () => {
+      expect(visualRegressionAccess(COLLEAGUE, PROJECT, MEMBERS)).toBe("member");
+    });
+
+    it("should answer none when the viewer is in no member row", () => {
+      expect(visualRegressionAccess(ELSEWHERE, PROJECT, MEMBERS)).toBe("none");
+      expect(visualRegressionAccess(COLLEAGUE, PROJECT, [])).toBe("none");
+    });
+  });
+
+  describe("canChangeVisualRegression", () => {
+    it("should let the owner alone change the verification", () => {
+      expect(canChangeVisualRegression("owner")).toBe(true);
+      expect(canChangeVisualRegression("member")).toBe(false);
+      expect(canChangeVisualRegression("none")).toBe(false);
     });
   });
 

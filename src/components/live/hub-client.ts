@@ -59,6 +59,7 @@ export const HUB_EVENT_TYPES = [
   "bulk_scan_spec",
   "feedback",
   "feedback_mention",
+  "visual_regression",
   "resync"
 ] as const satisfies readonly HubEventType[];
 

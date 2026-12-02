@@ -2,6 +2,7 @@ import { feedbackEnabled } from "./feedback/settings.ts";
 import { loadSecrets } from "./platform/secrets.ts";
 import { startRealtime } from "./realtime/start.ts";
 import { virtualAgentsEnabled } from "./virtual-agents/settings.ts";
+import { visualRegressionEnabled } from "./visual-regression/settings.ts";
 
 type Platform = typeof import("@hmcts-cft/cloud-native-platform");
 
@@ -71,6 +72,10 @@ async function startSweeping(): Promise<void> {
         const { startFeedbackSweep } = await import("./feedback/sweep.ts");
         startFeedbackSweep(prisma, blobs);
       }
+    }
+    if (visualRegressionEnabled()) {
+      const { startVisualRegressionSweep } = await import("./visual-regression/sweep.ts");
+      startVisualRegressionSweep(prisma);
     }
     const { videoBlobs } = await import("./assistant/video-blob.ts");
     const videos = videoBlobs();

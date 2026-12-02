@@ -38,6 +38,7 @@ contract changes. Running virtual agents is [`docs/virtual-agents.md`](docs/virt
 | `src/virtual-agents/` | Virtual agents: flag and settings, lifecycle, limits, launch tokens, plugins, store, sign-ins, sweep and views |
 | `src/assistant/`, `src/app/assistant/` | The CFT Workspace. Stores by concern (`conversation-row.ts`, `assistant-store.ts`, `conversation-store.ts`, `local-chat-store.ts`, `session-store.ts`, `artefact-store.ts`, `search-store.ts`, …), each beside a pure `<name>.ts`: exports, lookups, uploads, shares, forks, models, memory, templates, Welsh, the morning briefing. Settings are `components/assistant/SettingsDialog.tsx` |
 | `src/port-viewer/` | The viewer that serves virtual agents' web servers and feedback links' prototypes on `AGENT_HUB_VIEWER_HOST`, the tickets the hub hands out for each, and the feedback widget's bundle |
+| `src/visual-regression/`, `src/app/assistant/visual-regression/` | The visual regression tool: verifications of a new service against the one it replaces, their store, schemas, sweep and pages. Components are `components/visual-regression/`; see [`docs/visual-regression.md`](docs/visual-regression.md) |
 | `src/realtime/` | `hub_events` NOTIFY payloads, the per-pod LISTEN connection and in-process hub, SSE framing, the agent and UI streams |
 | `src/orchestrator/`, `src/cli/orchestrator.ts` | The virtual-agent orchestrator, run from the same image. Nothing here uses the `@/` alias |
 | `src/platform/` | Where the database is (`database-target.ts`) and whether a process may read the Key Vault (`secrets.ts`) |

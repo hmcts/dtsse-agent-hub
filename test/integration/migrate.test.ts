@@ -214,7 +214,10 @@ describe("migrate", () => {
       "transcript_entry",
       "user",
       "virtual_agent",
-      "virtual_agent_login"
+      "virtual_agent_login",
+      "visual_regression_member",
+      "visual_regression_person",
+      "visual_regression_verification"
     ]);
   });
 

@@ -9,6 +9,7 @@ import { archiveFeedbackProject, getFeedbackTeam, pinFeedbackProject, setFeedbac
 import { createFolder, moveConversationToFolder } from "@/app/_actions/folders";
 import { deleteTemplate, saveTemplate } from "@/app/_actions/templates";
 import { pasteLoginCode, reconnectSignIn, restartVirtualAgent, saveVirtualAgentPod } from "@/app/_actions/virtual-agents";
+import { archiveVisualRegressionVerification, pinVisualRegressionVerification } from "@/app/_actions/visual-regression";
 import { SHARING_SETTINGS } from "@/app/assistant/sharing";
 import { connectionsData } from "@/assistant/connections";
 import { savedCredentialsData } from "@/assistant/saved-credentials";
@@ -19,6 +20,7 @@ import { WAITING_COOKIE } from "@/assistant/waiting";
 import { AssistantShell, type ConversationActions } from "@/components/assistant/AssistantShell";
 import { feedbackEnabled } from "@/feedback/settings";
 import type { Viewer } from "@/viewer/identity";
+import { visualRegressionEnabled } from "@/visual-regression/settings";
 import { assistantExportDefaults, assistantFiles, assistantModel, assistantSize, assistantTemplates, claudeMdSettings, openAssistant } from "@/web/data";
 
 const ROW_ACTIONS: ConversationActions = {
@@ -31,7 +33,9 @@ const ROW_ACTIONS: ConversationActions = {
   setFeedbackMembers,
   renameForm: renameBulkScanSpec,
   pinForm: pinBulkScanSpec,
-  removeForm: removeBulkScanSpec
+  removeForm: removeBulkScanSpec,
+  pinVerification: pinVisualRegressionVerification,
+  archiveVerification: archiveVisualRegressionVerification
 };
 
 /** What every Assistant page's shell is drawn from, read once per request: the sidebar, the settings and the viewer's cookies. */
@@ -93,6 +97,7 @@ export function AssistantShellFrame({
       welsh={home.welsh}
       briefing={home.briefing}
       feedback={feedbackEnabled()}
+      visualRegression={visualRegressionEnabled()}
       mentions={home.mentions}
       start={startConversation}
       claudeMd={{ settings: claudeMd, save: saveClaudeMd, reset: resetClaudeMd }}

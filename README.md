@@ -323,6 +323,20 @@ assistant that never starts, but the feedback pages do not. A second reviewer is
 | `FEEDBACK_STORAGE_CONTAINER` | `feedback` | The container every project's blobs are under |
 | `FEEDBACK_SIGN_IN_ORIGINS` | none | Sign-in services, as comma-separated origins, a prototype's sign-in may always pass through the viewer (AAT IDAM's `https://idam-web-public.aat.platform.hmcts.net` and `https://hmcts-access.aat.platform.hmcts.net` deployed). Any other, such as a prototype's own IDAM simulator, is detected when the prototype redirects to another host, not the hub's or the viewer's, with a `client_id` or `response_type` and a `redirect_uri` back to itself, and served for that link for an hour |
 
+### The visual regression tool locally
+
+The visual regression tool is off unless `VISUAL_REGRESSION_ENABLED=true`, and needs nothing else: its verifications are
+rows in Postgres, and no check runs yet. With it on, the sidebar's plus offers it, and it is at
+`/assistant/visual-regression`. See [`docs/visual-regression.md`](docs/visual-regression.md).
+
+```bash
+VISUAL_REGRESSION_ENABLED=true yarn dev
+```
+
+| Variable | Default | What it is |
+| --- | --- | --- |
+| `VISUAL_REGRESSION_ENABLED` | off | `true` turns the visual regression tool on |
+
 ### The deployed secrets are opt-in
 
 `yarn dev` reads the `dtsse-aat` Key Vault only with `USE_KEY_VAULT=true`; otherwise it uses the compose defaults.

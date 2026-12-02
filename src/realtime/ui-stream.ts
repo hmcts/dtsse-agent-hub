@@ -1,4 +1,4 @@
-import { type AgentRef, canReadMessage, canViewTranscript, feedbackProjectAccess, isOwner } from "../access/rules.ts";
+import { type AgentRef, canReadMessage, canViewTranscript, feedbackProjectAccess, isOwner, visualRegressionAccess } from "../access/rules.ts";
 import type { LoadedThreadMessage } from "../messages/direct-thread.ts";
 import type { Match, PostScope } from "../messages/feed.ts";
 import type { ApiMessage } from "../messages/shape.ts";
@@ -41,6 +41,9 @@ import { type OnOpen, type Send, sseEvent } from "./sse.ts";
  * - `feedback`: something of a prototype feedback project changed, when the viewer is its owner or on its team. Only
  *   the ids are sent; the project's pages re-read it under their own rule. The review shell polls instead, since a
  *   reviewer is on no team. The team is read once per event per pod (`sharedFeedbackTeamLoader`), as a post is.
+ * - `visual_regression`: a visual regression verification changed, when the viewer is its owner or on its team. Only
+ *   the id is sent; the pages re-read it under their own rule. The team is read as a feedback project's is
+ *   (`sharedVisualRegressionTeamLoader`).
  * - `resync`: the pod's listener reconnected and NOTIFYs may have been missed, or the viewer saved or deleted a
  *   credential, perhaps from the CLI; either way the page should re-read. Also sent once `LISTEN` becomes active
  *   when the stream opened before it was, since anything committed until then was never notified.
@@ -68,6 +71,8 @@ export interface UiStreamSources {
   direct: (id: bigint) => Promise<LoadedThreadMessage | undefined>;
   /** A feedback project's owner and team, or `undefined` for none; without it, no `feedback` frame is sent. */
   feedbackTeam?: (projectId: string) => Promise<FeedbackTeam | undefined>;
+  /** A verification's owner and team, or `undefined` for none; without it, no `visual_regression` frame is sent. */
+  visualRegressionTeam?: (verificationId: string) => Promise<FeedbackTeam | undefined>;
 }
 
 export interface FeedbackTeam {
@@ -233,6 +238,13 @@ export async function selectFrame(event: HubEvent, watch: UiWatch, sources: Omit
     // Only the people a comment names hear of it, and only that they were named: the list says by whom, and where.
     case "feedback_mention":
       return event.person_oids.includes(sources.viewerOid) ? sseEvent({ event: "feedback_mention", data: "{}" }) : undefined;
+    case "visual_regression": {
+      const team = await sources.visualRegressionTeam?.(event.verification_id);
+      if (team === undefined || visualRegressionAccess(sources.viewerOid, team, team.memberOids) === "none") {
+        return undefined;
+      }
+      return sseEvent({ event: "visual_regression", data: JSON.stringify({ verification_id: event.verification_id }) });
+    }
     case "resync":
       return RESYNC;
   }
@@ -282,4 +294,16 @@ export function sharedFeedbackTeamLoader(
 ): (projectId: string) => Promise<FeedbackTeam | undefined> {
   globalForFeedbackTeams.agentHubFeedbackTeams ??= sharedLoads(load, { ttlMs: SHARED_TEAM_TTL_MS });
   return globalForFeedbackTeams.agentHubFeedbackTeams;
+}
+
+const globalForVisualRegressionTeams = globalThis as unknown as {
+  agentHubVisualRegressionTeams?: (verificationId: string) => Promise<FeedbackTeam | undefined>;
+};
+
+/** The pod's one verification-team loader for every UI stream, as `sharedFeedbackTeamLoader` is for feedback. */
+export function sharedVisualRegressionTeamLoader(
+  load: (verificationId: string) => Promise<FeedbackTeam | undefined>
+): (verificationId: string) => Promise<FeedbackTeam | undefined> {
+  globalForVisualRegressionTeams.agentHubVisualRegressionTeams ??= sharedLoads(load, { ttlMs: SHARED_TEAM_TTL_MS });
+  return globalForVisualRegressionTeams.agentHubVisualRegressionTeams;
 }

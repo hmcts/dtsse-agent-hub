@@ -32,8 +32,10 @@ import type { AssistantSize } from "@/components/assistant/SizeSettings";
 import { ShortcutsDialog, useShellShortcuts } from "@/components/assistant/shortcuts";
 import type { AssistantTemplates } from "@/components/assistant/TemplateSettings";
 import { useResizableWidth } from "@/components/assistant/useResizableWidth";
+import { VerificationMenu } from "@/components/assistant/VerificationMenu";
 import { MENTIONS_PATH, type StartChatAction, WorkflowsMenu } from "@/components/assistant/WorkflowsMenu";
 import { TickIcon } from "@/components/sidebar/icons";
+import { VISUAL_REGRESSION_PATH } from "@/components/visual-regression/look";
 import type { FeedbackPerson } from "@/feedback/store";
 import type { ModelRoute } from "@/viewer/identity";
 import type { ActionResult } from "@/web/action";
@@ -50,6 +52,8 @@ export interface ConversationActions {
   renameForm: (input: { formId: unknown; name: unknown }) => Promise<ActionResult>;
   pinForm: (input: { formId: unknown; pinned: unknown }) => Promise<ActionResult>;
   removeForm: (input: { formId: unknown }) => Promise<ActionResult>;
+  pinVerification: (input: { verificationId: unknown; pinned: unknown }) => Promise<ActionResult>;
+  archiveVerification: (input: { verificationId: unknown }) => Promise<ActionResult>;
 }
 
 interface ShellContextValue {
@@ -138,6 +142,7 @@ export function AssistantShell({
   welsh = false,
   briefing = false,
   feedback,
+  visualRegression = false,
   mentions = null,
   start,
   model,
@@ -181,6 +186,8 @@ export function AssistantShell({
   briefing?: boolean;
   /** Prototype feedback is on, so the way to a new feedback project is shown. */
   feedback?: boolean;
+  /** The visual regression tool is on, so the way to it is shown. */
+  visualRegression?: boolean;
   /** How many feedback comments named the viewer that they have not seen; null hides Mentions, for someone nobody has mentioned. */
   mentions?: number | null;
   /** How the morning briefing starts its chat; without it, the briefing is not offered. */
@@ -375,7 +382,14 @@ export function AssistantShell({
               New chat
             </Link>
             {/* The workflows a person can open beside their chats, behind one plus. */}
-            <WorkflowsMenu welsh={welsh} briefing={briefing} feedback={feedback} mentions={mentions !== null} start={start} />
+            <WorkflowsMenu
+              welsh={welsh}
+              briefing={briefing}
+              feedback={feedback}
+              visualRegression={visualRegression}
+              mentions={mentions !== null}
+              start={start}
+            />
           </div>
           <LiveLocalSessions served={served}>
             <ConversationSearch under={mentionsRow}>
@@ -432,6 +446,26 @@ export function AssistantShell({
                                     // The open project's page would show it archived; its list is where its owner goes.
                                     if (result.ok && active) {
                                       router.push("/assistant/feedback");
+                                    }
+                                  }}
+                                />
+                              ) : item.kind === "verification" ? (
+                                <VerificationMenu
+                                  title={item.title}
+                                  pinned={item.pinnedAt !== null}
+                                  archivable={item.archivable}
+                                  verificationId={item.id}
+                                  triggerClassName={triggerClassName}
+                                  onOpen={() => setFailed(null)}
+                                  onPin={async (pinned) => {
+                                    report(await actions.pinVerification({ verificationId: item.id, pinned }));
+                                  }}
+                                  onArchive={async () => {
+                                    const result = await actions.archiveVerification({ verificationId: item.id });
+                                    report(result);
+                                    // The open verification's page would show it archived; the tool's list is where its owner goes.
+                                    if (result.ok && active) {
+                                      router.push(VISUAL_REGRESSION_PATH);
                                     }
                                   }}
                                 />

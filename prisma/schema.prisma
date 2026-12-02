@@ -179,6 +179,10 @@ model User {
   feedbackProjectStates       FeedbackProjectPerson[]
   feedbackRefinements         FeedbackRefinement[]
   feedbackScenarioGenerations FeedbackScenarioGeneration[]
+  visualRegressionVerifications VisualRegressionVerification[] @relation("visualRegressionOwner")
+  visualRegressionMemberships   VisualRegressionMember[]       @relation("visualRegressionMember")
+  visualRegressionMembersAdded  VisualRegressionMember[]       @relation("visualRegressionMemberAddedBy")
+  visualRegressionStates        VisualRegressionPerson[]
 
   @@map("user")
 }
@@ -1553,4 +1557,59 @@ model BulkScanSpecVersion {
 
   @@id([specId, version])
   @@map("bulk_scan_spec_version")
+}
+
+/// A visual regression verification: a named check of a new service against the one it replaces. See src/visual-regression/.
+model VisualRegressionVerification {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid      String    @map("owner_oid")
+  name          String
+  /// Which pair of services is compared. See src/visual-regression/comparisons.ts.
+  comparison    String
+  /// Where the new service is deployed, when not the comparison's default; https only.
+  targetUrl     String?   @map("target_url")
+  /// all, ticket, list-type, route or journey; `scopeValue` names which unless it is all.
+  scope         String    @default("all")
+  scopeValue    String?   @map("scope_value")
+  /// 1–365 days a run's report is kept.
+  retentionDays Int       @default(30) @map("retention_days")
+  archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  owner   User                     @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
+  members VisualRegressionMember[]
+  people  VisualRegressionPerson[]
+
+  @@index([ownerOid, createdAt], map: "visual_regression_verification_owner_idx")
+  @@map("visual_regression_verification")
+}
+
+model VisualRegressionMember {
+  verificationId String   @map("verification_id") @db.Uuid
+  memberOid      String   @map("member_oid")
+  /// The verification's owner, who alone changes the team.
+  addedByOid     String   @map("added_by_oid")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  verification VisualRegressionVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+  member       User                         @relation("visualRegressionMember", fields: [memberOid], references: [oid], onDelete: Cascade)
+  addedBy      User                         @relation("visualRegressionMemberAddedBy", fields: [addedByOid], references: [oid], onDelete: Cascade)
+
+  @@id([verificationId, memberOid])
+  @@index([memberOid, createdAt], map: "visual_regression_member_member_idx")
+  @@map("visual_regression_member")
+}
+
+/// One person's pin of a verification, for the Assistant's sidebar.
+model VisualRegressionPerson {
+  verificationId String    @map("verification_id") @db.Uuid
+  personOid      String    @map("person_oid")
+  pinnedAt       DateTime? @map("pinned_at") @db.Timestamptz(6)
+
+  verification VisualRegressionVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+  person       User                         @relation(fields: [personOid], references: [oid], onDelete: Cascade)
+
+  @@id([verificationId, personOid])
+  @@map("visual_regression_person")
 }

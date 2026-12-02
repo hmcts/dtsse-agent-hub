@@ -20,6 +20,7 @@ import { directAsPerson } from "../../src/messages/send.ts";
 import { byCodePoint } from "../../src/topics/slug.ts";
 import { appendEntries } from "../../src/transcripts/store.ts";
 import { setDesired } from "../../src/virtual-agents/store.ts";
+import { archiveVerification, createVerification, pinVerification } from "../../src/visual-regression/store.ts";
 import { insertUser, type Person, person, prisma, resetDatabase } from "./database.ts";
 import { jsonOf } from "./routes.ts";
 
@@ -557,6 +558,87 @@ describe("feedback projects beside the chats", () => {
     vi.stubEnv("FEEDBACK_ENABLED", "false");
     await chat(ALICE, ["A possession claim on my assistant"]);
     await project("Possession prototype");
+
+    expect((await sidebar(ALICE)).map(({ item }) => [item.kind, !isChat(item) ? item.marked : item.mark])).toEqual([["cloud", null]]);
+    expect((await sidebarMatches(prisma, ALICE.oid, "possession")).map((result) => result.kind)).toEqual(["cloud"]);
+  });
+});
+
+describe("visual regression verifications beside the chats", () => {
+  beforeEach(() => {
+    vi.stubEnv("VISUAL_REGRESSION_ENABLED", "true");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function verification(name: string): Promise<string> {
+    const made = await createVerification(prisma, ALICE.oid, {
+      name,
+      comparison: "pip-cath",
+      targetUrl: null,
+      scope: "all",
+      scopeValue: null,
+      memberOids: [BOB.oid],
+      retentionDays: 30
+    });
+    return made.id;
+  }
+
+  async function sidebar(who: Person) {
+    return (await sidebarGroups(prisma, who.oid)).flatMap((group) => group.items.map((item) => ({ group: group.label, item })));
+  }
+
+  it("should list a verification with the chats and mark every row once the list holds both", async () => {
+    await chat(ALICE, ["A possession claim on my assistant"]);
+    const id = await verification("Possession release 4");
+
+    const rows = await sidebar(ALICE);
+
+    expect(rows.map(({ item }) => [item.kind, item.title])).toEqual([
+      ["verification", "Possession release 4"],
+      ["cloud", "A possession claim on my assistant"]
+    ]);
+    expect(rows.map(({ item }) => (!isChat(item) ? item.marked : item.mark !== null))).toEqual([true, true]);
+    expect(rows[0]?.item).toMatchObject({ id, archivable: true });
+  });
+
+  it("should list it to its team, who may not archive it, and put it in Pinned for whoever pinned it", async () => {
+    const id = await verification("Possession release 4");
+    await pinVerification(prisma, BOB.oid, id, true);
+
+    expect((await sidebar(BOB)).map(({ group, item }) => [group, item.kind, !isChat(item) && item.kind === "verification" && item.archivable])).toEqual([
+      ["Pinned", "verification", false]
+    ]);
+    expect((await sidebar(ALICE)).map(({ group }) => group)).toEqual(["Today"]);
+  });
+
+  it("should leave an archived verification out of the list", async () => {
+    const id = await verification("Possession release 4");
+    await archiveVerification(prisma, ALICE.oid, id);
+
+    expect(await sidebar(ALICE)).toEqual([]);
+  });
+
+  it("should find a verification by its name in the sidebar's search, marked as the list marks it", async () => {
+    await chat(ALICE, ["A possession claim on my assistant"]);
+    const id = await verification("Possession release 4");
+    const request = new NextRequest("http://localhost:3000/api/ui/assistant/search?q=possession", { headers: { cookie: "ah_dev_persona=alice" } });
+
+    const { results } = await jsonOf<{ results: SidebarMatch[] }>(await searchRoute(request));
+
+    expect(results.map((result) => [result.kind, result.title])).toEqual([
+      ["verification", "Possession release 4"],
+      ["cloud", "A possession claim on my assistant"]
+    ]);
+    expect(results[0]).toMatchObject({ id, marked: true });
+  });
+
+  it("should leave the verifications out of the list and the search while the tool is off", async () => {
+    vi.stubEnv("VISUAL_REGRESSION_ENABLED", "false");
+    await chat(ALICE, ["A possession claim on my assistant"]);
+    await verification("Possession release 4");
 
     expect((await sidebar(ALICE)).map(({ item }) => [item.kind, !isChat(item) ? item.marked : item.mark])).toEqual([["cloud", null]]);
     expect((await sidebarMatches(prisma, ALICE.oid, "possession")).map((result) => result.kind)).toEqual(["cloud"]);
