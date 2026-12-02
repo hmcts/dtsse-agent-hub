@@ -173,6 +173,19 @@ describe("ProjectPage", () => {
     expect(screen.getByLabelText("Name of Round 1")).toBeTruthy();
   });
 
+  it("should close the rename input when the link is turned off or given a new share link", async () => {
+    const act$ = actions();
+    render(<ProjectPage data={pageData()} tab="overview" actions={act$} origin="https://hub.example.com" />);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Turn off Round 1" })));
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "New share link for Round 1" })));
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
+  });
+
   it("should say why a link could not be changed", async () => {
     const act$ = actions();
     act$.rotateLink.mockResolvedValue({ ok: false, error: "that link is turned off; add a new one instead" });

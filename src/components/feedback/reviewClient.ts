@@ -1,9 +1,11 @@
 "use client";
 
+import { unsafeInAPath } from "@/auth/guard";
 import type { WidgetAnchor } from "@/feedback/protocol";
 import type { FeedbackRecordingView } from "@/feedback/recording-store";
 import type { ReviewerScenarioGroup, ScenarioRunView } from "@/feedback/reviewer-run-store";
 import type { FeedbackCommentView, FeedbackThreadView } from "@/feedback/thread-store";
+import { feedbackPrefix } from "@/port-viewer/feedback-prefix";
 
 /**
  * The review shell's calls: to the hub's `/api/ui/feedback/review/{token}/…` routes, same-origin with the session
@@ -94,14 +96,15 @@ export function prototypePageUrl(viewerOrigin: string, token: string, pagePath: 
 }
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
-const FORBIDDEN = /[\\\u0000-\u001f\u007f]/;
+const ENCODED_DOT = /%2e/i;
+const VIEWER_PLACEHOLDER = "https://viewer.invalid";
 
 /**
  * A page path a reviewer typed, made ready for the frame: trimmed and given a leading "/", with a query and hash kept.
- * It must stay a path under the prototype, so a scheme, a "//" start, a backslash or a control character is refused.
+ * It must stay under the link's prefix, so a scheme, a "//" start, a backslash, a control character or a dot segment,
+ * encoded or not, that resolves out of the prefix is refused. The path returned is the resolved one.
  */
-export function checkPagePath(input: string): { ok: true; path: string } | { ok: false; error: string } {
+export function checkPagePath(token: string, input: string): { ok: true; path: string } | { ok: false; error: string } {
   const trimmed = input.trim();
   if (trimmed === "") {
     return { ok: false, error: "Enter a page path, such as /start" };
@@ -109,10 +112,19 @@ export function checkPagePath(input: string): { ok: true; path: string } | { ok:
   if (SCHEME.test(trimmed) || trimmed.startsWith("//")) {
     return { ok: false, error: "Enter a path within the prototype, not a full address" };
   }
-  if (FORBIDDEN.test(trimmed)) {
+  if (unsafeInAPath(trimmed)) {
     return { ok: false, error: "A page path cannot contain backslashes or control characters" };
   }
-  return { ok: true, path: trimmed.startsWith("/") ? trimmed : `/${trimmed}` };
+  const path = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  if (ENCODED_DOT.test(path.split(/[?#]/, 1)[0]!)) {
+    return { ok: false, error: "A page path cannot contain encoded dots" };
+  }
+  const prefix = feedbackPrefix(token);
+  const resolved = new URL(`${prefix}${path}`, VIEWER_PLACEHOLDER);
+  if (resolved.origin !== VIEWER_PLACEHOLDER || !resolved.pathname.startsWith(`${prefix}/`)) {
+    return { ok: false, error: "A page path must stay within the prototype" };
+  }
+  return { ok: true, path: `${resolved.pathname.slice(prefix.length)}${resolved.search}${resolved.hash}` };
 }
 
 export function reviewApi(token: string): ReviewApi {

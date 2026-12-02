@@ -94,6 +94,8 @@ export function ReviewShell(props: ReviewShellProps) {
   // and a new `src` would reload the prototype at the link's landing page, losing the reviewer's place and the page
   // being recorded. A scenario's hand-off is the one `src` that is meant to.
   const [frameSrc, setFrameSrc] = useState(props.frameSrc);
+  // Bumped on every jump so typing the address the frame is already at still loads it again.
+  const [frameKey, setFrameKey] = useState(0);
   const frameOrigin = useMemo(() => new URL(frameSrc).origin, [frameSrc]);
   const frame = useRef<HTMLIFrameElement>(null);
   const recordButton = useRef<HTMLButtonElement>(null);
@@ -102,6 +104,8 @@ export function ReviewShell(props: ReviewShellProps) {
 
   const [path, setPath] = useState<string | null>(null);
   const [typedPath, setTypedPath] = useState<string | null>(null);
+  // What the reviewer jumped to, shown until the new page says hello.
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
   const [pathError, setPathError] = useState<string | null>(null);
   const pathErrorId = useId();
   const [unavailable, setUnavailable] = useState(false);
@@ -143,6 +147,7 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(null);
     setReadyRun(null);
     setPath(null);
+    setPendingPath(null);
     setFrameSrc(scenarioHandoffUrl(frameOrigin, token, runId));
     setAnnouncement(`Scenario ready: ${scenario.title}`);
   };
@@ -157,14 +162,17 @@ export function ReviewShell(props: ReviewShellProps) {
   });
 
   const goToPath = (typed: string) => {
-    const checked = checkPagePath(typed);
+    const checked = checkPagePath(token, typed);
     if (!checked.ok) {
       setPathError(checked.error);
       return;
     }
     setTypedPath(null);
     setPathError(null);
+    setPath(null);
+    setPendingPath(checked.path);
     setFrameSrc(prototypePageUrl(frameOrigin, token, checked.path));
+    setFrameKey((key) => key + 1);
     pathInput.current?.blur();
   };
 
@@ -674,7 +682,7 @@ export function ReviewShell(props: ReviewShellProps) {
                     spellCheck={false}
                     autoComplete="off"
                     placeholder={unavailable ? "/" : "Loading…"}
-                    value={typedPath ?? path ?? ""}
+                    value={typedPath ?? path ?? pendingPath ?? ""}
                     onChange={(event) => {
                       setTypedPath(event.target.value);
                       setPathError(null);
@@ -686,7 +694,7 @@ export function ReviewShell(props: ReviewShellProps) {
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault();
-                        goToPath(typedPath ?? path ?? "");
+                        goToPath(typedPath ?? path ?? pendingPath ?? "");
                       } else if (event.key === "Escape") {
                         setTypedPath(null);
                         setPathError(null);
@@ -743,6 +751,7 @@ export function ReviewShell(props: ReviewShellProps) {
             ) : null}
             <div className="relative min-h-0 flex-1 bg-white">
               <iframe
+                key={frameKey}
                 ref={frame}
                 title={linkLabel}
                 src={frameSrc}

@@ -27,7 +27,7 @@ export function exempt(pathname: string): boolean {
 }
 
 /** A backslash, or any C0 control character or DEL. */
-function unsafeInAPath(value: string): boolean {
+export function unsafeInAPath(value: string): boolean {
   for (const character of value) {
     const code = character.codePointAt(0) ?? 0;
     if (character === "\\" || code <= 0x1f || code === 0x7f) {

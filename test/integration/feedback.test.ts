@@ -253,10 +253,35 @@ describe("feedback links", () => {
     const made = await project();
     const [first, second] = made.links;
 
-    expect(await refusal(renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 2"))).toBe(400);
+    expect(await refusal(renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 2"))).toBe(409);
     expect((await renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 1")).label).toBe("Version 1");
     await revokeLink(prisma, ALICE.oid, made.id, second!.id);
     expect((await renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 2")).label).toBe("Version 2");
+  });
+
+  it("should refuse a new link whose label another live link has, and allow one only a revoked link has", async () => {
+    const made = await project();
+    const clash = { label: "Version 1", targetUrl: "https://claims-v3.herokuapp.com/", prototypeVersion: null };
+
+    expect(await refusal(addLink(prisma, ALICE.oid, made.id, clash))).toBe(409);
+    await revokeLink(prisma, ALICE.oid, made.id, made.links[0]!.id);
+    expect((await addLink(prisma, ALICE.oid, made.id, clash)).label).toBe("Version 1");
+  });
+
+  it("should refuse a project whose submitted links share a label", async () => {
+    const link = { label: "Same", targetUrl: "https://claims-v1.herokuapp.com/", prototypeVersion: null };
+
+    expect(
+      await refusal(
+        createProject(prisma, ALICE.oid, {
+          name: "Dupes",
+          links: [link, { ...link, targetUrl: "https://claims-v2.herokuapp.com/" }],
+          memberOids: [],
+          maskInputs: false,
+          retentionDays: 90
+        })
+      )
+    ).toBe(409);
   });
 
   it("should give a rotated link a new token and retire the old one", async () => {

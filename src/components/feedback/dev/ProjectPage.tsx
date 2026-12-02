@@ -238,29 +238,23 @@ function LinkList({
   const [busy, setBusy] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
 
-  async function run(id: string, work: () => Promise<ActionResult>): Promise<void> {
+  async function run(id: string, work: () => Promise<ActionResult>): Promise<boolean> {
     setBusy(id);
     setError(null);
     const result = await call(work);
     setBusy(null);
     if (!result.ok) {
       setError({ id, message: result.error });
-      return;
+      return false;
     }
     router.refresh();
+    return true;
   }
 
   async function saveRename(link: FeedbackLinkView, label: string): Promise<void> {
-    setBusy(link.id);
-    setError(null);
-    const result = await call(() => actions.renameLink({ projectId, linkId: link.id, label }));
-    setBusy(null);
-    if (!result.ok) {
-      setError({ id: link.id, message: result.error });
-      return;
+    if (await run(link.id, () => actions.renameLink({ projectId, linkId: link.id, label }))) {
+      setRenaming(null);
     }
-    setRenaming(null);
-    router.refresh();
   }
 
   if (links.length === 0) {
@@ -271,7 +265,7 @@ function LinkList({
       {links.map((link) => (
         <li key={link.id} className="flex flex-col gap-2 rounded-xl border border-asst-line px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            {renaming?.id === link.id ? (
+            {owner && link.revokedAt === null && renaming?.id === link.id ? (
               <input
                 aria-label={`Name of ${link.label}`}
                 className={FIELD}
@@ -335,7 +329,10 @@ function LinkList({
                 type="button"
                 className={SECONDARY}
                 disabled={busy !== null}
-                onClick={() => void run(link.id, () => actions.rotateLink({ projectId, linkId: link.id }))}
+                onClick={() => {
+                  setRenaming(null);
+                  void run(link.id, () => actions.rotateLink({ projectId, linkId: link.id }));
+                }}
               >
                 <span aria-hidden="true">New share link</span>
                 <span className="sr-only">{`New share link for ${link.label}`}</span>
@@ -344,7 +341,10 @@ function LinkList({
                 type="button"
                 className={DANGER}
                 disabled={busy !== null}
-                onClick={() => void run(link.id, () => actions.revokeLink({ projectId, linkId: link.id }))}
+                onClick={() => {
+                  setRenaming(null);
+                  void run(link.id, () => actions.revokeLink({ projectId, linkId: link.id }));
+                }}
               >
                 <span aria-hidden="true">Turn off</span>
                 <span className="sr-only">{`Turn off ${link.label}`}</span>

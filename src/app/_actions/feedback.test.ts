@@ -162,7 +162,7 @@ describe("the owner's changes", () => {
 
   it("should show the store's refusal of a rename, such as a member who is not the owner or a duplicate label", async () => {
     store.renameLink.mockRejectedValueOnce(new HttpError(403, "only the project's owner can change it"));
-    store.renameLink.mockRejectedValueOnce(new HttpError(400, "another link is already called that"));
+    store.renameLink.mockRejectedValueOnce(new HttpError(409, "another link is already called that"));
 
     expect(await actions.renameFeedbackLink({ projectId: "p", linkId: "l1", label: "A" })).toEqual({
       ok: false,

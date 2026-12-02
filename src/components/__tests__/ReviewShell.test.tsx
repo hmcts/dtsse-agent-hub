@@ -340,6 +340,45 @@ describe("ReviewShell", () => {
       expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/make-a-claim?step=2#top`);
     });
 
+    it("should load the page again when the typed path is the one the frame was last sent to", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+      const first = frame();
+
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+
+      expect(frame()).not.toBe(first);
+      expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/other`);
+    });
+
+    it("should keep the typed path, not the old page's, in the input until the new page says hello", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+      expect(pathInput().value).toBe("/other");
+
+      await fromWidget({ type: "hello", path: "/other/landed", title: "", version: "" });
+      expect(pathInput().value).toBe("/other/landed");
+    });
+
+    it("should refuse a path that climbs out of the link's prefix and leave the frame alone", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      for (const bad of ["../OTHER/page", "/../../_auth?x", "%2e%2e/x"]) {
+        fireEvent.change(pathInput(), { target: { value: bad } });
+        fireEvent.keyDown(pathInput(), { key: "Enter" });
+
+        expect(screen.getByRole("alert")).toBeTruthy();
+        expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+      }
+    });
+
     it("should show an error and leave the frame alone when the path is rejected", async () => {
       shell();
       await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
