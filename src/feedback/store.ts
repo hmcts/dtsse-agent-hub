@@ -240,6 +240,21 @@ function linkData(input: FeedbackLinkInput) {
   };
 }
 
+const LABEL_TAKEN = "another link is already called that";
+
+/**
+ * Scenario import resolves `linkLabel` by exact label, so no two live links on a project may share one; a revoked
+ * link's label is free to reuse. Call inside the transaction that holds the project's lock.
+ */
+async function assertLabelFree(db: Database, projectId: string, label: string, exceptLinkId?: string): Promise<void> {
+  const taken = await db.feedbackLink.count({
+    where: { projectId, label, revokedAt: null, ...(exceptLinkId === undefined ? {} : { id: { not: exceptLinkId } }) }
+  });
+  if (taken > 0) {
+    throw new HttpError(409, LABEL_TAKEN);
+  }
+}
+
 /** A new project, its links and its team, made at once by its owner. */
 export async function createProject(
   prisma: PrismaClient,
@@ -247,6 +262,9 @@ export async function createProject(
   input: CreateFeedbackProjectInput,
   now: Date = new Date()
 ): Promise<FeedbackProjectView> {
+  if (new Set(input.links.map((link) => link.label)).size !== input.links.length) {
+    throw new HttpError(409, LABEL_TAKEN);
+  }
   const memberOids = await checkedTeam(prisma, ownerOid, input.memberOids, "project");
   const id = randomUUID();
   await prisma.$transaction(async (tx) => {
@@ -369,6 +387,7 @@ export async function addLink(
     if ((await tx.feedbackLink.count({ where: { projectId } })) >= MAX_LINKS_PER_PROJECT) {
       throw new HttpError(409, `a project holds at most ${MAX_LINKS_PER_PROJECT} links`);
     }
+    await assertLabelFree(tx, projectId, input.label);
     const link = await tx.feedbackLink.create({ data: { projectId, ...linkData(input), createdAt: now }, select: LINK_COLUMNS });
     await tx.feedbackProject.update({ where: { id: projectId }, data: { updatedAt: now } });
     await announce(tx, projectId, link.id);
@@ -408,6 +427,25 @@ export async function rotateLink(prisma: PrismaClient, viewerOid: string, projec
     const rotated = await tx.feedbackLink.update({ where: { id: linkId }, data: { token: newFeedbackToken() }, select: LINK_COLUMNS });
     await announce(tx, projectId, linkId);
     return linkView(rotated);
+  });
+}
+
+/**
+ * Renames a live link. Scenario import resolves `linkLabel` by exact label, so a label another live link has is refused;
+ * a revoked link's label is free to reuse.
+ */
+export async function renameLink(prisma: PrismaClient, viewerOid: string, projectId: string, linkId: string, label: string): Promise<FeedbackLinkView> {
+  await ownedProject(prisma, viewerOid, projectId);
+  await ownedLink(prisma, projectId, linkId);
+  return await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM feedback_project WHERE id = ${projectId}::uuid FOR UPDATE`;
+    if ((await ownedLink(tx, projectId, linkId)).revokedAt !== null) {
+      throw new HttpError(409, "that link is turned off; add a new one instead");
+    }
+    await assertLabelFree(tx, projectId, label, linkId);
+    const renamed = await tx.feedbackLink.update({ where: { id: linkId }, data: { label }, select: LINK_COLUMNS });
+    await announce(tx, projectId, linkId);
+    return linkView(renamed);
   });
 }
 

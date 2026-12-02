@@ -88,6 +88,8 @@ export const feedbackLinkBody = z
   .strictObject({ label: z.string().trim().min(1).max(MAX_LINK_LABEL), url: targetUrl, prototype_version: prototypeVersion.optional() })
   .transform(({ label, url, prototype_version }) => ({ label, targetUrl: url, prototypeVersion: prototype_version ?? null }));
 
+export const feedbackLinkLabelBody = z.strictObject({ label: z.string().trim().min(1).max(MAX_LINK_LABEL) });
+
 export type FeedbackLinkInput = z.output<typeof feedbackLinkBody>;
 
 const memberOids = boundedArray(oid, MAX_MEMBERS, { message: `at most ${MAX_MEMBERS} people` });

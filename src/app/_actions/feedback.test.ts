@@ -7,6 +7,7 @@ const store = {
   addLink: vi.fn(),
   revokeLink: vi.fn(),
   rotateLink: vi.fn(),
+  renameLink: vi.fn(),
   setMembers: vi.fn(),
   updateSettings: vi.fn(),
   setSignInOrigins: vi.fn(),
@@ -114,6 +115,7 @@ describe("createFeedbackProject", () => {
     expect(await actions.addFeedbackLink({ projectId: "p", link: LINK })).toEqual(off);
     expect(await actions.revokeFeedbackLink({ projectId: "p", linkId: "l" })).toEqual(off);
     expect(await actions.rotateFeedbackLink({ projectId: "p", linkId: "l" })).toEqual(off);
+    expect(await actions.renameFeedbackLink({ projectId: "p", linkId: "l", label: "x" })).toEqual(off);
     expect(await actions.setFeedbackMembers({ projectId: "p", memberOids: [] })).toEqual(off);
     expect(await actions.updateFeedbackSettings({ projectId: "p", settings: {} })).toEqual(off);
     expect(await actions.archiveFeedbackProject({ projectId: "p" })).toEqual(off);
@@ -140,6 +142,33 @@ describe("the owner's changes", () => {
     expect(await actions.updateFeedbackSettings({ projectId: "p", settings: { retention_days: 7 } })).toEqual({ ok: true, project: { id: "p" } });
     expect(store.updateSettings).toHaveBeenCalledWith({}, "alice-oid", "p", { name: undefined, maskInputs: undefined, retentionDays: 7 });
     expect(await actions.archiveFeedbackProject({ projectId: "p" })).toEqual({ ok: true });
+  });
+
+  it("should rename a link as the viewer with the label trimmed", async () => {
+    store.renameLink.mockResolvedValue({ id: "l1", label: "Round 1" });
+
+    expect(await actions.renameFeedbackLink({ projectId: "p", linkId: "l1", label: "  Round 1 " })).toEqual({ ok: true, link: { id: "l1", label: "Round 1" } });
+    expect(store.renameLink).toHaveBeenCalledWith({}, "alice-oid", "p", "l1", "Round 1");
+  });
+
+  it("should refuse a blank or over-long link label without asking the store", async () => {
+    const blank = await actions.renameFeedbackLink({ projectId: "p", linkId: "l1", label: "   " });
+    const long = await actions.renameFeedbackLink({ projectId: "p", linkId: "l1", label: "x".repeat(500) });
+
+    expect(blank.ok).toBe(false);
+    expect(long.ok).toBe(false);
+    expect(store.renameLink).not.toHaveBeenCalled();
+  });
+
+  it("should show the store's refusal of a rename, such as a member who is not the owner or a duplicate label", async () => {
+    store.renameLink.mockRejectedValueOnce(new HttpError(403, "only the project's owner can change it"));
+    store.renameLink.mockRejectedValueOnce(new HttpError(409, "another link is already called that"));
+
+    expect(await actions.renameFeedbackLink({ projectId: "p", linkId: "l1", label: "A" })).toEqual({
+      ok: false,
+      error: "only the project's owner can change it"
+    });
+    expect(await actions.renameFeedbackLink({ projectId: "p", linkId: "l1", label: "B" })).toEqual({ ok: false, error: "another link is already called that" });
   });
 
   it("should show the store's refusal, such as a member who is not the owner", async () => {

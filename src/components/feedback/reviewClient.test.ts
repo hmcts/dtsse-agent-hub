@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { gzipJson, putBlob, RETRY_DELAYS_MS, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, UploadFailed, withRetries } from "./reviewClient.ts";
+import {
+  checkPagePath,
+  gzipJson,
+  putBlob,
+  RETRY_DELAYS_MS,
+  ReviewRequestFailed,
+  reviewApi,
+  scenarioHandoffUrl,
+  UploadFailed,
+  withRetries
+} from "./reviewClient.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -86,6 +96,22 @@ describe("reviewApi's scenarios", () => {
     expect(JSON.parse(fetched.mock.calls[1]?.[1]?.body as string)).toEqual({ scenario_id: "s1" });
     expect(JSON.parse(fetched.mock.calls[2]?.[1]?.body as string)).toEqual({});
   });
+});
+
+describe("checkPagePath", () => {
+  const TOKEN = "tok_abc";
+
+  it("should give a normal path back under a leading slash, with its query and hash", () => {
+    expect(checkPagePath(TOKEN, " make-a-claim?step=2#top ")).toEqual({ ok: true, path: "/make-a-claim?step=2#top" });
+    expect(checkPagePath(TOKEN, "/a/./b/../c")).toEqual({ ok: true, path: "/a/c" });
+  });
+
+  it.each(["../OTHER/page", "/../../_auth?x", "%2e%2e/x", "/%2E%2e/x", "/a/%2e/b", "//evil.example/x", "https://evil.example/x", "/a\\b", "/a\nb", "  "])(
+    "should refuse %j when it is not a path within the link's prefix",
+    (input) => {
+      expect(checkPagePath(TOKEN, input).ok).toBe(false);
+    }
+  );
 });
 
 describe("scenarioHandoffUrl", () => {

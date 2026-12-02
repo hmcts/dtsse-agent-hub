@@ -14,6 +14,7 @@ import {
   mentionablePeople,
   openFeedbackLink,
   otherLiveLinks,
+  renameLink,
   revokeLink,
   rotateLink,
   setMembers,
@@ -222,6 +223,65 @@ describe("feedback links", () => {
     const others = await otherLiveLinks(prisma, (await findLink(prisma, first!.token))!);
 
     expect(others).toEqual([{ label: "Version 2", token: second!.token }]);
+  });
+
+  it("should keep a renamed link's label, trimmed, and announce it", async () => {
+    const made = await project();
+    const link = made.links[0]!;
+
+    const renamed = await renameLink(prisma, ALICE.oid, made.id, link.id, "Round 1");
+
+    expect(renamed).toMatchObject({ id: link.id, label: "Round 1", token: link.token });
+    expect((await getProject(prisma, ALICE.oid, made.id)).links.find((found) => found.id === link.id)?.label).toBe("Round 1");
+  });
+
+  it("should refuse to rename a link when the viewer is not the owner", async () => {
+    const made = await project();
+
+    expect(await refusal(renameLink(prisma, BOB.oid, made.id, made.links[0]!.id, "Round 1"))).toBe(403);
+  });
+
+  it("should refuse to rename a revoked link", async () => {
+    const made = await project();
+    const link = made.links[0]!;
+    await revokeLink(prisma, ALICE.oid, made.id, link.id);
+
+    expect(await refusal(renameLink(prisma, ALICE.oid, made.id, link.id, "Round 1"))).toBe(409);
+  });
+
+  it("should refuse a label another live link has, and allow one only a revoked link has", async () => {
+    const made = await project();
+    const [first, second] = made.links;
+
+    expect(await refusal(renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 2"))).toBe(409);
+    expect((await renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 1")).label).toBe("Version 1");
+    await revokeLink(prisma, ALICE.oid, made.id, second!.id);
+    expect((await renameLink(prisma, ALICE.oid, made.id, first!.id, "Version 2")).label).toBe("Version 2");
+  });
+
+  it("should refuse a new link whose label another live link has, and allow one only a revoked link has", async () => {
+    const made = await project();
+    const clash = { label: "Version 1", targetUrl: "https://claims-v3.herokuapp.com/", prototypeVersion: null };
+
+    expect(await refusal(addLink(prisma, ALICE.oid, made.id, clash))).toBe(409);
+    await revokeLink(prisma, ALICE.oid, made.id, made.links[0]!.id);
+    expect((await addLink(prisma, ALICE.oid, made.id, clash)).label).toBe("Version 1");
+  });
+
+  it("should refuse a project whose submitted links share a label", async () => {
+    const link = { label: "Same", targetUrl: "https://claims-v1.herokuapp.com/", prototypeVersion: null };
+
+    expect(
+      await refusal(
+        createProject(prisma, ALICE.oid, {
+          name: "Dupes",
+          links: [link, { ...link, targetUrl: "https://claims-v2.herokuapp.com/" }],
+          memberOids: [],
+          maskInputs: false,
+          retentionDays: 90
+        })
+      )
+    ).toBe(409);
   });
 
   it("should give a rotated link a new token and retire the old one", async () => {
