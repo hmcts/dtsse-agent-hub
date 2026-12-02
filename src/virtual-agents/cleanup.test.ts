@@ -11,6 +11,7 @@ import {
   isIdle,
   lastActivity,
   latestEveningStop,
+  londonDay,
   londonInstant
 } from "./cleanup.ts";
 import { VIRTUAL_AGENT_STATUSES } from "./lifecycle.ts";
@@ -258,5 +259,12 @@ describe("autoStartSlot", () => {
 
   it("should be the slot on a Friday in British Summer Time", () => {
     expect(autoStartSlot(at("2026-07-10T09:30:00.000Z"), SEVEN_PM)).toBe("10:30");
+  });
+});
+
+describe("londonDay", () => {
+  it("should be the UK date and ISO weekday, Sunday as 7, when UTC is still on the day before", () => {
+    expect(londonDay(at("2026-07-04T23:30:00.000Z"))).toEqual({ year: 2026, month: 7, day: 5, weekday: 7 });
+    expect(londonDay(at("2026-10-26T08:00:00.000Z"))).toEqual({ year: 2026, month: 10, day: 26, weekday: 1 });
   });
 });

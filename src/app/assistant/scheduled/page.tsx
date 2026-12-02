@@ -1,29 +1,35 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { deleteScheduled, pauseScheduled, runScheduledNow, saveScheduledPrompt } from "@/app/_actions/scheduled";
+import { type ScheduledActions, ScheduledPrompts } from "@/components/assistant/ScheduledPrompts";
 import { requireViewer } from "@/viewer/current";
+import { scheduledPage } from "@/web/data";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "Scheduled" };
 
-/** The Scheduled page: prompts a person's assistant runs on a schedule. It says what is coming until that is built. */
+const ACTIONS: ScheduledActions = { save: saveScheduledPrompt, pause: pauseScheduled, remove: deleteScheduled, runNow: runScheduledNow };
+
+/** The Scheduled page: prompts a person's assistant is sent on a schedule, each run in a chat of its own. */
 export default async function ScheduledPage() {
-  await requireViewer();
+  const viewer = await requireViewer();
+  const now = new Date();
+  const view = await scheduledPage(viewer, now);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-[960px] flex-col gap-6 px-5 pb-10 pt-7">
         <div className="flex flex-col gap-2">
           <h1 className="text-[22px] font-semibold tracking-tight">Scheduled</h1>
           <p className="text-pretty text-[13px] text-asst-body">
-            Set a prompt for your assistant to run on a schedule, such as every weekday morning, and read what it found in a chat of its own.
+            Set a prompt for your assistant to run on weekdays at a time you choose, such as a daily digest or a review of what moved on GitHub. Each run starts
+            a chat of its own in your sidebar. Your assistant uses your own sign-ins, and only reads and reports: nobody is there to answer its questions.
+          </p>
+          <p className="text-pretty text-[13px] text-asst-muted">
+            Runs start your assistant if it is stopped. They pause if you have not used CFT Workspace for 14 days, and start again once you do.
           </p>
         </div>
-        <section aria-labelledby="scheduled-coming" className="flex flex-col gap-2 rounded-xl border border-asst-line px-4 py-3.5">
-          <h2 id="scheduled-coming" className="text-sm font-semibold">
-            Coming soon
-          </h2>
-          <p className="text-pretty text-[13px] text-asst-body">Scheduled prompts are not available yet.</p>
-        </section>
+        <ScheduledPrompts view={view} now={now.toISOString()} actions={ACTIONS} />
         <p className="text-[13px]">
           <Link href="/assistant" className="text-asst-accent underline hover:text-asst-accent-hover">
             Back to CFT Workspace

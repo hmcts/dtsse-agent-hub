@@ -249,7 +249,7 @@ const SECTIONS: readonly SettingsSection[] = [
   },
   {
     id: "schedule",
-    label: "Schedule",
+    label: "Start and stop",
     group: "Agent",
     shown: (view) => view.schedule !== undefined,
     panel: (view) => (view.schedule === undefined ? null : <Schedule schedule={view.schedule} />),

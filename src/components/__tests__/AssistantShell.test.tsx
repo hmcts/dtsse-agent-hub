@@ -237,7 +237,7 @@ describe("AssistantShell", () => {
     expect(screen.queryByRole("menu", { name: "Workflows" })).toBeNull();
   });
 
-  it("should offer the Welsh page, and not Scheduled while it is not built, when the person's assistant has the Welsh plugin ticked", () => {
+  it("should offer the Welsh page and Scheduled when the person's assistant has the Welsh plugin ticked", () => {
     render(shell({ welsh: true }));
 
     fireEvent.click(screen.getByRole("button", { name: "Workflows" }));
@@ -247,10 +247,10 @@ describe("AssistantShell", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("href"))
-    ).toEqual(["/assistant/welsh", "/assistant/bulk-scan"]);
+    ).toEqual(["/assistant/welsh", "/assistant/bulk-scan", "/assistant/scheduled"]);
   });
 
-  it("should offer only Bulk Scan forms when the assistant has no plugin behind any other workflow", () => {
+  it("should offer only Bulk Scan forms and Scheduled when the assistant has no plugin behind any other workflow", () => {
     render(shell());
     fireEvent.click(screen.getByRole("button", { name: "Workflows" }));
 
@@ -258,7 +258,7 @@ describe("AssistantShell", () => {
       within(screen.getByRole("menu", { name: "Workflows" }))
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("href"))
-    ).toEqual(["/assistant/bulk-scan"]);
+    ).toEqual(["/assistant/bulk-scan", "/assistant/scheduled"]);
   });
 
   it("should offer a new feedback project, and not the list of them, when feedback is on", () => {
@@ -269,7 +269,7 @@ describe("AssistantShell", () => {
       within(screen.getByRole("menu", { name: "Workflows" }))
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("href"));
-    expect(hrefs()).toEqual(["/assistant/welsh", "/assistant/bulk-scan", "/assistant/feedback/new"]);
+    expect(hrefs()).toEqual(["/assistant/welsh", "/assistant/bulk-scan", "/assistant/scheduled", "/assistant/feedback/new"]);
     expect(screen.getByRole("menuitem", { name: /New feedback project/ }).textContent).toContain("Share a prototype for comments and recorded feedback");
   });
 
@@ -290,7 +290,7 @@ describe("AssistantShell", () => {
       within(screen.getByRole("menu", { name: "Workflows" }))
         .getAllByRole("menuitem")
         .map((item) => item.querySelector("span")?.textContent)
-    ).toEqual(["Morning briefing", "Welsh translations", "Bulk Scan forms"]);
+    ).toEqual(["Morning briefing", "Welsh translations", "Bulk Scan forms", "Scheduled"]);
   });
 
   it("should not offer the morning briefing when the page does not say it is offered", () => {

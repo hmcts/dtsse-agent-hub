@@ -17,7 +17,7 @@ the `-staging` release.
 | `VIRTUAL_AGENTS_ENABLED` | off | `true` turns the feature on |
 | `ORCHESTRATOR_OIDS` | none | Comma-separated object ids of the orchestrator's service principals. With none, every orchestrator request answers 503 |
 | `ORCHESTRATOR_ROLE` | none | An app role the orchestrator's token must also carry, as `VirtualAgents.Orchestrate`. Unset, the `oid` alone is checked |
-| `VIRTUAL_AGENT_IDLE_MINUTES` | `120` | A running, cloning or failed agent with no activity for this long is stopped. A running or cloning one started on a UK weekday before that day's evening stop uses its owner's choice of 1 to 4 hours, or never (the evening stop then bounds it), instead when they have set one under Settings, Schedule; one started at the weekend or after the stop uses this whatever they chose, as nothing else bounds it. Auto start also pauses for a person who has not used their Assistant for 14 days, and the times it offers are those whose 30-minute window ends by `VIRTUAL_AGENT_EVENING_STOP` |
+| `VIRTUAL_AGENT_IDLE_MINUTES` | `120` | A running, cloning or failed agent with no activity for this long is stopped. A running or cloning one started on a UK weekday before that day's evening stop uses its owner's choice of 1 to 4 hours, or never (the evening stop then bounds it), instead when they have set one under Settings, Start and stop; one started at the weekend or after the stop uses this whatever they chose, as nothing else bounds it. Auto start also pauses for a person who has not used their Assistant for 14 days, and the times it offers are those whose 30-minute window ends by `VIRTUAL_AGENT_EVENING_STOP` |
 | `VIRTUAL_AGENT_AWAITING_OWNER_MINUTES` | `30` | An agent waiting for its owner to finish a sign-in or store a credential for this long is stopped |
 | `VIRTUAL_AGENT_EVENING_STOP` | `19:00` | UK time, `HH:MM`, at which every virtual agent started before it is stopped, on weekdays |
 | `VIRTUAL_AGENT_DISK_TTL_DAYS` | `14` | Days a stopped agent's disk is kept before the orchestrator deletes it |
@@ -27,6 +27,25 @@ the `-staging` release.
 | `VIRTUAL_AGENT_PLUGINS` | none | The plugins an owner can tick, from the workspace marketplace or carried by the pod client in `packages/agent-hub/plugins/` (`welsh`), comma-separated `name` or `name=description`, as `pcs=PCS team workflows,dtsse=DTSSE docs`. A name is lowercase letters, digits and hyphens; any other makes the pages that read it fail. An always-on plugin (`slides`) is never offered, even when named here, since every pod loads it. With none, the Assistant's settings offer no plugins |
 | `AI_GATEWAY_APIM_KEY` | none | The HMCTS AI Gateway's APIM subscription key, from the `dtsse` vault, and the whole of what this hub holds about the gateway: `hai` resolves the host, the Entra scope, the `apiKeyHelper` and the model ids in the pod, and this key is the one value it cannot fetch there. Each claim for a running `gateway` agent carries it to the orchestrator, which puts it in that pod and no other. Without it a claim for such an agent is refused, so a deployment with nobody on the gateway needs none |
 
+
+## Scheduled prompts
+
+A person can set up to 10 prompts on the Assistant's Scheduled page (`/assistant/scheduled`, also in the sidebar's
+plus) for their Assistant to run on the weekdays and at the time they choose. The times are auto start's, half hours from
+07:30 whose 30-minute window ends by `VIRTUAL_AGENT_EVENING_STOP`. There are no weekend runs, for the same reason as auto start.
+A prompt can be free text or a skill's invocation (`/m365:morning-briefing`); the prompt box offers the pod's skills on `/` as the new-chat screen does. The page has two templates
+to start from: a daily digest and GitHub issue movements.
+
+A sweep in the hub runs every minute under its own advisory lock (`src/assistant/scheduled-sweep.ts`). It sends a
+prompt whose window is open, once per UK day, in a new chat titled after the prompt and the date, as the person. That
+wakes their pod, as any message does. A free-text prompt is followed by a note giving the date and when the
+prompt last sent its message (the last 24 hours for its first run), so a prompt can ask for "what has changed since
+the last run" in words, and saying nobody is watching: answer without asking, and only read and report. A skill's
+invocation is sent as it is. A prompt whose window closes without the sweep reaching it is recorded as missed and
+not caught up. A run is skipped for a person who has not used their Assistant for 14 days. A scheduled run's chat is
+not use until the person answers in it, so scheduled prompts do not keep auto start going either. A run still
+starting after 10 minutes is failed, and runs are kept for 30 days. Run now sends one at once and does not count as
+that day's run. The pod needs nothing new: the run is an ordinary chat, using the person's own credentials.
 
 ## Model routes
 

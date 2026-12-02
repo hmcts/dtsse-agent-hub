@@ -178,6 +178,8 @@ describe("migrate", () => {
       "assistant_notify_version",
       "assistant_pod_job",
       "assistant_schedule",
+      "assistant_scheduled_prompt",
+      "assistant_scheduled_run",
       "assistant_template",
       "assistant_upload",
       "assistant_upload_part",
