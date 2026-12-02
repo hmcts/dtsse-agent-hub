@@ -38,6 +38,7 @@ import {
   createFeedbackProjectBody,
   type FeedbackLinkInput,
   feedbackLinkBody,
+  feedbackLinkLabelBody,
   feedbackMembersBody,
   feedbackReplyBody,
   feedbackSettingsBody,
@@ -56,6 +57,7 @@ import {
   type FeedbackProjectView,
   getProject,
   ownedLinkOrigins,
+  renameLink,
   revokeLink,
   rotateLink,
   setMembers,
@@ -139,6 +141,19 @@ export async function rotateFeedbackLink(input: { projectId: unknown; linkId: un
     }
     const viewer = await requireViewer();
     const link = await rotateLink(prisma, viewer.oid, text(input.projectId), text(input.linkId));
+    revalidatePath(PAGES, "layout");
+    return { ok: true, link };
+  });
+}
+
+export async function renameFeedbackLink(input: { projectId: unknown; linkId: unknown; label: unknown }): Promise<ActionResult<{ link: FeedbackLinkView }>> {
+  return await runAction<{ link: FeedbackLinkView }>("rename feedback link", async () => {
+    if (!feedbackEnabled()) {
+      return OFF;
+    }
+    const viewer = await requireViewer();
+    const { label } = parse(feedbackLinkLabelBody, { label: input.label });
+    const link = await renameLink(prisma, viewer.oid, text(input.projectId), text(input.linkId), label);
     revalidatePath(PAGES, "layout");
     return { ok: true, link };
   });

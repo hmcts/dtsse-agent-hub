@@ -3,7 +3,7 @@
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POLL_MS, ReviewShell } from "@/components/feedback/ReviewShell";
+import { HELLO_TIMEOUT_MS, POLL_MS, ReviewShell } from "@/components/feedback/ReviewShell";
 import { AUDIO_SLICE_MS } from "@/components/feedback/recording";
 import { MAX_RECORDING_MS } from "@/feedback/limits";
 import { type ShellMessage, type WidgetMessageBody, widgetMessage } from "@/feedback/protocol";
@@ -325,6 +325,110 @@ describe("ReviewShell", () => {
     const { rerender } = render(<ReviewShell {...props} frameSrc={FRAME_SRC} />);
     rerender(<ReviewShell {...props} frameSrc={`${VIEWER}/_auth?ticket=fresh`} />);
     expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+  });
+
+  describe("the page path above the prototype", () => {
+    const pathInput = () => screen.getByRole("textbox", { name: "Prototype page" }) as HTMLInputElement;
+
+    it("should navigate the frame to the typed path under the link's prefix on Enter", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      fireEvent.change(pathInput(), { target: { value: " make-a-claim?step=2#top " } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+
+      expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/make-a-claim?step=2#top`);
+    });
+
+    it("should load the page again when the typed path is the one the frame was last sent to", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+      const first = frame();
+
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+
+      expect(frame()).not.toBe(first);
+      expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/other`);
+    });
+
+    it("should keep the typed path, not the old page's, in the input until the new page says hello", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Enter" });
+      expect(pathInput().value).toBe("/other");
+
+      await fromWidget({ type: "hello", path: "/other/landed", title: "", version: "" });
+      expect(pathInput().value).toBe("/other/landed");
+    });
+
+    it("should refuse a path that climbs out of the link's prefix and leave the frame alone", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      for (const bad of ["../OTHER/page", "/../../_auth?x", "%2e%2e/x"]) {
+        fireEvent.change(pathInput(), { target: { value: bad } });
+        fireEvent.keyDown(pathInput(), { key: "Enter" });
+
+        expect(screen.getByRole("alert")).toBeTruthy();
+        expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+      }
+    });
+
+    it("should show an error and leave the frame alone when the path is rejected", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      for (const bad of ["//evil.example/x", "https://evil.example/x", "/a\\b", "javascript:alert(1)", "   "]) {
+        fireEvent.change(pathInput(), { target: { value: bad } });
+        fireEvent.keyDown(pathInput(), { key: "Enter" });
+
+        expect(screen.getByRole("alert")).toBeTruthy();
+        expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+      }
+    });
+
+    it("should put the current path back on Escape", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+      fireEvent.change(pathInput(), { target: { value: "/other" } });
+      fireEvent.keyDown(pathInput(), { key: "Escape" });
+
+      expect(pathInput().value).toBe("/start");
+      expect(frame().getAttribute("src")).toBe(FRAME_SRC);
+    });
+
+    it("should follow the widget's path unless the reviewer is typing in the input", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      await fromWidget({ type: "navigated", path: "/next" });
+      expect(pathInput().value).toBe("/next");
+
+      pathInput().focus();
+      fireEvent.change(pathInput(), { target: { value: "/typing" } });
+      await fromWidget({ type: "navigated", path: "/later" });
+      expect(pathInput().value).toBe("/typing");
+
+      fireEvent.blur(pathInput());
+      expect(pathInput().value).toBe("/later");
+    });
+
+    it("should still offer the input, with the last path, when the page has no widget", async () => {
+      shell();
+      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+      await act(async () => {
+        fireEvent.load(frame());
+        await vi.advanceTimersByTimeAsync(HELLO_TIMEOUT_MS);
+      });
+
+      expect(screen.getAllByText("Page not available for feedback")).toHaveLength(2);
+      expect(pathInput().value).toBe("/start");
+    });
   });
 
   it("should show the page's threads and send their markers once the widget says hello", async () => {

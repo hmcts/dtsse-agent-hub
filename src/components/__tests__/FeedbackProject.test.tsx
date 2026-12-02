@@ -27,6 +27,7 @@ function actions(): MockedActions {
     addLink: vi.fn().mockResolvedValue({ ok: true, link: {} }),
     revokeLink: vi.fn().mockResolvedValue({ ok: true }),
     rotateLink: vi.fn().mockResolvedValue({ ok: true, link: {} }),
+    renameLink: vi.fn().mockResolvedValue({ ok: true, link: {} }),
     setMembers: vi.fn().mockResolvedValue({ ok: true, members: [] }),
     updateSettings: vi.fn().mockResolvedValue({ ok: true, project: project() }),
     setSignInOrigins: vi.fn().mockResolvedValue({ ok: true, merged: 0, project: project({ signInOrigins: ["https://idam-sim.example.com"] }) }),
@@ -121,6 +122,68 @@ describe("ProjectPage", () => {
     expect(act$.rotateLink).toHaveBeenCalledWith({ projectId: "p1", linkId: "l1" });
     expect(act$.revokeLink).toHaveBeenCalledWith({ projectId: "p1", linkId: "l1" });
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("should rename a link from an inline input, saving on Enter or Save", async () => {
+    const act$ = actions();
+    render(<ProjectPage data={pageData()} tab="overview" actions={act$} origin="https://hub.example.com" />);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    const input = screen.getByLabelText("Name of Round 1") as HTMLInputElement;
+    expect(input.value).toBe("Round 1");
+    fireEvent.change(input, { target: { value: "Round one" } });
+    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+
+    expect(act$.renameLink).toHaveBeenCalledWith({ projectId: "p1", linkId: "l1", label: "Round one" });
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
+    expect(refresh).toHaveBeenCalled();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    fireEvent.change(screen.getByLabelText("Name of Round 1"), { target: { value: "Round two" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+
+    expect(act$.renameLink).toHaveBeenLastCalledWith({ projectId: "p1", linkId: "l1", label: "Round two" });
+  });
+
+  it("should leave a link's name alone when the rename is cancelled with Escape or Cancel", async () => {
+    const act$ = actions();
+    render(<ProjectPage data={pageData()} tab="overview" actions={act$} origin="https://hub.example.com" />);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    fireEvent.change(screen.getByLabelText("Name of Round 1"), { target: { value: "Other" } });
+    fireEvent.keyDown(screen.getByLabelText("Name of Round 1"), { key: "Escape" });
+
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
+    expect(act$.renameLink).not.toHaveBeenCalled();
+  });
+
+  it("should keep the input open and show the refusal beside it when a rename fails", async () => {
+    const act$ = actions();
+    act$.renameLink.mockResolvedValue({ ok: false, error: "another link is already called that" });
+    render(<ProjectPage data={pageData()} tab="overview" actions={act$} origin="https://hub.example.com" />);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    await act(async () => fireEvent.keyDown(screen.getByLabelText("Name of Round 1"), { key: "Enter" }));
+
+    expect(screen.getByRole("alert").textContent).toBe("another link is already called that");
+    expect(screen.getByLabelText("Name of Round 1")).toBeTruthy();
+  });
+
+  it("should close the rename input when the link is turned off or given a new share link", async () => {
+    const act$ = actions();
+    render(<ProjectPage data={pageData()} tab="overview" actions={act$} origin="https://hub.example.com" />);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Turn off Round 1" })));
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rename Round 1" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "New share link for Round 1" })));
+    expect(screen.queryByLabelText("Name of Round 1")).toBeNull();
   });
 
   it("should say why a link could not be changed", async () => {

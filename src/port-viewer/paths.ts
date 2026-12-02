@@ -2,6 +2,9 @@ import { isUuid } from "../agents/ids.ts";
 import { safeReturnTo } from "../auth/guard.ts";
 import { isFeedbackToken } from "../feedback/tokens.ts";
 import { MAX_EXPOSED_PORT, MIN_EXPOSED_PORT } from "../virtual-agents/ports.ts";
+import { FEEDBACK_SEGMENT, feedbackPrefix } from "./feedback-prefix.ts";
+
+export { feedbackPrefix };
 
 /**
  * The hub's ticket route, `/assistant/ports/{virtual agent id}/{port}`: the id then the port, as in the port's own
@@ -24,9 +27,6 @@ export const AUTH_PATH = "/_auth";
 export const WIDGET_PATH = "/_feedback/widget.js";
 
 export const TICKET_PARAMETER = "ticket";
-
-/** The first segment of every feedback link's prefix, which no virtual agent id can be. */
-const FEEDBACK_SEGMENT = "f";
 
 export type ViewerPath =
   | { kind: "auth"; ticket: string | null }
@@ -88,10 +88,6 @@ export function viewerPrefix(virtualAgentId: string, port: number): string {
 
 export function viewerUrl(host: string, virtualAgentId: string, port: number): string {
   return `https://${host}${viewerPrefix(virtualAgentId, port)}/`;
-}
-
-export function feedbackPrefix(token: string): string {
-  return `/${FEEDBACK_SEGMENT}/${token}`;
 }
 
 const SIGN_IN_SEGMENT = "_sign-in";

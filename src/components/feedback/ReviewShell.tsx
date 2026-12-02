@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { initials } from "@/components/Avatar";
 import { MAX_RECORDING_MS } from "@/feedback/limits";
 import {
@@ -17,7 +17,18 @@ import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { CommentsRail } from "./CommentsRail";
 import { type LinkChoice, LinkSwitcher } from "./LinkSwitcher";
 import { type RecordingSession, startRecordingSession } from "./recording";
-import { gzipJson, type Person, putBlob, type ReviewApi, ReviewRequestFailed, reviewApi, scenarioHandoffUrl, withRetries } from "./reviewClient";
+import {
+  checkPagePath,
+  gzipJson,
+  type Person,
+  prototypePageUrl,
+  putBlob,
+  type ReviewApi,
+  ReviewRequestFailed,
+  reviewApi,
+  scenarioHandoffUrl,
+  withRetries
+} from "./reviewClient";
 import { ScenarioNav } from "./ScenarioNav";
 import { ScenarioPanel } from "./ScenarioPanel";
 import { button, Icon, Key, Spinner } from "./shellLook";
@@ -83,12 +94,20 @@ export function ReviewShell(props: ReviewShellProps) {
   // and a new `src` would reload the prototype at the link's landing page, losing the reviewer's place and the page
   // being recorded. A scenario's hand-off is the one `src` that is meant to.
   const [frameSrc, setFrameSrc] = useState(props.frameSrc);
+  // Bumped on every jump so typing the address the frame is already at still loads it again.
+  const [frameKey, setFrameKey] = useState(0);
   const frameOrigin = useMemo(() => new URL(frameSrc).origin, [frameSrc]);
   const frame = useRef<HTMLIFrameElement>(null);
   const recordButton = useRef<HTMLButtonElement>(null);
   const helloSinceLoad = useRef(false);
+  const pathInput = useRef<HTMLInputElement>(null);
 
   const [path, setPath] = useState<string | null>(null);
+  const [typedPath, setTypedPath] = useState<string | null>(null);
+  // What the reviewer jumped to, shown until the new page says hello.
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
+  const [pathError, setPathError] = useState<string | null>(null);
+  const pathErrorId = useId();
   const [unavailable, setUnavailable] = useState(false);
   const [threads, setThreads] = useState<FeedbackThreadView[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
@@ -128,6 +147,7 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(null);
     setReadyRun(null);
     setPath(null);
+    setPendingPath(null);
     setFrameSrc(scenarioHandoffUrl(frameOrigin, token, runId));
     setAnnouncement(`Scenario ready: ${scenario.title}`);
   };
@@ -140,6 +160,21 @@ export function ReviewShell(props: ReviewShellProps) {
       setAnnouncement(`Scenario ready: ${scenario.title}`);
     }
   });
+
+  const goToPath = (typed: string) => {
+    const checked = checkPagePath(token, typed);
+    if (!checked.ok) {
+      setPathError(checked.error);
+      return;
+    }
+    setTypedPath(null);
+    setPathError(null);
+    setPath(null);
+    setPendingPath(checked.path);
+    setFrameSrc(prototypePageUrl(frameOrigin, token, checked.path));
+    setFrameKey((key) => key + 1);
+    pathInput.current?.blur();
+  };
 
   const send = useCallback(
     (body: ShellMessageBody) => {
@@ -638,12 +673,42 @@ export function ReviewShell(props: ReviewShellProps) {
               ) : (
                 <>
                   <span className="shrink-0 font-medium text-asst-muted">Prototype</span>
-                  <span
-                    className={`min-w-0 truncate text-asst-faint ${unavailable ? "" : "font-plex-mono"}`}
-                    title={unavailable ? undefined : (path ?? undefined)}
-                  >
-                    {unavailable ? "Page not available for feedback" : (path ?? "Loading…")}
-                  </span>
+                  <input
+                    ref={pathInput}
+                    type="text"
+                    aria-label="Prototype page"
+                    aria-invalid={pathError !== null}
+                    aria-describedby={pathError === null ? undefined : pathErrorId}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder={unavailable ? "/" : "Loading…"}
+                    value={typedPath ?? path ?? pendingPath ?? ""}
+                    onChange={(event) => {
+                      setTypedPath(event.target.value);
+                      setPathError(null);
+                    }}
+                    onBlur={() => {
+                      setTypedPath(null);
+                      setPathError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        goToPath(typedPath ?? path ?? pendingPath ?? "");
+                      } else if (event.key === "Escape") {
+                        setTypedPath(null);
+                        setPathError(null);
+                        pathInput.current?.blur();
+                      }
+                    }}
+                    className={`min-w-0 max-w-md flex-1 truncate rounded border bg-transparent px-1 py-0.5 font-plex-mono text-asst-faint outline-hidden hover:border-asst-line focus:border-asst-accent-line focus:text-asst-text ${pathError === null ? "border-transparent" : "border-asst-error"}`}
+                  />
+                  {pathError === null ? null : (
+                    <span id={pathErrorId} role="alert" className="shrink-0 text-asst-error">
+                      {pathError}
+                    </span>
+                  )}
+                  {unavailable ? <span className="shrink-0 text-asst-faint">Page not available for feedback</span> : null}
                 </>
               )}
               <div className="ml-auto flex min-w-0 items-center gap-3">
@@ -686,6 +751,7 @@ export function ReviewShell(props: ReviewShellProps) {
             ) : null}
             <div className="relative min-h-0 flex-1 bg-white">
               <iframe
+                key={frameKey}
                 ref={frame}
                 title={linkLabel}
                 src={frameSrc}
