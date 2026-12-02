@@ -26,7 +26,7 @@ const STEPS = ["Verification", "People and settings", "Check and create"] as con
 /** The step after the last numbered one: the verification is made. */
 const DONE = STEPS.length;
 
-export function VerificationWizard({ actions }: Readonly<{ actions: VerificationWizardActions }>) {
+export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: VerificationWizardActions; viewerOid: string }>) {
   const ids = useId();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
@@ -204,7 +204,7 @@ export function VerificationWizard({ actions }: Readonly<{ actions: Verification
         >
           <p className="text-pretty text-[13px] text-asst-body">Optional. The team sees the verification and every run of it. You can change this later.</p>
           <div className="max-w-md">
-            <PeoplePicker label="Team members" people={people} onChange={setPeople} />
+            <PeoplePicker label="Team members" people={people} onChange={setPeople} exclude={[viewerOid]} />
           </div>
           <div className="flex flex-col gap-1 text-[13px]">
             <label htmlFor={`${ids}-retention`}>Keep runs for (days)</label>

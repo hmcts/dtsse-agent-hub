@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMPARISONS, comparisonOf, isScope, scopeText, scopeValueProblem } from "./verification.ts";
+import { COMPARISONS, comparisonOf, isScope, isTargetUrl, scopeText, scopeValueProblem } from "./verification.ts";
 
 describe("comparisonOf", () => {
   it("should find a comparison by its id", () => {
@@ -47,5 +47,22 @@ describe("scopeValueProblem", () => {
     expect(scopeValueProblem("route", "/../etc")).not.toBeNull();
     expect(scopeValueProblem("route", "summary")).not.toBeNull();
     expect(scopeValueProblem("journey", "Subscription Basket")).not.toBeNull();
+  });
+});
+
+describe("isTargetUrl", () => {
+  it("should take an https address with a host", () => {
+    expect(isTargetUrl("https://cath-pr-812.preview.platform.hmcts.net/en")).toBe(true);
+  });
+
+  it.each([
+    ["is not https", "http://cath.example.com"],
+    ["writes the scheme in capitals", "HTTPS://cath.example.com"],
+    ["leaves out the slashes", "https:cath.example.com"],
+    ["carries a user name and password", "https://user:pass@cath.example.com"],
+    ["carries a user name", "https://user@cath.example.com"],
+    ["is not an address", "https://"]
+  ])("should refuse an address that %s", (_, value) => {
+    expect(isTargetUrl(value)).toBe(false);
   });
 });

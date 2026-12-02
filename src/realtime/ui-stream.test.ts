@@ -408,7 +408,7 @@ describe("selectFrame", () => {
     expect(await selectFrame({ type: "feedback_mention", person_oids: [OTHER] }, TOPICS, sources())).toBeUndefined();
   });
 
-  const VERIFICATION = { type: "visual_regression" as const, verification_id: "v-1" };
+  const VERIFICATION = { type: "visual_regression" as const, verification_id: "v-1", removed_oids: [] as string[] };
   const verificationTeam = (ownerOid: string, memberOids: string[] = []) => ({
     ...sources(),
     visualRegressionTeam: async (verificationId: string) => (verificationId === "v-1" ? { ownerOid, memberOids } : undefined)
@@ -427,6 +427,12 @@ describe("selectFrame", () => {
     ["has no way to read a team", sources(), VERIFICATION]
   ])("should send nothing about a verification when the viewer %s", async (_, from, event) => {
     expect(await selectFrame(event, TOPICS, from)).toBeUndefined();
+  });
+
+  it("should tell the viewer which verification changed when the change took them off its team", async () => {
+    const event = { ...VERIFICATION, removed_oids: [VIEWER] };
+
+    expect(await selectFrame(event, TOPICS, verificationTeam(OTHER))).toBe(`event: visual_regression\ndata: ${JSON.stringify({ verification_id: "v-1" })}\n\n`);
   });
 });
 

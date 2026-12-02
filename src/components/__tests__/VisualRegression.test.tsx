@@ -153,7 +153,7 @@ describe("the new verification wizard", () => {
   }
 
   it("should refuse to go on without a name", async () => {
-    render(<VerificationWizard actions={{ create }} />);
+    render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
 
     await click("Next");
 
@@ -162,7 +162,7 @@ describe("the new verification wizard", () => {
   });
 
   it("should refuse a narrowed scope with a value a check would not take", async () => {
-    render(<VerificationWizard actions={{ create }} />);
+    render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Ticket 743" } });
     fireEvent.click(screen.getByLabelText("One ticket's pages"));
     fireEvent.change(screen.getByLabelText("Ticket"), { target: { value: "VIBE-743" } });
@@ -173,8 +173,19 @@ describe("the new verification wizard", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/^Ticket is not in the shape a check takes/);
   });
 
+  it("should refuse an address the server would not take, before going on", async () => {
+    render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
+    fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Release 4" } });
+    fireEvent.change(screen.getByLabelText("Address of the new service (optional)"), { target: { value: "https://user:pass@cath.example.com" } });
+
+    await click("Next");
+
+    expect(heading()).toBe("Step 1 of 3: Verification");
+    expect(screen.getByRole("alert").textContent).toMatch(/^Enter the new service's address/);
+  });
+
   it("should create the verification from all three steps and link to it", async () => {
-    render(<VerificationWizard actions={{ create }} />);
+    render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "  CaTH release 4 " } });
     fireEvent.click(screen.getByLabelText("One list type"));
     fireEvent.change(screen.getByLabelText("List type"), { target: { value: "CIVIL_DAILY_CAUSE_LIST" } });
@@ -203,7 +214,7 @@ describe("the new verification wizard", () => {
 
   it("should keep every answer and say why when the create is refused", async () => {
     create.mockResolvedValue({ ok: false, error: "someone named has not used the hub yet, so cannot be added" });
-    render(<VerificationWizard actions={{ create }} />);
+    render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "CaTH release 4" } });
     await click("Next");
     await click("Next");

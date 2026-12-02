@@ -131,9 +131,10 @@ export type HubEvent =
   | { type: "feedback_mention"; person_oids: string[] }
   /**
    * A visual regression verification changed: it was made, renamed, reconfigured, archived, or its team changed. Ids
-   * only: who may see it is the verification's rule, which a subscriber applies when it re-reads.
+   * only: who may see it is the verification's rule, which a subscriber applies when it re-reads. `removed_oids` are
+   * the people the change took off its team, whom the rule no longer covers but whose sidebars still hold it.
    */
-  | { type: "visual_regression"; verification_id: string }
+  | { type: "visual_regression"; verification_id: string; removed_oids: string[] }
   /**
    * Published in-process only, when the listener reconnects. NOTIFYs sent while it was disconnected are lost, so
    * every stream re-reads its queued deliveries.
@@ -265,7 +266,9 @@ export function decodeEvent(payload: string | undefined): NotifiedEvent | undefi
         ? { type: "feedback_mention", person_oids: [...event.person_oids] }
         : undefined;
     case "visual_regression":
-      return isId(event.verification_id) ? { type: "visual_regression", verification_id: event.verification_id } : undefined;
+      return isId(event.verification_id) && Array.isArray(event.removed_oids) && event.removed_oids.every(isId)
+        ? { type: "visual_regression", verification_id: event.verification_id, removed_oids: [...event.removed_oids] }
+        : undefined;
     default:
       return undefined;
   }

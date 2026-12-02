@@ -13,3 +13,6 @@ export const MAX_MEMBERS = 50;
 
 /** How long an archived verification is kept before the sweep deletes it. */
 export const ARCHIVED_VERIFICATION_DAYS = 7;
+
+/** Verifications the tool's landing page lists, most recently changed first. */
+export const MAX_VERIFICATIONS_LISTED = 200;

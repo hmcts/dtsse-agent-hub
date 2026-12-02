@@ -70,3 +70,15 @@ export function scopeValueProblem(scope: Exclude<Scope, "all">, value: string): 
   const { label, hint } = SCOPE_VALUES[scope];
   return SCOPE_VALUES[scope].pattern.test(value) ? null : `${label} is not in the shape a check takes. ${hint}`;
 }
+
+/**
+ * Whether `value` is an address a run may check: written out as `https://` (the migration's check reads the text, not
+ * the URL it parses to), with a host and no user name or password.
+ */
+export function isTargetUrl(value: string): boolean {
+  if (!value.startsWith("https://") || !URL.canParse(value)) {
+    return false;
+  }
+  const url = new URL(value);
+  return url.hostname !== "" && url.username === "" && url.password === "";
+}

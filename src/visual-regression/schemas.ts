@@ -9,7 +9,7 @@ import {
   MAX_VERIFICATION_NAME,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
-import { COMPARISON_IDS, SCOPES, scopeValueProblem } from "./verification.ts";
+import { COMPARISON_IDS, isTargetUrl, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
  * Request bodies of visual regression verifications, for `parse` from `src/agent-api/http.ts`. In snake_case like the
@@ -25,16 +25,7 @@ const targetUrl = z
   .string()
   .trim()
   .max(MAX_TARGET_URL)
-  .refine((value) => {
-    if (value === "") {
-      return true;
-    }
-    if (!URL.canParse(value)) {
-      return false;
-    }
-    const url = new URL(value);
-    return url.protocol === "https:" && url.hostname !== "" && url.username === "" && url.password === "";
-  }, "must be an https address")
+  .refine((value) => value === "" || isTargetUrl(value), "must be an https address")
   .transform((value) => (value === "" ? null : value));
 
 const scope = z.enum(SCOPES);

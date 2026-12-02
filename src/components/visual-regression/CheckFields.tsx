@@ -3,7 +3,7 @@
 import { useId } from "react";
 import { FIELD } from "@/components/feedback/dev/look";
 import { MAX_SCOPE_VALUE, MAX_TARGET_URL } from "@/visual-regression/limits";
-import { type Comparison, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
+import { type Comparison, isTargetUrl, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
 
 /** Where a verification checks the new service and how much of it, as the wizard and the settings tab both ask. */
 export interface CheckDraft {
@@ -18,8 +18,8 @@ export const EMPTY_CHECK: CheckDraft = { targetUrl: "", scope: "all", scopeValue
 export function checkProblem(draft: CheckDraft): string | null {
   const url = draft.targetUrl.trim();
   if (url !== "") {
-    if (url.length > MAX_TARGET_URL || !URL.canParse(url) || new URL(url).protocol !== "https:" || new URL(url).hostname === "") {
-      return "Enter the new service's address, starting https://, or leave it blank for the default";
+    if (url.length > MAX_TARGET_URL || !isTargetUrl(url)) {
+      return "Enter the new service's address, starting https:// and with no user name or password, or leave it blank for the default";
     }
   }
   if (draft.scope === "all") {

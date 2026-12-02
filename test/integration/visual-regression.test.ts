@@ -62,15 +62,15 @@ async function refusal(work: Promise<unknown>): Promise<number> {
   throw new Error("expected a refusal");
 }
 
-/** The ids of the `visual_regression` events `act` sent, heard on the hub's channel. */
-async function announced(act: () => Promise<unknown>): Promise<string[]> {
+/** The `visual_regression` events `act` sent, heard on the hub's channel. */
+async function announcements(act: () => Promise<unknown>): Promise<{ verification_id: string; removed_oids: string[] }[]> {
   const listener = await connect();
   try {
-    const heard: string[] = [];
+    const heard: { verification_id: string; removed_oids: string[] }[] = [];
     listener.on("notification", (notification) => {
       const event = decodeEvent(notification.payload);
       if (event?.type === "visual_regression") {
-        heard.push(event.verification_id);
+        heard.push({ verification_id: event.verification_id, removed_oids: event.removed_oids });
       }
     });
     await listener.query(`LISTEN ${HUB_CHANNEL}`);
@@ -80,6 +80,11 @@ async function announced(act: () => Promise<unknown>): Promise<string[]> {
   } finally {
     await listener.end();
   }
+}
+
+/** The ids of the `visual_regression` events `act` sent. */
+async function announced(act: () => Promise<unknown>): Promise<string[]> {
+  return (await announcements(act)).map((event) => event.verification_id);
 }
 
 describe("visual regression verifications", () => {
@@ -198,6 +203,30 @@ describe("visual regression verifications", () => {
     expect(await refusal(setVerificationMembers(prisma, ALICE.oid, made.id, [ALICE.oid]))).toBe(400);
     expect(await refusal(setVerificationMembers(prisma, ALICE.oid, made.id, ["never-signed-in"]))).toBe(400);
     expect(await refusal(createVerification(prisma, ALICE.oid, input({ memberOids: ["never-signed-in"] })))).toBe(400);
+  });
+
+  it("should name the people a team change took off it, so their sidebars hear of it", async () => {
+    // Arrange
+    const made = await createVerification(prisma, ALICE.oid, input());
+
+    // Act
+    const heard = await announcements(() => setVerificationMembers(prisma, ALICE.oid, made.id, [CAROL.oid]));
+
+    // Assert
+    expect(heard).toEqual([{ verification_id: made.id, removed_oids: [BOB.oid] }]);
+  });
+
+  it("should list the most recently changed verification first", async () => {
+    // Arrange
+    const older = await createVerification(prisma, ALICE.oid, input({ name: "Older" }), new Date("2026-12-01T09:00:00Z"));
+    const newer = await createVerification(prisma, ALICE.oid, input({ name: "Newer" }), new Date("2026-12-02T09:00:00Z"));
+    await setVerificationMembers(prisma, ALICE.oid, older.id, [], new Date("2026-12-03T09:00:00Z"));
+
+    // Act
+    const listed = await listVerifications(prisma, ALICE.oid);
+
+    // Assert
+    expect(listed.map((row) => row.id)).toEqual([older.id, newer.id]);
   });
 
   it("should take an archived verification out of every list but the archived one, and refuse to change it", async () => {

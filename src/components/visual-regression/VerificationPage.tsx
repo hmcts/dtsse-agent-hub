@@ -97,9 +97,7 @@ function Runs() {
       </h2>
       <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-asst-line px-5 py-6">
         <p className="text-[15px]">No runs yet.</p>
-        <p className="text-[13px] text-asst-muted">
-          Runs are an upcoming feature and are not available yet.
-        </p>
+        <p className="text-[13px] text-asst-muted">Runs are an upcoming feature and are not available yet.</p>
       </div>
     </section>
   );

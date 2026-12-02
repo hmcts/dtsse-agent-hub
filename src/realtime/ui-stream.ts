@@ -41,9 +41,9 @@ import { type OnOpen, type Send, sseEvent } from "./sse.ts";
  * - `feedback`: something of a prototype feedback project changed, when the viewer is its owner or on its team. Only
  *   the ids are sent; the project's pages re-read it under their own rule. The review shell polls instead, since a
  *   reviewer is on no team. The team is read once per event per pod (`sharedFeedbackTeamLoader`), as a post is.
- * - `visual_regression`: a visual regression verification changed, when the viewer is its owner or on its team. Only
- *   the id is sent; the pages re-read it under their own rule. The team is read as a feedback project's is
- *   (`sharedVisualRegressionTeamLoader`).
+ * - `visual_regression`: a visual regression verification changed, when the viewer is its owner or on its team, or
+ *   the change took them off it, so their sidebar drops it. Only the id is sent; the pages re-read it under their own
+ *   rule. The team is read as a feedback project's is (`sharedVisualRegressionTeamLoader`).
  * - `resync`: the pod's listener reconnected and NOTIFYs may have been missed, or the viewer saved or deleted a
  *   credential, perhaps from the CLI; either way the page should re-read. Also sent once `LISTEN` becomes active
  *   when the stream opened before it was, since anything committed until then was never notified.
@@ -239,9 +239,11 @@ export async function selectFrame(event: HubEvent, watch: UiWatch, sources: Omit
     case "feedback_mention":
       return event.person_oids.includes(sources.viewerOid) ? sseEvent({ event: "feedback_mention", data: "{}" }) : undefined;
     case "visual_regression": {
-      const team = await sources.visualRegressionTeam?.(event.verification_id);
-      if (team === undefined || visualRegressionAccess(sources.viewerOid, team, team.memberOids) === "none") {
-        return undefined;
+      if (!event.removed_oids.includes(sources.viewerOid)) {
+        const team = await sources.visualRegressionTeam?.(event.verification_id);
+        if (team === undefined || visualRegressionAccess(sources.viewerOid, team, team.memberOids) === "none") {
+          return undefined;
+        }
       }
       return sseEvent({ event: "visual_regression", data: JSON.stringify({ verification_id: event.verification_id }) });
     }

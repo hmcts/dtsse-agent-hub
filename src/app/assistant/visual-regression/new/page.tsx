@@ -14,12 +14,13 @@ export const metadata: Metadata = { title: "New verification" };
 /** Starting a new visual regression verification. */
 export default async function NewVerificationPage() {
   requireVisualRegression();
-  const frame = await loadFrame(await requireViewer());
+  const viewer = await requireViewer();
+  const frame = await loadFrame(viewer);
   return (
     <AssistantFrame frame={frame}>
       <div className="mx-auto flex max-w-[960px] flex-col gap-6 px-5 pb-10 pt-5">
         <FeedbackHeader title="New verification" back={{ href: VISUAL_REGRESSION_PATH, label: TOOL_TITLE }} />
-        <VerificationWizard actions={WIZARD_ACTIONS} />
+        <VerificationWizard actions={WIZARD_ACTIONS} viewerOid={viewer.oid} />
       </div>
     </AssistantFrame>
   );

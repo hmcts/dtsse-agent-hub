@@ -8,6 +8,7 @@ import { SIDEBAR_LIMIT } from "../assistant/sidebar.ts";
 import { notify } from "../realtime/notify.ts";
 import { clientPrisma } from "../store/client-namespace.ts";
 import type { Database, PrismaClient } from "../store/prisma.ts";
+import { MAX_VERIFICATIONS_LISTED } from "./limits.ts";
 import type { CreateVerificationInput, VerificationSettingsInput } from "./schemas.ts";
 import { type ComparisonId, comparisonOf, isScope, type Scope } from "./verification.ts";
 
@@ -88,8 +89,8 @@ function stored(row: { comparison: string; scope: string }): { comparison: Compa
   return { comparison: comparison.id as ComparisonId, defaultTargetUrl: comparison.defaultTargetUrl, scope: row.scope };
 }
 
-async function announce(db: Database, verificationId: string): Promise<void> {
-  await notify(db, { type: "visual_regression", verification_id: verificationId });
+async function announce(db: Database, verificationId: string, removedOids: readonly string[] = []): Promise<void> {
+  await notify(db, { type: "visual_regression", verification_id: verificationId, removed_oids: [...removedOids] });
 }
 
 /** The verification when the viewer is on its team, or the 404 anyone else's is reported as. */
@@ -163,7 +164,7 @@ export async function createVerification(
   return await getVerification(prisma, ownerOid, id);
 }
 
-/** The verifications the viewer owns or is on the team of, newest first; archived ones only when asked for. */
+/** The verifications the viewer owns or is on the team of, most recently changed first; archived ones only when asked for. */
 export async function listVerifications(
   db: Database,
   viewerOid: string,
@@ -187,7 +188,8 @@ export async function listVerifications(
       owner: PERSON,
       members: { where: { memberOid: viewerOid }, select: { memberOid: true } }
     },
-    orderBy: [{ createdAt: "desc" }, { id: "asc" }]
+    orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+    take: MAX_VERIFICATIONS_LISTED
   });
   return rows.map((row) => ({
     id: row.id,
@@ -266,13 +268,18 @@ export async function setVerificationMembers(
   const { verification } = await ownedVerification(prisma, viewerOid, verificationId);
   const wanted = await checkedMembers(prisma, verification.ownerOid, memberOids);
   await prisma.$transaction(async (tx) => {
+    const removed = await tx.visualRegressionMember.findMany({ where: { verificationId, memberOid: { notIn: wanted } }, select: { memberOid: true } });
     await tx.visualRegressionMember.deleteMany({ where: { verificationId, memberOid: { notIn: wanted } } });
     await tx.visualRegressionMember.createMany({
       data: wanted.map((memberOid) => ({ verificationId, memberOid, addedByOid: viewerOid, createdAt: now })),
       skipDuplicates: true
     });
     await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { updatedAt: now } });
-    await announce(tx, verificationId);
+    await announce(
+      tx,
+      verificationId,
+      removed.map((member) => member.memberOid)
+    );
   });
   return (await getVerification(prisma, viewerOid, verificationId)).members;
 }
