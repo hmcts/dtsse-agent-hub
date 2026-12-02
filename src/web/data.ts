@@ -24,7 +24,7 @@ import { type DeckAsset, type DeckView, deckView, holdsDeckAsset, readDeckAsset 
 import { docmosisView, listDocmosisVersions, readDocmosisPdf } from "../assistant/docmosis-store.ts";
 import { readExportDefaults } from "../assistant/export-default-store.ts";
 import type { ExportDefaults } from "../assistant/export-defaults.ts";
-import { findFolder } from "../assistant/folder-store.ts";
+import { findFolder, listFolders } from "../assistant/folder-store.ts";
 import { conversationsForkableBy, conversationsOfferedBy, forkChoice, forkRecipients } from "../assistant/fork-store.ts";
 import type { SidebarGroup } from "../assistant/grouping.ts";
 import { type AssistantMemory, assistantMemory } from "../assistant/memory.ts";
@@ -32,6 +32,8 @@ import { type AssistantModelChoice, assistantModelChoice } from "../assistant/mo
 import { listNotifyVersions, notifyView } from "../assistant/notify-store.ts";
 import { type ChatGate, chatCredentials, chatGate } from "../assistant/onboarding.ts";
 import { readAssistantSchedule } from "../assistant/schedule-store.ts";
+import { MAX_SCHEDULED_PROMPTS, type ScheduledPromptView, scheduledViews } from "../assistant/scheduled.ts";
+import { listScheduledPrompts, markScheduledRunOpened } from "../assistant/scheduled-store.ts";
 import {
   accessToConversation,
   conversationRef,
@@ -197,7 +199,7 @@ export async function gitIdentitySettings(viewer: Identity): Promise<GitIdentity
   return { available: true, stored: stored !== undefined, identity: readGitIdentity(stored) };
 }
 
-/** What the Schedule section shows: the selected value of each control, and the idle periods on offer. */
+/** What the Start and stop section shows: the selected value of each control, and the idle periods on offer. */
 export interface ScheduleSettings {
   autoStart: string;
   idleAfter: string;
@@ -215,6 +217,35 @@ export async function scheduleSettings(viewer: Identity): Promise<ScheduleSettin
     idleAfter: idleSelected(stored.idleAfter, fallback),
     idleOffers: idleOffers(fallback),
     autoStartTimes: autoStartTimes(eveningStop())
+  };
+}
+
+export interface ScheduledPageView {
+  prompts: ScheduledPromptView[];
+  /** The times a prompt can run at, for the deployment's evening stop. */
+  times: string[];
+  folders: { id: string; name: string }[];
+  /** Whether the person may add another. */
+  room: boolean;
+  /** The pod's skills (`podSkills`), which the prompt box offers on "/" as the new-chat screen's does. */
+  skills: Skill[];
+}
+
+/** The viewer's scheduled prompts and what the form offers, for the Scheduled page. */
+export async function scheduledPage(viewer: Identity, now: Date = new Date()): Promise<ScheduledPageView> {
+  const stop = eveningStop();
+  const assistant = await findAssistant(prisma, viewer.oid);
+  const [rows, folders, skills] = await Promise.all([
+    listScheduledPrompts(prisma, viewer.oid),
+    listFolders(prisma, viewer.oid),
+    assistant === undefined ? [] : podSkills(prisma, assistant)
+  ]);
+  return {
+    prompts: scheduledViews(rows, now, stop),
+    times: autoStartTimes(stop),
+    folders: folders.map((folder) => ({ id: folder.id, name: folder.name })),
+    room: rows.length < MAX_SCHEDULED_PROMPTS,
+    skills
   };
 }
 
@@ -500,6 +531,8 @@ export async function assistantConversation(viewer: Viewer, id: string): Promise
   if (conversation === undefined) {
     return undefined;
   }
+  // The owner reading a scheduled run's chat, which counts as using the Assistant.
+  await markScheduledRunOpened(prisma, viewer.oid, conversation.id);
   return await conversationView(prisma, conversation, await conversationAgent(prisma, conversation));
 }
 
