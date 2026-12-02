@@ -250,6 +250,7 @@ describe("a verification's page", () => {
     render(<VerificationPage verification={view()} tab="runs" actions={actions()} />);
 
     expect(screen.getByText("No runs yet.")).toBeTruthy();
+    expect(screen.getByText("Runs are an upcoming feature and are not available yet.")).toBeTruthy();
   });
 
   it("should let the owner change the team, and only show it to a member", () => {

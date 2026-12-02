@@ -98,7 +98,7 @@ function Runs() {
       <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-asst-line px-5 py-6">
         <p className="text-[15px]">No runs yet.</p>
         <p className="text-[13px] text-asst-muted">
-          Running a check from here is coming soon. Each run will compare the new service against the baseline and list what differs, with a report to open.
+          Runs are an upcoming feature and are not available yet.
         </p>
       </div>
     </section>
