@@ -322,17 +322,11 @@ describe("the workflows menu", () => {
       .map((item) => item.querySelector("span")?.textContent ?? "");
   }
 
-  it("should offer the visual regression tool, opening on its list, while it is on", () => {
-    render(<WorkflowsMenu visualRegression />);
+  it("should offer the visual regression tool, opening on its list", () => {
+    render(<WorkflowsMenu />);
 
     expect(items()).toContain("Visual regression tool");
     expect(screen.getByRole("menuitem", { name: /Visual regression tool/ }).getAttribute("href")).toBe("/assistant/visual-regression");
-  });
-
-  it("should not offer it while it is off", () => {
-    render(<WorkflowsMenu />);
-
-    expect(items()).not.toContain("Visual regression tool");
   });
 });
 

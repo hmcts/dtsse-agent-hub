@@ -6,14 +6,11 @@ workflow on the sidebar's plus, a list, a three-step wizard, a page with tabs, a
 rather than deleting. The checks themselves are [ui-baseline](https://github.com/hmcts/cath-service/tree/master/apps/ui-baseline),
 which compares every page's accessibility tree, frame, metadata and axe results, and every list's PDF and Excel files,
 against a recorded baseline. Running them from here is not built yet: a verification holds what a run will be asked to
-check, and its Runs tab says there are none.
+check, and its Runs tab says runs are not available yet.
 
-## The feature flag
+## Where it is on
 
-Off unless `VISUAL_REGRESSION_ENABLED=true`. Off, the plus does not offer it, every page under
-`/assistant/visual-regression` is not found, every action refuses, verifications are left out of the sidebar and its
-search, and the sweep does not run. It needs nothing else. The chart turns it on for the persistent AAT release and off
-for previews and the pipeline's AAT stage.
+Wherever the Assistant is: it has no flag of its own, and needs nothing beyond the hub's Postgres.
 
 ## Pages
 

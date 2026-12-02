@@ -142,7 +142,6 @@ export function AssistantShell({
   welsh = false,
   briefing = false,
   feedback,
-  visualRegression = false,
   mentions = null,
   start,
   model,
@@ -186,8 +185,6 @@ export function AssistantShell({
   briefing?: boolean;
   /** Prototype feedback is on, so the way to a new feedback project is shown. */
   feedback?: boolean;
-  /** The visual regression tool is on, so the way to it is shown. */
-  visualRegression?: boolean;
   /** How many feedback comments named the viewer that they have not seen; null hides Mentions, for someone nobody has mentioned. */
   mentions?: number | null;
   /** How the morning briefing starts its chat; without it, the briefing is not offered. */
@@ -382,14 +379,7 @@ export function AssistantShell({
               New chat
             </Link>
             {/* The workflows a person can open beside their chats, behind one plus. */}
-            <WorkflowsMenu
-              welsh={welsh}
-              briefing={briefing}
-              feedback={feedback}
-              visualRegression={visualRegression}
-              mentions={mentions !== null}
-              start={start}
-            />
+            <WorkflowsMenu welsh={welsh} briefing={briefing} feedback={feedback} mentions={mentions !== null} start={start} />
           </div>
           <LiveLocalSessions served={served}>
             <ConversationSearch under={mentionsRow}>

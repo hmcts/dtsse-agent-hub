@@ -325,17 +325,9 @@ assistant that never starts, but the feedback pages do not. A second reviewer is
 
 ### The visual regression tool locally
 
-The visual regression tool is off unless `VISUAL_REGRESSION_ENABLED=true`, and needs nothing else: its verifications are
-rows in Postgres, and no check runs yet. With it on, the sidebar's plus offers it, and it is at
-`/assistant/visual-regression`. See [`docs/visual-regression.md`](docs/visual-regression.md).
-
-```bash
-VISUAL_REGRESSION_ENABLED=true yarn dev
-```
-
-| Variable | Default | What it is |
-| --- | --- | --- |
-| `VISUAL_REGRESSION_ENABLED` | off | `true` turns the visual regression tool on |
+The visual regression tool is part of the Assistant and needs nothing more: its verifications are rows in Postgres, and
+no check runs yet. The sidebar's plus offers it, and it is at `/assistant/visual-regression`. See
+[`docs/visual-regression.md`](docs/visual-regression.md).
 
 ### The deployed secrets are opt-in
 

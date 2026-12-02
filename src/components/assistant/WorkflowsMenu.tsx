@@ -41,10 +41,9 @@ export function WorkflowsMenu({
   welsh = false,
   briefing = false,
   feedback = false,
-  visualRegression = false,
   mentions = false,
   start
-}: Readonly<{ welsh?: boolean; briefing?: boolean; feedback?: boolean; visualRegression?: boolean; mentions?: boolean; start?: StartChatAction }>) {
+}: Readonly<{ welsh?: boolean; briefing?: boolean; feedback?: boolean; mentions?: boolean; start?: StartChatAction }>) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -54,13 +53,7 @@ export function WorkflowsMenu({
   // Which start the menu is waiting on. Closing it moves this on, so a start that answers after the person dismissed
   // the menu neither shows an error in a menu they closed nor takes them to a chat they have moved away from.
   const attempt = useRef(0);
-  const workflows = [
-    ...(welsh ? [WELSH] : []),
-    BULK_SCAN,
-    ...(feedback ? [NEW_FEEDBACK] : []),
-    ...(visualRegression ? [VISUAL_REGRESSION] : []),
-    ...(mentions ? [MENTIONS] : [])
-  ];
+  const workflows = [...(welsh ? [WELSH] : []), BULK_SCAN, ...(feedback ? [NEW_FEEDBACK] : []), VISUAL_REGRESSION, ...(mentions ? [MENTIONS] : [])];
 
   const close = useCallback(() => {
     if (ref.current?.contains(document.activeElement)) {

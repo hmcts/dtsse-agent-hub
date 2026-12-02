@@ -20,7 +20,6 @@ import { WAITING_COOKIE } from "@/assistant/waiting";
 import { AssistantShell, type ConversationActions } from "@/components/assistant/AssistantShell";
 import { feedbackEnabled } from "@/feedback/settings";
 import type { Viewer } from "@/viewer/identity";
-import { visualRegressionEnabled } from "@/visual-regression/settings";
 import { assistantExportDefaults, assistantFiles, assistantModel, assistantSize, assistantTemplates, claudeMdSettings, openAssistant } from "@/web/data";
 
 const ROW_ACTIONS: ConversationActions = {
@@ -97,7 +96,6 @@ export function AssistantShellFrame({
       welsh={home.welsh}
       briefing={home.briefing}
       feedback={feedbackEnabled()}
-      visualRegression={visualRegressionEnabled()}
       mentions={home.mentions}
       start={startConversation}
       claudeMd={{ settings: claudeMd, save: saveClaudeMd, reset: resetClaudeMd }}

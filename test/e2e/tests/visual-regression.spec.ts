@@ -16,8 +16,8 @@ test.describe("visual regression tool @regression", () => {
 
   test("should start a verification from the plus menu and find it again on the tool's page @regression", async ({ page }) => {
     const tool = await page.request.get("/assistant/visual-regression");
-    // The chart turns the tool off for previews and the pipeline's AAT stage, where its pages are not found.
-    test.skip(tool.status() === 404, "the visual regression tool is off on this deployment: it needs VISUAL_REGRESSION_ENABLED");
+    // The Assistant, and the tool with it, is not found where virtual agents are off.
+    test.skip(tool.status() === 404, "the Assistant runs on a virtual agent, which is off on this deployment");
 
     await page.goto("/assistant");
     await dismissGettingReady(page);

@@ -5,7 +5,6 @@ import { TOOL_TITLE, VISUAL_REGRESSION_PATH } from "@/components/visual-regressi
 import { VerificationWizard } from "@/components/visual-regression/VerificationWizard";
 import { requireViewer } from "@/viewer/current";
 import { WIZARD_ACTIONS } from "../actions";
-import { requireVisualRegression } from "../require-visual-regression";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +12,6 @@ export const metadata: Metadata = { title: "New verification" };
 
 /** Starting a new visual regression verification. */
 export default async function NewVerificationPage() {
-  requireVisualRegression();
   const viewer = await requireViewer();
   const frame = await loadFrame(viewer);
   return (

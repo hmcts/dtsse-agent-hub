@@ -565,14 +565,6 @@ describe("feedback projects beside the chats", () => {
 });
 
 describe("visual regression verifications beside the chats", () => {
-  beforeEach(() => {
-    vi.stubEnv("VISUAL_REGRESSION_ENABLED", "true");
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   async function verification(name: string): Promise<string> {
     const made = await createVerification(prisma, ALICE.oid, {
       name,
@@ -633,14 +625,5 @@ describe("visual regression verifications beside the chats", () => {
       ["cloud", "A possession claim on my assistant"]
     ]);
     expect(results[0]).toMatchObject({ id, marked: true });
-  });
-
-  it("should leave the verifications out of the list and the search while the tool is off", async () => {
-    vi.stubEnv("VISUAL_REGRESSION_ENABLED", "false");
-    await chat(ALICE, ["A possession claim on my assistant"]);
-    await verification("Possession release 4");
-
-    expect((await sidebar(ALICE)).map(({ item }) => [item.kind, !isChat(item) ? item.marked : item.mark])).toEqual([["cloud", null]]);
-    expect((await sidebarMatches(prisma, ALICE.oid, "possession")).map((result) => result.kind)).toEqual(["cloud"]);
   });
 });

@@ -7,12 +7,10 @@ import { VerificationPage } from "@/components/visual-regression/VerificationPag
 import { requireViewer } from "@/viewer/current";
 import { visualRegressionVerification } from "@/web/visual-regression-data";
 import { VERIFICATION_ACTIONS } from "../actions";
-import { requireVisualRegression } from "../require-visual-regression";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: Readonly<{ params: Promise<{ verificationId: string }> }>): Promise<Metadata> {
-  requireVisualRegression();
   const verification = await visualRegressionVerification(await requireViewer(), (await params).verificationId);
   return { title: verification?.name.trim() || "Verification" };
 }
@@ -22,7 +20,6 @@ export default async function VisualRegressionVerificationPage({
   params,
   searchParams
 }: Readonly<{ params: Promise<{ verificationId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }>) {
-  requireVisualRegression();
   const viewer = await requireViewer();
   const [{ verificationId }, query] = await Promise.all([params, searchParams]);
   const [frame, verification] = await Promise.all([loadFrame(viewer), visualRegressionVerification(viewer, verificationId)]);

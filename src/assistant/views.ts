@@ -18,7 +18,6 @@ import { type LoginView, loginViews } from "../virtual-agents/logins.ts";
 import type { StopReason } from "../virtual-agents/stop.ts";
 import type { VirtualAgentRow } from "../virtual-agents/store.ts";
 import { neededCredentials, optionalCredentials } from "../virtual-agents/views.ts";
-import { visualRegressionEnabled } from "../visual-regression/settings.ts";
 import { hasVerifications, type NavVerificationRow, navVerifications, searchVerifications } from "../visual-regression/store.ts";
 import { type Artefact, DOCUMENT_SELECT, OLDEST_FIRST, toDocument } from "./artefact-store.ts";
 import { CONFLUENCE_SELECT, type ConfluenceExportView, confluenceExportView } from "./confluence.ts";
@@ -134,7 +133,7 @@ async function listMarked(
   const [{ local, pod, form }, hasFeedback, hasVerification] = await Promise.all([
     (known.forms ?? Promise.resolve(false)).then((has) => sidebarKinds(db, ownerOid, has)),
     known.feedback ?? (feedbackEnabled() ? hasFeedbackProjects(db, ownerOid) : false),
-    known.verifications ?? (visualRegressionEnabled() ? hasVerifications(db, ownerOid) : false)
+    known.verifications ?? hasVerifications(db, ownerOid)
   ]);
   const kinds: [SidebarKind, boolean][] = [
     ["local", local],
@@ -340,7 +339,7 @@ export async function conversationLinks(db: Database, ownerOid: string, virtualA
 export async function sidebarGroups(db: Database, ownerOid: string, now: Date = new Date()): Promise<{ label: SidebarGroup; items: SidebarItem[] }[]> {
   const read = feedbackEnabled() ? navProjects(db, ownerOid) : Promise.resolve([]);
   const readForms = sidebarSpecs(db, ownerOid);
-  const readVerifications = visualRegressionEnabled() ? navVerifications(db, ownerOid) : Promise.resolve([]);
+  const readVerifications = navVerifications(db, ownerOid);
   const [{ pinned, recent }, projects, forms, verifications, marked] = await Promise.all([
     sidebarConversations(db, ownerOid),
     read,
@@ -440,7 +439,7 @@ export async function sidebarMatches(db: Database, ownerOid: string, query: stri
     searchConversations(db, ownerOid, query),
     feedbackEnabled() ? searchProjects(db, ownerOid, terms, SEARCH_LIMIT) : [],
     searchSpecs(db, ownerOid, terms, SEARCH_LIMIT),
-    visualRegressionEnabled() ? searchVerifications(db, ownerOid, terms, SEARCH_LIMIT) : [],
+    searchVerifications(db, ownerOid, terms, SEARCH_LIMIT),
     listMarked(db, ownerOid)
   ]);
   const merged = mergeMatches<SidebarMatch>(
