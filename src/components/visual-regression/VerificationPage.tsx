@@ -2,15 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
-import { DANGER, FIELD, PRIMARY, plural, SECONDARY, when } from "@/components/feedback/dev/look";
-import { call } from "@/components/feedback/dev/parts";
+import { useId, useState } from "react";
+import { DANGER, FIELD, PRIMARY, plural, when } from "@/components/feedback/dev/look";
+import { ArchiveDialog, call, RetentionField, SaveMessage } from "@/components/feedback/dev/parts";
 import { TeamEditor } from "@/components/feedback/dev/TeamEditor";
-import { ARCHIVED_VERIFICATION_DAYS, MAX_RETENTION_DAYS, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
+import { ARCHIVED_VERIFICATION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
 import type { VerificationPerson, VerificationView } from "@/visual-regression/store";
 import { COMPARISONS, comparisonOf, scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
-import { type CheckDraft, CheckFields, checkInput, checkProblem } from "./CheckFields";
+import { type CheckDraft, CheckFields, checkInput, checkProblem, nameProblem, retentionProblem } from "./CheckFields";
 import { TAB_LABELS, TABS, type VerificationTab, VISUAL_REGRESSION_PATH, verificationPath } from "./look";
 
 /** The server actions a verification's page hands its tabs. */
@@ -146,15 +146,7 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
   const [confirming, setConfirming] = useState(false);
 
   async function save(): Promise<void> {
-    const days = Number(retention);
-    const problem =
-      name.trim() === ""
-        ? "Give the verification a name"
-        : name.trim().length > MAX_VERIFICATION_NAME
-          ? `Keep the name to ${MAX_VERIFICATION_NAME} characters`
-          : !Number.isInteger(days) || days < MIN_RETENTION_DAYS || days > MAX_RETENTION_DAYS
-            ? `Keep runs for between ${MIN_RETENTION_DAYS} and ${MAX_RETENTION_DAYS} days`
-            : checkProblem(check);
+    const problem = nameProblem(name) ?? checkProblem(check) ?? retentionProblem(retention);
     if (problem !== null) {
       setMessage({ ok: false, text: problem });
       return;
@@ -162,7 +154,7 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
     setBusy(true);
     setMessage(null);
     const result = await call(() =>
-      actions.updateSettings({ verificationId: verification.id, settings: { name: name.trim(), ...checkInput(check), retention_days: days } })
+      actions.updateSettings({ verificationId: verification.id, settings: { name: name.trim(), ...checkInput(check), retention_days: Number(retention) } })
     );
     setBusy(false);
     setMessage(result.ok ? { ok: true, text: "Settings saved." } : { ok: false, text: result.error });
@@ -200,27 +192,21 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
           <input id={`${ids}-name`} value={name} disabled={archived} onChange={(event) => setName(event.target.value)} className={FIELD} />
         </div>
         <CheckFields comparison={comparison} draft={check} onChange={setCheck} disabled={archived} />
-        <div className="flex flex-col gap-1 text-[13px]">
-          <label htmlFor={`${ids}-retention`}>Keep runs for (days)</label>
-          <input
-            id={`${ids}-retention`}
-            type="number"
-            min={MIN_RETENTION_DAYS}
-            max={MAX_RETENTION_DAYS}
-            value={retention}
-            disabled={archived}
-            onChange={(event) => setRetention(event.target.value)}
-            className={`${FIELD} w-28`}
-          />
-        </div>
+        <RetentionField
+          id={`${ids}-retention`}
+          label="Keep runs for (days)"
+          value={retention}
+          min={MIN_RETENTION_DAYS}
+          max={MAX_RETENTION_DAYS}
+          disabled={archived}
+          onChange={setRetention}
+        />
         <div>
           <button type="submit" className={PRIMARY} disabled={busy || archived}>
             Save settings
           </button>
         </div>
-        <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
-          {message?.text ?? ""}
-        </p>
+        <SaveMessage message={message} />
       </form>
 
       {archived ? null : (
@@ -238,48 +224,15 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
           </div>
         </section>
       )}
-      {confirming ? <ArchiveDialog name={verification.name} busy={busy} onCancel={() => setConfirming(false)} onConfirm={() => void archive()} /> : null}
-    </div>
-  );
-}
-
-function ArchiveDialog({ name, busy, onCancel, onConfirm }: Readonly<{ name: string; busy: boolean; onCancel: () => void; onConfirm: () => void }>) {
-  const ids = useId();
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), []);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5">
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={`${ids}-title`}
-        aria-describedby={`${ids}-body`}
-        className="flex w-full max-w-[440px] flex-col gap-4 rounded-2xl border border-asst-line bg-asst-hover p-[22px] shadow-2xl"
-      >
-        <h2 id={`${ids}-title`} className="text-lg font-semibold">
-          Archive {name}?
-        </h2>
-        <p id={`${ids}-body`} className="text-[13px] text-asst-body">
-          It leaves your list and your team's now. In {plural(ARCHIVED_VERIFICATION_DAYS, "day")} it and its runs are deleted for good.
-        </p>
-        <div className="flex justify-end gap-2">
-          <button ref={cancel} type="button" className={SECONDARY} disabled={busy} onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className={DANGER} disabled={busy} onClick={onConfirm}>
-            Archive
-          </button>
-        </div>
-      </div>
+      {confirming ? (
+        <ArchiveDialog
+          name={verification.name}
+          body={`It leaves your list and your team's now. In ${plural(ARCHIVED_VERIFICATION_DAYS, "day")} it and its runs are deleted for good.`}
+          busy={busy}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void archive()}
+        />
+      ) : null}
     </div>
   );
 }

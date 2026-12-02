@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 import { FIELD } from "@/components/feedback/dev/look";
-import { MAX_SCOPE_VALUE, MAX_TARGET_URL } from "@/visual-regression/limits";
+import { MAX_RETENTION_DAYS, MAX_SCOPE_VALUE, MAX_TARGET_URL, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
 import { type Comparison, isTargetUrl, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
 
 /** Where a verification checks the new service and how much of it, as the wizard and the settings tab both ask. */
@@ -101,4 +101,21 @@ export function CheckFields({
       )}
     </div>
   );
+}
+
+/** Why `name` cannot name a verification, or null when it can. */
+export function nameProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed === "") {
+    return "Give the verification a name";
+  }
+  return trimmed.length > MAX_VERIFICATION_NAME ? `Keep the name to ${MAX_VERIFICATION_NAME} characters` : null;
+}
+
+/** Why `retention` cannot be how many days runs are kept, or null when it can. */
+export function retentionProblem(retention: string): string | null {
+  const days = Number(retention);
+  return Number.isInteger(days) && days >= MIN_RETENTION_DAYS && days <= MAX_RETENTION_DAYS
+    ? null
+    : `Keep runs for between ${MIN_RETENTION_DAYS} and ${MAX_RETENTION_DAYS} days`;
 }

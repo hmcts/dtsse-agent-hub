@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { FIELD, LINK, PRIMARY, plural, SECONDARY } from "@/components/feedback/dev/look";
-import { call, PeoplePicker, type PickedPerson } from "@/components/feedback/dev/parts";
+import { call, PeoplePicker, type PickedPerson, RetentionField, WizardSteps } from "@/components/feedback/dev/parts";
 import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
 import type { VerificationView } from "@/visual-regression/store";
 import { COMPARISONS, type ComparisonId, comparisonOf, scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
-import { type CheckDraft, CheckFields, checkInput, checkProblem, EMPTY_CHECK } from "./CheckFields";
+import { type CheckDraft, CheckFields, checkInput, checkProblem, EMPTY_CHECK, nameProblem, retentionProblem } from "./CheckFields";
 import { VISUAL_REGRESSION_PATH, verificationPath } from "./look";
 
 /**
@@ -56,15 +56,7 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
   }
 
   function nextFromVerification(): void {
-    if (name.trim() === "") {
-      setError("Give the verification a name");
-      return;
-    }
-    if (name.trim().length > MAX_VERIFICATION_NAME) {
-      setError(`Keep the name to ${MAX_VERIFICATION_NAME} characters`);
-      return;
-    }
-    const problem = checkProblem(check);
+    const problem = nameProblem(name) ?? checkProblem(check);
     if (problem !== null) {
       setError(problem);
       return;
@@ -73,9 +65,9 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
   }
 
   function nextFromTeam(): void {
-    const days = Number(retention);
-    if (!Number.isInteger(days) || days < MIN_RETENTION_DAYS || days > MAX_RETENTION_DAYS) {
-      setError(`Keep runs for between ${MIN_RETENTION_DAYS} and ${MAX_RETENTION_DAYS} days`);
+    const problem = retentionProblem(retention);
+    if (problem !== null) {
+      setError(problem);
       return;
     }
     go(2);
@@ -111,30 +103,7 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
 
   return (
     <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5">
-      <ol aria-label="Steps" className={`flex flex-wrap gap-x-4 gap-y-1 text-[13px] ${step === DONE ? "hidden" : ""}`}>
-        {STEPS.map((title, index) => (
-          <li
-            key={title}
-            aria-current={index === step ? "step" : undefined}
-            className={`flex items-center gap-1.5 ${index === step ? "font-semibold text-asst-text" : "text-asst-muted"}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${index < step ? "bg-asst-accent text-asst-ink" : "border border-asst-strong"}`}
-            >
-              {index < step ? "✓" : index + 1}
-            </span>
-            <span>
-              <span className="sr-only">{index < step ? "Done: " : index === step ? "Current step: " : ""}</span>
-              {title}
-            </span>
-          </li>
-        ))}
-      </ol>
-
-      <h2 id={`${ids}-title`} ref={heading} tabIndex={-1} className="text-[17px] font-semibold outline-hidden">
-        {step === DONE ? "Verification started" : `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
-      </h2>
+      <WizardSteps steps={STEPS} step={step} titleId={`${ids}-title`} headingRef={heading} doneTitle="Verification started" />
 
       {step === 0 ? (
         <form
@@ -206,19 +175,14 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
           <div className="max-w-md">
             <PeoplePicker label="Team members" people={people} onChange={setPeople} exclude={[viewerOid]} />
           </div>
-          <div className="flex flex-col gap-1 text-[13px]">
-            <label htmlFor={`${ids}-retention`}>Keep runs for (days)</label>
-            <input
-              id={`${ids}-retention`}
-              type="number"
-              inputMode="numeric"
-              min={MIN_RETENTION_DAYS}
-              max={MAX_RETENTION_DAYS}
-              value={retention}
-              onChange={(event) => setRetention(event.target.value)}
-              className={`${FIELD} w-28`}
-            />
-          </div>
+          <RetentionField
+            id={`${ids}-retention`}
+            label="Keep runs for (days)"
+            value={retention}
+            min={MIN_RETENTION_DAYS}
+            max={MAX_RETENTION_DAYS}
+            onChange={setRetention}
+          />
           <Problem error={error} />
           <div className="flex gap-2">
             {back}
@@ -257,9 +221,9 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
 
       {step === DONE && created !== null ? (
         <div className="flex flex-col gap-4">
-          <p role="status" className="text-[13px] text-asst-body">
-            {created.name} is set up. Running checks from it is coming next: for now its page holds what it checks and who is on its team.
-          </p>
+          <output className="block text-[13px] text-asst-body">
+            {created.name} is set up. Runs are an upcoming feature and are not available yet: for now its page holds what it checks and who is on its team.
+          </output>
           <div>
             <Link href={verificationPath(created.id)} className={PRIMARY}>
               Go to verification

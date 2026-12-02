@@ -1,3 +1,4 @@
+import { HttpError } from "../agent-api/http.ts";
 import { likeLiteral } from "../store/like.ts";
 import type { Database } from "../store/prisma.ts";
 import type { Identity } from "./identity.ts";
@@ -51,4 +52,20 @@ export async function searchUsers(db: Database, query: string, limit: number): P
      ORDER BY lower(name), oid
      LIMIT ${limit}
   `;
+}
+
+/**
+ * The distinct people of a team `ownerOid` is setting, refusing anyone the hub has never seen and the owner, who is on
+ * every team they own already. `what` names the thing the team is of, for the owner's refusal.
+ */
+export async function checkedTeam(db: Database, ownerOid: string, memberOids: readonly string[], what: string): Promise<string[]> {
+  const wanted = [...new Set(memberOids)];
+  if (wanted.includes(ownerOid)) {
+    throw new HttpError(400, `the ${what}'s owner is on its team already`);
+  }
+  const known = await db.user.count({ where: { oid: { in: wanted } } });
+  if (known !== wanted.length) {
+    throw new HttpError(400, "someone named has not used the hub yet, so cannot be added");
+  }
+  return wanted;
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { MAX_SIGN_IN_ORIGINS } from "@/feedback/limits";
 import type { ProbeOutcome } from "@/feedback/probe";
 import type { RefineMode } from "@/feedback/refinement";
@@ -13,7 +13,7 @@ import type { ActionResult } from "@/web/action";
 import type { FeedbackProjectPageData, FeedbackRecordingRow } from "@/web/feedback-data";
 import { CommentsView, type ThreadHandlers } from "./CommentsView";
 import { Badge, DANGER, FIELD, isTargetUrl, PlayRecording, PRIMARY, type ProjectTab, plural, recordingTitle, reviewPath, SECONDARY, TABS, when } from "./look";
-import { CopyField, call, useOrigin } from "./parts";
+import { ArchiveDialog, CopyField, call, RetentionField, SaveMessage, useOrigin } from "./parts";
 import { TeamEditor } from "./TeamEditor";
 
 /**
@@ -488,27 +488,21 @@ function Settings({
           <input id={`${ids}-mask`} type="checkbox" checked={mask} disabled={archived} onChange={(event) => setMask(event.target.checked)} className="mt-0.5" />
           <label htmlFor={`${ids}-mask`}>Hide what reviewers type in recordings</label>
         </div>
-        <div className="flex flex-col gap-1 text-[13px]">
-          <label htmlFor={`${ids}-retention`}>Keep comments and recordings for (days)</label>
-          <input
-            id={`${ids}-retention`}
-            type="number"
-            min={1}
-            max={365}
-            value={retention}
-            disabled={archived}
-            onChange={(event) => setRetention(event.target.value)}
-            className={`${FIELD} w-28`}
-          />
-        </div>
+        <RetentionField
+          id={`${ids}-retention`}
+          label="Keep comments and recordings for (days)"
+          value={retention}
+          min={1}
+          max={365}
+          disabled={archived}
+          onChange={setRetention}
+        />
         <div>
           <button type="submit" className={PRIMARY} disabled={busy || archived}>
             Save settings
           </button>
         </div>
-        <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
-          {message?.text ?? ""}
-        </p>
+        <SaveMessage message={message} />
       </form>
 
       <section aria-labelledby={`${ids}-links`} className="flex flex-col gap-3">
@@ -534,7 +528,15 @@ function Settings({
           </div>
         </section>
       )}
-      {confirming ? <ArchiveDialog name={project.name} busy={busy} onCancel={() => setConfirming(false)} onConfirm={() => void archive()} /> : null}
+      {confirming ? (
+        <ArchiveDialog
+          name={project.name}
+          body="Every share link stops working now, for reviewers and the team. In a week the project, its comments and its recordings are deleted for good."
+          busy={busy}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void archive()}
+        />
+      ) : null}
     </div>
   );
 }
@@ -660,51 +662,8 @@ function SignInOrigins({
           Save sign-in URLs
         </button>
       </div>
-      <p role={message?.ok === false ? "alert" : "status"} className={`text-[13px] ${message?.ok === false ? "text-asst-error" : "text-asst-ok"}`}>
-        {message?.text ?? ""}
-      </p>
+      <SaveMessage message={message} />
     </form>
-  );
-}
-
-function ArchiveDialog({ name, busy, onCancel, onConfirm }: Readonly<{ name: string; busy: boolean; onCancel: () => void; onConfirm: () => void }>) {
-  const ids = useId();
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => cancel.current?.focus(), []);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5">
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={`${ids}-title`}
-        aria-describedby={`${ids}-body`}
-        className="flex w-full max-w-[440px] flex-col gap-4 rounded-2xl border border-asst-line bg-asst-hover p-[22px] shadow-2xl"
-      >
-        <h2 id={`${ids}-title`} className="text-lg font-semibold">
-          Archive {name}?
-        </h2>
-        <p id={`${ids}-body`} className="text-[13px] text-asst-body">
-          Every share link stops working now, for reviewers and the team. In a week the project, its comments and its recordings are deleted for good.
-        </p>
-        <div className="flex justify-end gap-2">
-          <button ref={cancel} type="button" className={SECONDARY} disabled={busy} onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className={DANGER} disabled={busy} onClick={onConfirm}>
-            Archive
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { MIN_PEOPLE_QUERY } from "@/access/rules";
 import { useSuggestions } from "@/components/useSuggestions";
 import type { ActionResult } from "@/web/action";
 import { actionThrew } from "@/web/action-fault";
-import { FIELD, SECONDARY } from "./look";
+import { DANGER, FIELD, SECONDARY } from "./look";
 
 /** The interactive pieces the team's feedback pages share: the page's origin, actions, copying and the people picker. */
 
@@ -188,5 +188,144 @@ export function PeoplePicker({
         </ul>
       )}
     </div>
+  );
+}
+
+/** How many days something is kept, as a settings form asks it. */
+export function RetentionField({
+  id,
+  label,
+  value,
+  min,
+  max,
+  disabled = false,
+  onChange
+}: Readonly<{ id: string; label: string; value: string; min: number; max: number; disabled?: boolean; onChange: (value: string) => void }>) {
+  return (
+    <div className="flex flex-col gap-1 text-[13px]">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className={`${FIELD} w-28`}
+      />
+    </div>
+  );
+}
+
+/** What a save said: announced politely once it worked, and as an alert when it did not. */
+export function SaveMessage({ message }: Readonly<{ message: { ok: boolean; text: string } | null }>) {
+  return (
+    <>
+      <output className="block text-[13px] text-asst-ok">{message?.ok === true ? message.text : ""}</output>
+      {message?.ok === false ? (
+        <p role="alert" className="text-[13px] text-asst-error">
+          {message.text}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** Asks before archiving `name`, saying in `body` what archiving does. Escape cancels, and focus starts on Cancel. */
+export function ArchiveDialog({
+  name,
+  body,
+  busy,
+  onCancel,
+  onConfirm
+}: Readonly<{ name: string; body: ReactNode; busy: boolean; onCancel: () => void; onConfirm: () => void }>) {
+  const ids = useId();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-5">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={`${ids}-title`}
+        aria-describedby={`${ids}-body`}
+        className="flex w-full max-w-[440px] flex-col gap-4 rounded-2xl border border-asst-line bg-asst-hover p-[22px] shadow-2xl"
+      >
+        <h2 id={`${ids}-title`} className="text-lg font-semibold">
+          Archive {name}?
+        </h2>
+        <p id={`${ids}-body`} className="text-[13px] text-asst-body">
+          {body}
+        </p>
+        <div className="flex justify-end gap-2">
+          <button ref={cancel} type="button" className={SECONDARY} disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className={DANGER} disabled={busy} onClick={onConfirm}>
+            Archive
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function stepState(index: number, step: number): string {
+  if (index < step) {
+    return "Done: ";
+  }
+  return index === step ? "Current step: " : "";
+}
+
+/**
+ * A wizard's numbered steps and the heading of the one it is on, or `doneTitle` once it is finished (`step` past the
+ * last). The heading takes focus when a step changes, through `headingRef`.
+ */
+export function WizardSteps({
+  steps,
+  step,
+  titleId,
+  headingRef,
+  doneTitle
+}: Readonly<{ steps: readonly string[]; step: number; titleId: string; headingRef: RefObject<HTMLHeadingElement | null>; doneTitle: string }>) {
+  const done = step >= steps.length;
+  return (
+    <>
+      <ol aria-label="Steps" className={`flex flex-wrap gap-x-4 gap-y-1 text-[13px] ${done ? "hidden" : ""}`}>
+        {steps.map((title, index) => (
+          <li
+            key={title}
+            aria-current={index === step ? "step" : undefined}
+            className={`flex items-center gap-1.5 ${index === step ? "font-semibold text-asst-text" : "text-asst-muted"}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${index < step ? "bg-asst-accent text-asst-ink" : "border border-asst-strong"}`}
+            >
+              {index < step ? "✓" : index + 1}
+            </span>
+            <span>
+              <span className="sr-only">{stepState(index, step)}</span>
+              {title}
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      <h2 id={titleId} ref={headingRef} tabIndex={-1} className="text-[17px] font-semibold outline-hidden">
+        {done ? doneTitle : `Step ${step + 1} of ${steps.length}: ${steps[step]}`}
+      </h2>
+    </>
   );
 }

@@ -8,6 +8,7 @@ import { SIDEBAR_LIMIT } from "../assistant/sidebar.ts";
 import { notify } from "../realtime/notify.ts";
 import { clientPrisma } from "../store/client-namespace.ts";
 import type { Database, PrismaClient } from "../store/prisma.ts";
+import { checkedTeam } from "../users/store.ts";
 import { MAX_VERIFICATIONS_LISTED } from "./limits.ts";
 import type { CreateVerificationInput, VerificationSettingsInput } from "./schemas.ts";
 import { type ComparisonId, comparisonOf, isScope, type Scope } from "./verification.ts";
@@ -121,19 +122,6 @@ async function ownedVerification(db: Database, viewerOid: string, verificationId
   return team;
 }
 
-/** Refuses a team that names someone the hub has never seen, or the owner. */
-async function checkedMembers(db: Database, ownerOid: string, memberOids: readonly string[]): Promise<string[]> {
-  const wanted = [...new Set(memberOids)];
-  if (wanted.includes(ownerOid)) {
-    throw new HttpError(400, "the verification's owner is on its team already");
-  }
-  const known = await db.user.count({ where: { oid: { in: wanted } } });
-  if (known !== wanted.length) {
-    throw new HttpError(400, "someone named has not used the hub yet, so cannot be added");
-  }
-  return wanted;
-}
-
 /** A new verification and its team, made at once by its owner. */
 export async function createVerification(
   prisma: PrismaClient,
@@ -141,7 +129,7 @@ export async function createVerification(
   input: CreateVerificationInput,
   now: Date = new Date()
 ): Promise<VerificationView> {
-  const memberOids = await checkedMembers(prisma, ownerOid, input.memberOids);
+  const memberOids = await checkedTeam(prisma, ownerOid, input.memberOids, "verification");
   const id = randomUUID();
   await prisma.$transaction(async (tx) => {
     await tx.visualRegressionVerification.create({
@@ -266,7 +254,7 @@ export async function setVerificationMembers(
   now: Date = new Date()
 ): Promise<VerificationPerson[]> {
   const { verification } = await ownedVerification(prisma, viewerOid, verificationId);
-  const wanted = await checkedMembers(prisma, verification.ownerOid, memberOids);
+  const wanted = await checkedTeam(prisma, verification.ownerOid, memberOids, "verification");
   await prisma.$transaction(async (tx) => {
     const removed = await tx.visualRegressionMember.findMany({ where: { verificationId, memberOid: { notIn: wanted } }, select: { memberOid: true } });
     await tx.visualRegressionMember.deleteMany({ where: { verificationId, memberOid: { notIn: wanted } } });

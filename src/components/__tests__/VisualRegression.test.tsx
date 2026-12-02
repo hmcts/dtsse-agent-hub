@@ -431,6 +431,6 @@ describe("a verification's sidebar row", () => {
     });
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/assistant/visual-regression/v1`);
-    expect(screen.getByText("Link copied. Only the verification's team can open it.").getAttribute("role")).toBe("status");
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain("Link copied. Only the verification's team can open it.");
   });
 });

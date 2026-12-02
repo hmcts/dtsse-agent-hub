@@ -23,7 +23,7 @@ export type MarkedItem =
  * prevent. Whether to mark is decided on the server (`showsMarks`); all that is left here is which component says it.
  * A local chat's session follows its live status where one holds (`LiveLocalSessions`).
  */
-export function ChatMark({ item }: { item: MarkedItem }) {
+export function ChatMark({ item }: Readonly<{ item: MarkedItem }>) {
   const live = useLiveLocalSession(item.id);
   if (!isChat(item)) {
     if (!item.marked) {

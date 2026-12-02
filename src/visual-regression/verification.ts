@@ -57,7 +57,7 @@ export const SCOPE_VALUES: Readonly<Record<Exclude<Scope, "all">, { label: strin
 };
 
 export function isScope(value: unknown): value is Scope {
-  return SCOPES.some((scope) => scope === value);
+  return (SCOPES as readonly unknown[]).includes(value);
 }
 
 /** The scope as one phrase: "Everything", or what it is narrowed to and to which. */

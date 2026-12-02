@@ -185,7 +185,7 @@ describe("a feedback project's menu", () => {
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Copy share link" })));
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/review/tokenA`);
-    expect(screen.getByText("Share link copied.").getAttribute("role")).toBe("status");
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain("Share link copied.");
   });
 
   it("should list the links by label and copy the one chosen when it has several", async () => {
