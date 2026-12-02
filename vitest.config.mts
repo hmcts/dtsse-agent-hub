@@ -83,6 +83,8 @@ export default defineConfig({
         "src/assistant/notify-store.ts",
         "src/assistant/video-store.ts",
         "src/assistant/pod-job-store.ts",
+        "src/assistant/scheduled-store.ts",
+        "src/assistant/scheduled-sweep.ts",
         "src/assistant/docmosis-library-store.ts",
         "src/assistant/assistant-store.ts",
         "src/assistant/conversation-store.ts",

@@ -72,7 +72,8 @@ function Form({ settings }: Readonly<{ settings: ScheduleSettings }>) {
 }
 
 /**
- * The Schedule section of the settings.
+ * The Start and stop section of the settings: when the assistant is started and stopped for the person, which is a
+ * different thing from the prompts the Scheduled page runs.
  *
  * Starting an assistant takes a while, so this lets it be ready before the person is. The times begin at 07:30 because
  * the environment is not up before 07:00, and end with the last whose window is before the evening stop; the section
@@ -83,7 +84,7 @@ export function Schedule({ schedule }: Readonly<{ schedule: AssistantScheduleSet
   return (
     <section aria-labelledby="assistant-settings-schedule" aria-busy={settings === undefined && !failed} className="flex flex-col gap-2.5">
       <h3 id="assistant-settings-schedule" className="text-sm font-semibold">
-        Schedule
+        Start and stop
       </h3>
       <p className="text-pretty text-[13px] text-asst-muted">
         Your assistant takes a little while to start. Choose a time and it is started for you on weekdays, so it is ready when you are. Times are UK time. It is

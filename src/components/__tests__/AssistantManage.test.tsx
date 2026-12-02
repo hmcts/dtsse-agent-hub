@@ -350,7 +350,7 @@ describe("the Assistant's schedule", () => {
       within(nav())
         .getAllByRole("tab")
         .map((tab) => tab.textContent)
-    ).toEqual(["Appearance", "Connections", "Assistant", "Schedule", "Web servers"]);
+    ).toEqual(["Appearance", "Connections", "Assistant", "Start and stop", "Web servers"]);
   });
 
   it("should open on the schedule when the address names it", async () => {
@@ -360,7 +360,7 @@ describe("the Assistant's schedule", () => {
       render(<AssistantSettings now={Date.now()} connections={connections(["github", "claude"])} schedule={scheduleSettings()} />);
       await act(async () => {});
 
-      expect(screen.getByRole("heading", { name: "Schedule" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Start and stop" })).toBeTruthy();
     } finally {
       router.search = "";
       window.history.replaceState(null, "", "/");
@@ -368,7 +368,7 @@ describe("the Assistant's schedule", () => {
   });
 
   it("should offer none then every half hour from 07:30 to 18:30 as the auto start time when it is shown", async () => {
-    await open({ schedule: scheduleSettings() }, "Schedule");
+    await open({ schedule: scheduleSettings() }, "Start and stop");
     const times = optionsOf("Auto start time");
 
     expect(times.slice(0, 3)).toEqual(["None", "07:30", "08:00"]);
@@ -377,7 +377,7 @@ describe("the Assistant's schedule", () => {
   });
 
   it("should offer one to four hours and never, with the deployment's default selected when nothing is stored", async () => {
-    await open({ schedule: scheduleSettings() }, "Schedule");
+    await open({ schedule: scheduleSettings() }, "Start and stop");
 
     expect(optionsOf("Shut down when idle after")).toEqual(["1 hour", "2 hours", "3 hours", "4 hours", "Never"]);
     expect((screen.getByLabelText("Shut down when idle after") as HTMLSelectElement).value).toBe("2h");
@@ -385,22 +385,22 @@ describe("the Assistant's schedule", () => {
   });
 
   it("should say the environment is shut down overnight and at weekends when it is shown", async () => {
-    await open({ schedule: scheduleSettings() }, "Schedule");
-    const panel = screen.getByRole("region", { name: "Schedule" });
+    await open({ schedule: scheduleSettings() }, "Start and stop");
+    const panel = screen.getByRole("region", { name: "Start and stop" });
 
     expect(panel.textContent).toContain("shut down from 8pm to 7am and at weekends");
     expect(panel.textContent).toContain("only auto started on weekdays");
   });
 
   it("should offer only the times the page says the evening stop leaves room for when it is shown", async () => {
-    await open({ schedule: scheduleSettings({ autoStartTimes: ["07:30", "08:00"] }) }, "Schedule");
+    await open({ schedule: scheduleSettings({ autoStartTimes: ["07:30", "08:00"] }) }, "Start and stop");
 
     expect(optionsOf("Auto start time")).toEqual(["None", "07:30", "08:00"]);
   });
 
   it("should say auto start pauses after two weeks and what never does when it is shown", async () => {
-    await open({ schedule: scheduleSettings() }, "Schedule");
-    const panel = screen.getByRole("region", { name: "Schedule" });
+    await open({ schedule: scheduleSettings() }, "Start and stop");
+    const panel = screen.getByRole("region", { name: "Start and stop" });
 
     expect(panel.textContent).toContain("pauses after two weeks without you using your assistant, and resumes once you use it again");
     expect(panel.textContent).toContain("Never still stops your assistant at the evening stop");
@@ -408,7 +408,7 @@ describe("the Assistant's schedule", () => {
 
   it("should send both choices when the dialog is saved", async () => {
     const settings = scheduleSettings();
-    await open({ schedule: settings }, "Schedule");
+    await open({ schedule: settings }, "Start and stop");
 
     fireEvent.change(screen.getByLabelText("Auto start time"), { target: { value: "08:30" } });
     fireEvent.change(screen.getByLabelText("Shut down when idle after"), { target: { value: "never" } });
@@ -423,7 +423,7 @@ describe("the Assistant's schedule", () => {
   });
 
   it("should show what is stored when the person has chosen both", async () => {
-    await open({ schedule: scheduleSettings({ autoStart: "09:00", idleAfter: "4h" }) }, "Schedule");
+    await open({ schedule: scheduleSettings({ autoStart: "09:00", idleAfter: "4h" }) }, "Start and stop");
 
     expect((screen.getByLabelText("Auto start time") as HTMLSelectElement).value).toBe("09:00");
     expect((screen.getByLabelText("Shut down when idle after") as HTMLSelectElement).value).toBe("4h");
@@ -431,14 +431,14 @@ describe("the Assistant's schedule", () => {
 
   it("should say why beside the choices when the save is refused", async () => {
     const save = vi.fn<FormAction>(async () => ({ ok: false as const, error: "pick an auto start time from the list" }));
-    await open({ schedule: scheduleSettings({}, { save }) }, "Schedule");
+    await open({ schedule: scheduleSettings({}, { save }) }, "Start and stop");
 
     fireEvent.change(screen.getByLabelText("Auto start time"), { target: { value: "08:00" } });
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
     });
 
-    expect(within(screen.getByRole("region", { name: "Schedule" })).getByRole("alert").textContent).toBe("pick an auto start time from the list");
+    expect(within(screen.getByRole("region", { name: "Start and stop" })).getByRole("alert").textContent).toBe("pick an auto start time from the list");
   });
 });
 

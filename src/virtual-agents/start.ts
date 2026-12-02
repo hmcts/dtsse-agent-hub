@@ -1,3 +1,5 @@
+import { clientPrisma } from "../store/client-namespace.ts";
+import type { Prisma } from "../store/generated/client.js";
 import type { Database, PrismaClient } from "../store/prisma.ts";
 import { AUTO_START_UNUSED_DAYS } from "./schedule.ts";
 import { announce } from "./stop.ts";
@@ -36,15 +38,36 @@ export async function startVirtualAgents(db: Database, ids: readonly string[], n
 }
 
 /**
+ * Whether the person in `ownerColumn` has used their Assistant since `since`, as a condition: they have a conversation
+ * on a pod with activity since then, which only they make. A scheduled prompt's chat counts only for activity after its
+ * run sent its message, which is the person answering it; the run itself is not use, or a scheduled prompt would keep
+ * itself, and auto start, going for someone who has stopped using the Assistant. Opening a run's chat to read it is
+ * use, though, since a digest is mostly read rather than answered. A Run now is the person's own doing, so its chat
+ * counts as any other does.
+ */
+export function usedAssistantSince(ownerColumn: Prisma.Sql, since: Date): Prisma.Sql {
+  const { sql } = clientPrisma();
+  return sql`(EXISTS (
+    SELECT 1 FROM assistant_scheduled_run o WHERE o.owner_oid = ${ownerColumn} AND o.opened_at >= ${since}
+  ) OR EXISTS (
+    SELECT 1 FROM assistant_conversation c
+     WHERE c.owner_oid = ${ownerColumn} AND c.virtual_agent_id IS NOT NULL AND c.last_active_at >= ${since}
+       AND NOT EXISTS (
+         SELECT 1 FROM assistant_scheduled_run r
+          WHERE r.conversation_id = c.id AND NOT r.manual AND (r.sent_at IS NULL OR c.last_active_at <= r.sent_at)
+       )
+  ))`;
+}
+
+/**
  * Starts the Assistant of everyone whose auto start is `time` and who has not been auto started on `day` (a UK date),
  * and records `day` for each so it happens once a day: an agent that idles out or is stopped afterwards stays stopped.
  * The day is recorded whether or not the agent needed starting, and whether or not the person is still using it, so
  * one the person stopped a minute into the window is not started again by the next sweep.
  *
  * The Assistant is the person's first virtual agent that is not being deleted, as `findAssistant` has it. It is
- * started by `startVirtualAgents`, and only for a person who has used it within `AUTO_START_UNUSED_DAYS`: they have a
- * conversation on a pod with activity since then, which only they make. A pod's report or an earlier auto start is
- * not use, or auto start would keep itself alive. Returns the agents started.
+ * started by `startVirtualAgents`, and only for a person who has used it within `AUTO_START_UNUSED_DAYS`
+ * (`usedAssistantSince`). A pod's report or an earlier auto start is not use, or auto start would keep itself alive. Returns the agents started.
  */
 export async function autoStartAssistants(db: Database, time: string, day: string, now: Date): Promise<{ id: string; ownerOid: string }[]> {
   const due = await db.$queryRaw<{ owner_oid: string }[]>`
@@ -60,10 +83,7 @@ export async function autoStartAssistants(db: Database, time: string, day: strin
   const assistants = await db.$queryRaw<{ id: string }[]>`
     SELECT DISTINCT ON (owner_oid) id::text AS id FROM virtual_agent
      WHERE owner_oid = ANY(${due.map((row) => row.owner_oid)}) AND desired <> 'deleted'
-       AND EXISTS (
-         SELECT 1 FROM assistant_conversation c
-          WHERE c.owner_oid = virtual_agent.owner_oid AND c.virtual_agent_id IS NOT NULL AND c.last_active_at >= ${usedSince}
-       )
+       AND ${usedAssistantSince(clientPrisma().sql`virtual_agent.owner_oid`, usedSince)}
      ORDER BY owner_oid, created_at, id
   `;
   return await startVirtualAgents(

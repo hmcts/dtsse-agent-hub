@@ -162,6 +162,8 @@ model User {
   assistantExportDefault AssistantExportDefault?
   assistantModelChoice   AssistantModelChoice?
   assistantSchedule      AssistantSchedule?
+  assistantScheduledPrompts AssistantScheduledPrompt[]
+  assistantScheduledRuns    AssistantScheduledRun[]
   assistantDocmosisLibraries AssistantDocmosisLibrary[]
   conversationsSharedWithThem AssistantConversationShare[] @relation("shareRecipient")
   conversationsTheyShared     AssistantConversationShare[] @relation("shareOwner")
@@ -583,6 +585,7 @@ model AssistantConversation {
   documents        AssistantDocument[]
   feedbackRefinement FeedbackRefinement?
   feedbackScenarioGeneration FeedbackScenarioGeneration?
+  scheduledRuns AssistantScheduledRun[]
 
   @@index([ownerOid, lastActiveAt(sort: Desc)], map: "assistant_conversation_owner_active_idx")
   @@map("assistant_conversation")
@@ -956,6 +959,7 @@ model AssistantFolder {
 
   owner         User                    @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
   conversations AssistantConversation[]
+  scheduledPrompts AssistantScheduledPrompt[]
 
   @@index([ownerOid, name], map: "assistant_folder_owner_idx")
   @@map("assistant_folder")
@@ -1153,6 +1157,60 @@ model AssistantSchedule {
   owner User @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
 
   @@map("assistant_schedule")
+}
+
+/// A prompt a person's Assistant is sent in a new chat at `runTime` (UK) on each of `days`. See src/assistant/scheduled.ts.
+model AssistantScheduledPrompt {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid  String    @map("owner_oid")
+  name      String
+  body      String
+  /// One of src/assistant/products.ts.
+  product   String    @default("general")
+  folderId  String?   @map("folder_id") @db.Uuid
+  /// ISO weekdays, 1 (Monday) to 5 (Friday).
+  days      Int[]     @db.SmallInt
+  /// UK wall-clock HH:MM, one of the slots autoStartTimes offers.
+  runTime   String    @map("run_time")
+  pausedAt  DateTime? @map("paused_at") @db.Timestamptz(6)
+  /// The UK date of the last scheduled run the sweep acted on, so each prompt is acted on once a day.
+  lastRunOn DateTime? @map("last_run_on") @db.Date
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  owner  User                    @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
+  folder AssistantFolder?        @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  runs   AssistantScheduledRun[]
+
+  @@index([ownerOid, createdAt], map: "assistant_scheduled_prompt_owner_idx")
+  @@map("assistant_scheduled_prompt")
+}
+
+/// One run of a scheduled prompt, kept for 30 days.
+model AssistantScheduledRun {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// `null` once the prompt is deleted; the run is kept so its chat is still known not to be the owner's use.
+  promptId       String?   @map("prompt_id") @db.Uuid
+  ownerOid       String    @map("owner_oid")
+  /// Asked for with Run now rather than on schedule.
+  manual         Boolean   @default(false)
+  /// starting, sent, failed, missed or skipped.
+  status         String
+  detail         String?
+  conversationId String?   @map("conversation_id") @db.Uuid
+  /// When its message was sent; chat activity after it is the owner's own.
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(6)
+  /// When its owner first opened its chat, which counts as using the Assistant.
+  openedAt       DateTime? @map("opened_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  prompt       AssistantScheduledPrompt? @relation(fields: [promptId], references: [id], onDelete: SetNull)
+  owner        User                     @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
+  conversation AssistantConversation?   @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([promptId, createdAt(sort: Desc)], map: "assistant_scheduled_run_prompt_idx")
+  @@index([createdAt], map: "assistant_scheduled_run_created_idx")
+  @@map("assistant_scheduled_run")
 }
 
 model AssistantWelshJob {

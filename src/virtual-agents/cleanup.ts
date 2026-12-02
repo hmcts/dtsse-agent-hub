@@ -73,6 +73,12 @@ export function londonInstant(year: number, month: number, day: number, { hour, 
   return new Date(wall - londonOffsetMs(new Date(first)));
 }
 
+/** The UK date `now` falls on, with its ISO weekday: 1 for Monday to 7 for Sunday. */
+export function londonDay(now: Date): { year: number; month: number; day: number; weekday: number } {
+  const { year, month, day } = londonParts(now);
+  return { year, month, day, weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7 };
+}
+
 function isLondonWeekday(year: number, month: number, day: number): boolean {
   const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
   return weekday !== 0 && weekday !== 6;
