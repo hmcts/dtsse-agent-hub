@@ -8,7 +8,7 @@ const VISUAL_REGRESSION_SWEEP_INTERVAL_MS = 10 * 60_000;
 const VISUAL_REGRESSION_SWEEP_BATCH = 100;
 
 /** "vregswep". Distinct from every other sweep's lock and the migration's. */
-const VISUAL_REGRESSION_SWEEP_LOCK_KEY = 0x7672_6567_7377_6570n;
+const VISUAL_REGRESSION_SWEEP_LOCK_KEY = 0x76_72_65_67_73_77_65_70n;
 
 export interface VisualRegressionSweepOptions {
   batch?: number;
