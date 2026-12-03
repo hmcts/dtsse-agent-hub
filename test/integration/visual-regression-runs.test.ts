@@ -405,45 +405,48 @@ describe("sweepVisualRegression with runs", () => {
     await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
   });
 
-  it("should delete expired runs and their reports, and keep the current baseline", async () => {
+  it("should delete expired runs and their files, and keep the current baseline", async () => {
     // Arrange
     const baseline = await recordedBaseline(T0);
     const check = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
     await claimRuns(prisma, 10, T0);
-    await endRun(prisma, check.id, { status: "failed", reportPath: `runs/${check.id}/report` }, T0);
+    await endRun(prisma, check.id, { status: "failed", error: "the upload stopped part-way" }, T0);
     const deleted: string[] = [];
 
     // Act
     await sweepVisualRegression(prisma, {
       now: new Date(T0.getTime() + 31 * DAY_MS),
-      deleteReport: async (reportPath) => {
-        deleted.push(reportPath);
+      deleteRunFiles: async (prefix) => {
+        deleted.push(prefix);
       }
     });
 
     // Assert
-    expect(deleted).toEqual([`runs/${check.id}/report`]);
+    expect(deleted).toEqual([`verifications/${verificationId}/runs/${check.id}/`]);
     expect((await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id)).toEqual([baseline]);
   });
 
-  it("should keep an expired run whose report cannot be deleted", async () => {
+  it("should keep an expired run whose files cannot be deleted", async () => {
     // Arrange
-    const check = await recordedBaseline(T0).then(async () => {
-      const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
-      await claimRuns(prisma, 10, T0);
-      await endRun(prisma, run.id, { status: "passed", reportPath: `runs/${run.id}/report` }, T0);
-      return run.id;
-    });
+    await recordedBaseline(T0);
+    const check = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
+    await claimRuns(prisma, 10, T0);
+    await endRun(prisma, check.id, { status: "passed" }, T0);
 
     // Act
-    const work = sweepVisualRegression(prisma, { now: new Date(T0.getTime() + 31 * DAY_MS) });
+    const work = sweepVisualRegression(prisma, {
+      now: new Date(T0.getTime() + 31 * DAY_MS),
+      deleteRunFiles: async () => {
+        throw new Error("Blob Storage is unavailable");
+      }
+    });
 
     // Assert
-    await expect(work).rejects.toThrow(/nowhere to delete the report/);
-    expect((await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id)).toContain(check);
+    await expect(work).rejects.toThrow(/Blob Storage is unavailable/);
+    expect((await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id)).toContain(check.id);
   });
 
-  it("should delete an archived verification's reports before the verification", async () => {
+  it("should delete an archived verification's run files before the verification", async () => {
     // Arrange
     const baseline = await recordedBaseline(T0);
     await archiveVerification(prisma, ALICE.oid, verificationId, T0);
@@ -452,14 +455,14 @@ describe("sweepVisualRegression with runs", () => {
     // Act
     const count = await sweepVisualRegression(prisma, {
       now: new Date(T0.getTime() + 8 * DAY_MS),
-      deleteReport: async (reportPath) => {
-        deleted.push(reportPath);
+      deleteRunFiles: async (prefix) => {
+        deleted.push(prefix);
       }
     });
 
     // Assert
     expect(count).toBe(1);
-    expect(deleted).toEqual([`runs/${baseline}/report`]);
+    expect(deleted).toEqual([`verifications/${verificationId}/runs/${baseline}/`]);
     expect(await prisma.visualRegressionRun.count()).toBe(0);
   });
 });

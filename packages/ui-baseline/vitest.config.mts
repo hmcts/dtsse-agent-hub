@@ -8,8 +8,9 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**"],
-      // The command line, which only parses arguments and calls what the tests cover; and the files the tests read.
-      exclude: ["src/cli.ts", "src/compare/test-files/**", "src/**/*.test.ts", "src/**/*.test-helper.ts"],
+      // The command line, which only parses arguments and calls what the tests cover; the files the tests read; and
+      // the report's templates and the stylesheets and script it copies for the browser, which no test runs.
+      exclude: ["src/cli.ts", "src/compare/test-files/**", "src/report/views/**", "src/report/assets/**", "src/**/*.test.ts", "src/**/*.test-helper.ts"],
       reporter: ["lcov", "text"],
       reportsDirectory: "coverage",
       thresholds: {

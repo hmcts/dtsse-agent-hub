@@ -13,6 +13,9 @@
 !packages/scenario-runner/tsconfig.build.json
 !packages/scenario-runner/src/
 !packages/ui-baseline/package.json
+!packages/ui-baseline/src/
+!packages/visual-regression-runner/package.json
+!packages/visual-regression-runner/src/
 !tsconfig.json
 !tsconfig.cli.json
 !next.config.mjs
@@ -32,6 +35,8 @@ src/store/generated/
 public/feedback/widget.js
 **/*.test.ts
 **/*.test.tsx
+**/*.test-helper.ts
+packages/ui-baseline/src/compare/test-files/
 
 **/.env*
 **/*.pem

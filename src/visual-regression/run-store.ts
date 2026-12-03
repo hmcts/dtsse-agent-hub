@@ -422,3 +422,9 @@ export async function runSpec(db: Database, runId: string, sessionSecret: string
     baseline
   });
 }
+
+/** The baseline a check compares with, for its runner to download; null for a baseline run, or once it is gone. */
+export async function runBaseline(db: Database, runId: string): Promise<{ verificationId: string; baselineRunId: string } | null> {
+  const run = await db.visualRegressionRun.findUniqueOrThrow({ where: { id: runId }, select: { verificationId: true, baselineRunId: true } });
+  return run.baselineRunId === null ? null : { verificationId: run.verificationId, baselineRunId: run.baselineRunId };
+}

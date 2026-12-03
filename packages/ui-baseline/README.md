@@ -9,12 +9,21 @@ across. CaTH's and pip's adapters stayed behind, because they import CaTH's own 
 services, and a verification now describes its own pair. Baselines recorded here have no link to the ones in
 cath-service.
 
-The copy differs from the source in four ways:
+The copy differs from the source in five ways:
 
 - relative imports carry `.ts` instead of `.js`, as everywhere else in the hub;
 - `system-command.ts` sits in `src/`, so the review code imports it from `../system-command.ts`;
 - single-statement bodies have braces, which the hub's Biome rules require;
-- `tsconfig.json` leaves indexed access unchecked, as cath-service does.
+- `tsconfig.json` leaves indexed access unchecked, as cath-service does;
+- `runJourneySuite` runs a suite built in memory, which the runner builds from a verification's set-up, where
+  `runJourneys` imports one from a module.
+
+The report, `src/report/`, is not a copy. It is written for any verification, where CaTH's `report/make-report.mjs`
+describes CaTH against pip. Its look is CaTH's, taken at the same commit: `views/page.njk`, `views/report-page.njk`,
+`views/navigation.njk`, `assets/report.css` and `assets/navigation.*` come from cath-service's `report/` and `src/views/`,
+with CaTH's own navigation, defects page and files page left out. `writeReport` writes a baseline's report, which shows
+what the reference showed, or a check's, which compares the target with it. Everything it shows is copied inside the
+report, so the folder can be served or zipped on its own.
 
 | What | Where |
 | --- | --- |
@@ -23,6 +32,7 @@ The copy differs from the source in four ways:
 | Published files from blob storage | `src/files/` |
 | Journeys: the suite, running it, comparing two runs | `src/journey/` |
 | Reviewing findings with a model and investigating them against the source | `src/review/` |
+| The HTML report of a baseline or a check, in GOV.UK Frontend | `src/report/` |
 | The exports | `src/index.ts` |
 
 `yarn test:coverage` runs its tests, and `yarn typecheck` checks it. The root `yarn test` and `yarn typecheck` call

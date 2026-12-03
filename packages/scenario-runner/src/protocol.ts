@@ -85,3 +85,7 @@ export type RunEvent =
 export function encodeEvent(event: RunEvent): string {
   return `${JSON.stringify(event)}\n`;
 }
+
+/** One recipe step and one browser action, for the visual regression runner, which plays the same steps. */
+export const recipeStepSchema = step;
+export const browserActionSchema = browserAction;
