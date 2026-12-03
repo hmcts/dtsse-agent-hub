@@ -22,7 +22,7 @@ Clean-up plays after the run, however it ended. A clean-up that fails is logged 
 ended.
 
 A baseline captures the reference service. A check captures the target service and compares it with the
-verification's current baseline. A check that finds a difference ends as `failed` with a summary and no error. A run
+verification's current baseline. A check that finds a difference ends as `differs` with a summary and no error. A run
 that cannot go on ends as `failed` with the error.
 
 Between phases the runner stops and ends as `cancelled` if:

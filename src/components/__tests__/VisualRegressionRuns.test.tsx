@@ -71,8 +71,9 @@ afterEach(() => {
 
 describe("runBadge", () => {
   it("should colour a run by how it is going or how it ended", () => {
-    expect(["passed", "failed", "timed-out", "interrupted", "queued", "running", "cancelled"].map(runBadge)).toEqual([
+    expect(["passed", "differs", "failed", "timed-out", "interrupted", "queued", "running", "cancelled"].map(runBadge)).toEqual([
       "passed",
+      "differs",
       "failed",
       "failed",
       "failed",
@@ -84,6 +85,29 @@ describe("runBadge", () => {
 });
 
 describe("the Runs tab", () => {
+  it("should say what each run status means, closed until asked for, above the runs", () => {
+    render(<RunsTab verificationId={V} runs={[]} hasSetup archived={false} actions={runActions()} />);
+
+    const summary = screen.getByText("What a run's status means");
+    const details = summary.closest("details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details.compareDocumentPosition(screen.getByText("No runs yet.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(summary);
+    const meanings = within(details);
+    expect(meanings.getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Queued",
+      "Running",
+      "Passed",
+      "Differences found",
+      "Failed",
+      "Cancelled",
+      "Timed out",
+      "Interrupted"
+    ]);
+    expect(meanings.getByText(/ran to the end and found pages, journeys or files that differ/)).toBeTruthy();
+    expect(meanings.getByText(/could not finish/)).toBeTruthy();
+  });
+
   function render_(runs: RunSummary[], actions = runActions(), hasSetup = true) {
     render(<RunsTab verificationId={V} runs={runs} hasSetup={hasSetup} archived={false} actions={actions} />);
     return actions;

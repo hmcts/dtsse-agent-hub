@@ -135,13 +135,13 @@ export const runProgressBody = z
   .transform((body) => ({ progress: { phase: body.phase, done: body.done, total: body.total }, logTail: body.log_tail }));
 
 /**
- * How the runner says a run ended: it passed or failed, it stopped because it was cancelled, or it stopped itself at its
- * time limit, leaving time to clean up. Being lost is for the orchestrator to say, since a runner that vanished says
+ * How the runner says a run ended: it passed, it was a check that found differences, it failed, it stopped because it was
+ * cancelled, or it stopped itself at its time limit, leaving time to clean up. Being lost is for the orchestrator to say, since a runner that vanished says
  * nothing.
  */
 export const runEndBody = z
   .strictObject({
-    status: z.enum(["passed", "failed", "cancelled", "timed-out"]),
+    status: z.enum(["passed", "differs", "failed", "cancelled", "timed-out"]),
     summary: z.record(z.string(), z.unknown()).optional(),
     error: z.string().max(MAX_RUN_ERROR).nullable().optional(),
     report_path: z.string().min(1).max(1024).nullable().optional(),
@@ -173,7 +173,7 @@ export const runUploadsBody = z
   })
   .transform((body) => ({ paths: body.paths }));
 
-/** How the orchestrator ends a run its runner could not end: the runner alone says a run passed or failed. */
+/** How the orchestrator ends a run its runner could not end: the runner alone says a run passed, differs or failed. */
 export const orchestratorRunEndBody = z.strictObject({
   status: z.enum(["interrupted", "timed-out", "cancelled"]),
   error: z.string().trim().min(1).max(MAX_RUN_ERROR)

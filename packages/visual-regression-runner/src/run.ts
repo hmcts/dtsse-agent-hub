@@ -241,7 +241,7 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
 
     const summary = { pages: compare?.pages?.totals ?? null, journeys: compare?.journeys?.totals ?? null, files: compare?.files?.totals ?? null };
     const found = compare !== null && differs(compare);
-    outcome = { status: found ? "failed" : "passed", summary, reportPath: "report/index.html" };
+    outcome = { status: found ? "differs" : "passed", summary, reportPath: "report/index.html" };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log.line(`stopped: ${message}`);

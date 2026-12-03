@@ -291,7 +291,7 @@ describe("runVerification reporting as it goes", () => {
     expect(outcome.logTail).toMatch(/clean-up failed: Remove nowhere: /);
   });
 
-  it("should fail a check that finds the target differs from its baseline, with no error", async () => {
+  it("should end a check that finds the target differs from its baseline as differs, with no error", async () => {
     // Arrange
     const fake = fakeHub(specFor(service.url, { kind: "check", files: [] }));
     const finding: Engine = {
@@ -313,7 +313,7 @@ describe("runVerification reporting as it goes", () => {
 
     // Assert
     expect(outcome).toMatchObject({
-      status: "failed",
+      status: "differs",
       error: null,
       summary: { pages: { differs: 1 }, journeys: null, files: null },
       reportPath: "report/index.html"

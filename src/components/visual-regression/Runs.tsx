@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Badge, DANGER, LINK, PRIMARY, SECONDARY, when } from "@/components/feedback/dev/look";
 import { call, SaveMessage } from "@/components/feedback/dev/parts";
 import { ScrollPane } from "@/components/Markup";
-import { durationText, RUN_KIND_LABELS, RUN_STATUS_LABELS } from "@/visual-regression/run";
+import { durationText, RUN_KIND_LABELS, RUN_STATUS_LABELS, RUN_STATUS_MEANINGS, RUN_STATUSES } from "@/visual-regression/run";
 import type { RunSummary, RunView } from "@/visual-regression/run-store";
 import { scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
@@ -117,6 +117,7 @@ export function RunsTab({
           <SaveMessage message={message} />
         </div>
       )}
+      <StatusMeanings />
       {runs.length === 0 ? (
         <p className="rounded-xl border border-dashed border-asst-line px-5 py-6 text-[15px]">No runs yet.</p>
       ) : (
@@ -186,6 +187,28 @@ export function RunsTab({
         </table>
       )}
     </section>
+  );
+}
+
+/**
+ * What each run status means, so a check that found differences is not read as a run that broke. Closed until asked
+ * for, since the team needs it while learning the statuses and not on every visit.
+ */
+function StatusMeanings() {
+  return (
+    <details>
+      <summary className="cursor-pointer text-[13px] font-semibold">What a run's status means</summary>
+      <dl className="mt-3 grid grid-cols-[max-content_1fr] items-baseline gap-x-4 gap-y-2 text-[13px]">
+        {RUN_STATUSES.map((status) => (
+          <div key={status} className="contents">
+            <dt>
+              <Badge status={runBadge(status)}>{RUN_STATUS_LABELS[status]}</Badge>
+            </dt>
+            <dd className="text-pretty text-asst-body">{RUN_STATUS_MEANINGS[status]}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   );
 }
 

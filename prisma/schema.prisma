@@ -1726,7 +1726,7 @@ model VisualRegressionRun {
   verificationId    String    @map("verification_id") @db.Uuid
   /// baseline or check.
   kind              String
-  /// queued, running, passed, failed, cancelled, timed-out or interrupted.
+  /// queued, running, passed, differs, failed, cancelled, timed-out or interrupted.
   status            String    @default("queued")
   startedByOid      String    @map("started_by_oid")
   referenceUrl      String    @map("reference_url")

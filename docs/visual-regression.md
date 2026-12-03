@@ -48,6 +48,21 @@ ran. The owner edits it as JSON, and keeps its secrets (passwords for its sign-i
 names and never their values. Rather than write the set-up by hand, the owner can ask their Assistant to draft it, with notes of their own: the Assistant reads both services' code, writes the set-up and saves it as the next version, for the owner to check and edit here (see Visual regression set-ups from a pod in [`agent-api.md`](agent-api.md)). A check is offered once there is a current baseline, the last baseline that passed, and
 compares with it. The owner, or whoever started a run, can cancel it while it is queued or running.
 
+A run ends in one of these statuses, which the Runs tab explains to the team (`RUN_STATUS_MEANINGS` in
+`src/visual-regression/run.ts`):
+
+| Status | Shown as | What it means |
+| --- | --- | --- |
+| `passed` | Passed | A baseline that captured the reference, which becomes the current baseline, or a check that found no differences |
+| `differs` | Differences found | A check that ran to the end and found differences. It has a summary and a report, and no error |
+| `failed` | Failed | The run could not finish: a service did not answer, a set-up step broke. Its error says why |
+| `cancelled` | Cancelled | Stopped by the owner or whoever started it |
+| `timed-out` | Timed out | It reached its time limit |
+| `interrupted` | Interrupted | The orchestrator ended it because the runner could not: its Job was lost, failed or never started |
+
+Keeping `differs` apart from `failed` matters because they call for different things: differences are for the team
+to judge in the report, and a failure is a run to fix and start again.
+
 A run's report is the engine's HTML, with inline scripts, so it is served on the viewer's host rather than the hub's, and
 read again against the run's team on every request.
 
