@@ -1,0 +1,22 @@
+{
+  // Run by Node, by the visual regression runner, with nothing from the Next app reachable: `nodenext` resolution and
+  // relative imports that carry `.ts`, which `tsconfig.build.json` rewrites for the emitted JavaScript. `dom` is for the
+  // functions Playwright runs in the page. Indexed access is unchecked because this is cath-service's engine as it is
+  // there, which is written without that check.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["node"],
+    "allowJs": false,
+    "noEmit": true,
+    "noUncheckedIndexedAccess": false,
+    "verbatimModuleSyntax": true,
+    "incremental": false,
+    "plugins": [],
+    "paths": {}
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}
