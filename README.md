@@ -293,7 +293,10 @@ route except `own-licence` and `own-licence-…`, which are on their own Claude 
 ### Prototype feedback locally
 
 Prototype feedback is off unless `FEEDBACK_ENABLED=true` and both the viewer and Blob Storage are configured. `yarn
-deps:up` starts Azurite on 10000 beside Postgres, and the hub makes its container and opens its CORS on first use. The
+deps:up` starts Azurite on 10000 beside Postgres, and the hub makes its container and opens its CORS on first use. If
+another project's Azurite already holds 10000, the hub's does not start and the hub uses that one, and an Azurite that
+checks API versions refuses the storage SDK's, which shows as a `500` from any route that writes to storage; stop it
+before `yarn deps:up`. The
 viewer needs a host of its own on the same site as the hub's, or the browser will not keep the frame's cookie, so
 serve the hub on `hub.localhost` and the viewer on `viewer.hub.localhost`, which browsers resolve to this machine.
 `localhost` beside `127.0.0.1` is two sites, and every framed page answers that the review has timed out. Outside
@@ -325,8 +328,9 @@ assistant that never starts, but the feedback pages do not. A second reviewer is
 
 ### The visual regression tool locally
 
-The visual regression tool is part of the Assistant and needs nothing more: its verifications are rows in Postgres, and
-no check runs yet. The sidebar's plus offers it, and it is at `/assistant/visual-regression`. See
+The visual regression tool is part of the Assistant: its verifications, set-ups and runs are rows in Postgres. A run
+stays queued until an orchestrator with `VISUAL_REGRESSION_RUNNER_IMAGE` claims it, and its report needs the storage
+and viewer host above. The sidebar's plus offers it, and it is at `/assistant/visual-regression`. See
 [`docs/visual-regression.md`](docs/visual-regression.md).
 
 ### The deployed secrets are opt-in
