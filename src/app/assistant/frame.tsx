@@ -9,6 +9,7 @@ import { archiveFeedbackProject, getFeedbackTeam, pinFeedbackProject, setFeedbac
 import { createFolder, moveConversationToFolder } from "@/app/_actions/folders";
 import { deleteTemplate, saveTemplate } from "@/app/_actions/templates";
 import { pasteLoginCode, reconnectSignIn, restartVirtualAgent, saveVirtualAgentPod } from "@/app/_actions/virtual-agents";
+import { archiveVisualRegressionVerification, pinVisualRegressionVerification } from "@/app/_actions/visual-regression";
 import { SHARING_SETTINGS } from "@/app/assistant/sharing";
 import { connectionsData } from "@/assistant/connections";
 import { savedCredentialsData } from "@/assistant/saved-credentials";
@@ -31,7 +32,9 @@ const ROW_ACTIONS: ConversationActions = {
   setFeedbackMembers,
   renameForm: renameBulkScanSpec,
   pinForm: pinBulkScanSpec,
-  removeForm: removeBulkScanSpec
+  removeForm: removeBulkScanSpec,
+  pinVerification: pinVisualRegressionVerification,
+  archiveVerification: archiveVisualRegressionVerification
 };
 
 /** What every Assistant page's shell is drawn from, read once per request: the sidebar, the settings and the viewer's cookies. */

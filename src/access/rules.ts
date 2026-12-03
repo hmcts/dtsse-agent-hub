@@ -20,6 +20,8 @@ import type { ModelRoute } from "../viewer/identity.ts";
  *   `feedbackProjectAccess` reads the member rows, and only the owner changes the project. `feedbackLinkAccess` is the
  *   one rule where holding something, rather than being named, lets a signed-in person in, and what it lets them do is
  *   held to that link: comment on its prototype and see their own recordings.
+ * - **A visual regression verification is its owner's and its team's**, and nobody else's: there is no link to it.
+ *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`).
  *
  * A direct message is between one owner's sessions, or is an agent's reply to a person (`canReadMessage`,
  * `replyRoute`). A launch token acts as its owner only for its own virtual agent and the agents its sessions
@@ -634,6 +636,25 @@ export function feedbackProjectAccess(viewerOid: string, project: { ownerOid: st
 
 /** Whether the viewer may rename a project, change its settings, links or team, or archive it: its owner alone. */
 export function canChangeFeedbackProject(access: FeedbackProjectAccess): boolean {
+  return access === "owner";
+}
+
+export type VisualRegressionAccess = "owner" | "member" | "none";
+
+/**
+ * What the viewer is to a visual regression verification: its owner, a member of its team, or nobody. The team sees it
+ * and its runs; only the owner changes it (`canChangeVisualRegression`). `memberOids` are its member rows, which are
+ * the whole of the team.
+ */
+export function visualRegressionAccess(viewerOid: string, verification: { ownerOid: string }, memberOids: readonly string[]): VisualRegressionAccess {
+  if (isOwner(viewerOid, verification)) {
+    return "owner";
+  }
+  return memberOids.includes(viewerOid) ? "member" : "none";
+}
+
+/** Whether the viewer may rename a verification, change its settings or team, or archive it: its owner alone. */
+export function canChangeVisualRegression(access: VisualRegressionAccess): boolean {
   return access === "owner";
 }
 

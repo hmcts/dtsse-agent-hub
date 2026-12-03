@@ -6,6 +6,7 @@ import { isUuid } from "../agents/ids.ts";
 import { notify } from "../realtime/notify.ts";
 import type { Database, PrismaClient } from "../store/prisma.ts";
 import { byCodePoint } from "../topics/slug.ts";
+import { checkedTeam } from "../users/store.ts";
 import { FEEDBACK_RATE_LIMITED, MAX_LINKS_PER_PROJECT } from "./limits.ts";
 import type { MentionablePerson } from "./mentions.ts";
 import type { CreateFeedbackProjectInput, FeedbackLinkInput, FeedbackSettingsInput } from "./schemas.ts";
@@ -229,19 +230,6 @@ async function announce(db: Database, projectId: string, linkId: string | null =
   await notify(db, { type: "feedback", project_id: projectId, link_id: linkId });
 }
 
-/** Refuses a team that names someone the hub has never seen, or the owner. */
-async function checkedMembers(db: Database, ownerOid: string, memberOids: readonly string[]): Promise<string[]> {
-  const wanted = [...new Set(memberOids)];
-  if (wanted.includes(ownerOid)) {
-    throw new HttpError(400, "the project's owner is on its team already");
-  }
-  const known = await db.user.count({ where: { oid: { in: wanted } } });
-  if (known !== wanted.length) {
-    throw new HttpError(400, "someone named has not used the hub yet, so cannot be added");
-  }
-  return wanted;
-}
-
 function linkData(input: FeedbackLinkInput) {
   return {
     label: input.label,
@@ -277,7 +265,7 @@ export async function createProject(
   if (new Set(input.links.map((link) => link.label)).size !== input.links.length) {
     throw new HttpError(409, LABEL_TAKEN);
   }
-  const memberOids = await checkedMembers(prisma, ownerOid, input.memberOids);
+  const memberOids = await checkedTeam(prisma, ownerOid, input.memberOids, "project");
   const id = randomUUID();
   await prisma.$transaction(async (tx) => {
     await tx.feedbackProject.create({
@@ -470,7 +458,7 @@ export async function setMembers(
   now: Date = new Date()
 ): Promise<FeedbackPerson[]> {
   const { project } = await ownedProject(prisma, viewerOid, projectId);
-  const wanted = await checkedMembers(prisma, project.ownerOid, memberOids);
+  const wanted = await checkedTeam(prisma, project.ownerOid, memberOids, "project");
   await prisma.$transaction(async (tx) => {
     await tx.feedbackMember.deleteMany({ where: { projectId, memberOid: { notIn: wanted } } });
     await tx.feedbackMember.createMany({

@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { parse } from "../agent-api/http.ts";
+import { DEFAULT_RETENTION_DAYS } from "./limits.ts";
+import { createVerificationBody, verificationMembersBody, verificationSettingsBody } from "./schemas.ts";
+
+const PIP = "https://pip-frontend.test.platform.hmcts.net";
+const CATH = "https://cath.aat.platform.hmcts.net";
+const SERVICES = { reference_url: PIP, target_url: CATH };
+const SETTINGS = { name: "Release 4", ...SERVICES, scope: "all", scope_value: null, retention_days: 30 };
+
+describe("createVerificationBody", () => {
+  it("should default to everything, no team and the default retention", () => {
+    expect(parse(createVerificationBody, { name: "  CaTH release 4 ", ...SERVICES })).toEqual({
+      name: "CaTH release 4",
+      referenceUrl: PIP,
+      targetUrl: CATH,
+      scope: "all",
+      scopeValue: null,
+      memberOids: [],
+      retentionDays: DEFAULT_RETENTION_DAYS
+    });
+  });
+
+  it("should keep both addresses, a narrowed scope, a team and a retention", () => {
+    expect(
+      parse(createVerificationBody, {
+        name: "PR 812",
+        reference_url: ` ${PIP} `,
+        target_url: " https://cath-pr-812.preview.platform.hmcts.net ",
+        scope: "list-type",
+        scope_value: " CIVIL_DAILY_CAUSE_LIST ",
+        member_oids: ["oid-b"],
+        retention_days: 7
+      })
+    ).toEqual({
+      name: "PR 812",
+      referenceUrl: PIP,
+      targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
+      scope: "list-type",
+      scopeValue: "CIVIL_DAILY_CAUSE_LIST",
+      memberOids: ["oid-b"],
+      retentionDays: 7
+    });
+  });
+
+  it.each([
+    ["reference_url", { target_url: CATH }],
+    ["target_url", { reference_url: PIP }]
+  ])("should refuse a verification without its %s", (field, services) => {
+    expect(() => parse(createVerificationBody, { name: "n", ...services })).toThrow(new RegExp(`^${field}: `));
+  });
+
+  it.each([
+    ["is blank", "   "],
+    ["is not https", "http://cath.example.com"],
+    ["carries a password", "https://a:b@cath.example.com"]
+  ])("should refuse an address that %s", (_, address) => {
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, target_url: address })).toThrow("target_url: must be an https address");
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, reference_url: address })).toThrow("reference_url: must be an https address");
+  });
+
+  it("should refuse a narrowed scope with nothing named, or named in a shape a check refuses", () => {
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, scope: "ticket" })).toThrow("scope_value: must name what to check");
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, scope: "ticket", scope_value: "VIBE-743" })).toThrow(
+      /^scope_value: Ticket is not in the shape a check takes/
+    );
+  });
+
+  it("should refuse a value for a scope of everything", () => {
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, scope: "all", scope_value: "743" })).toThrow(
+      "scope_value: must be empty when everything is checked"
+    );
+  });
+
+  it("should refuse a blank name, an unknown field and a retention out of range", () => {
+    expect(() => parse(createVerificationBody, { name: "  ", ...SERVICES })).toThrow(/^name: /);
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, comparison: "pip-cath" })).toThrow();
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, retention_days: 366 })).toThrow(/^retention_days: /);
+  });
+});
+
+describe("verificationSettingsBody", () => {
+  it("should take the whole of the settings at once, both addresses included", () => {
+    expect(
+      parse(verificationSettingsBody, {
+        ...SETTINGS,
+        target_url: "https://cath-pr-812.preview.platform.hmcts.net",
+        scope: "journey",
+        scope_value: "subscription-basket"
+      })
+    ).toEqual({
+      name: "Release 4",
+      referenceUrl: PIP,
+      targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
+      scope: "journey",
+      scopeValue: "subscription-basket",
+      retentionDays: 30
+    });
+  });
+
+  it("should refuse settings with a part missing", () => {
+    const { reference_url: _, ...partial } = SETTINGS;
+    expect(() => parse(verificationSettingsBody, partial)).toThrow(/^reference_url: /);
+  });
+});
+
+describe("verificationMembersBody", () => {
+  it("should take the team's oids", () => {
+    expect(parse(verificationMembersBody, { member_oids: ["oid-b", "oid-c"] })).toEqual({ memberOids: ["oid-b", "oid-c"] });
+  });
+});

@@ -9,10 +9,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * The chats, and the feedback projects by name, matching `?q=`, for the Assistant sidebar's search. Always the
- * signed-in person's own chats and the projects they are on the team of: the search takes its owner from the session
- * cookie rather than from the request, so there is nobody else's to ask for. A query with no word worth searching
- * for answers with nothing.
+ * The chats, and the feedback projects, Bulk Scan forms and visual regression verifications by name, matching `?q=`,
+ * for the Assistant sidebar's search. Always the signed-in person's own chats and the projects and verifications they
+ * are on the team of: the search takes its owner from the session cookie rather than from the request, so there is
+ * nobody else's to ask for. A query with no word worth searching for answers with nothing.
  */
 export async function GET(request: NextRequest): Promise<Response> {
   const viewer = await uiViewer(request);

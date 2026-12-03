@@ -16,6 +16,8 @@ export function conversationActions(overrides: Partial<ConversationActions> = {}
     renameForm: ok(),
     pinForm: ok(),
     removeForm: ok(),
+    pinVerification: ok(),
+    archiveVerification: ok(),
     ...overrides
   };
 }

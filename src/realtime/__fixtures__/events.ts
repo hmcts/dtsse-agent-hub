@@ -49,7 +49,11 @@ const NOTIFIED_EVENT_SAMPLES: { [T in NotifiedEvent["type"]]: readonly Extract<N
     // A change to the project itself rather than through one of its links.
     { type: "feedback", project_id: "fp-a", link_id: null }
   ],
-  feedback_mention: [{ type: "feedback_mention", person_oids: ["oid-a", "oid-b"] }]
+  feedback_mention: [{ type: "feedback_mention", person_oids: ["oid-a", "oid-b"] }],
+  visual_regression: [
+    { type: "visual_regression", verification_id: "vr-a", removed_oids: [] },
+    { type: "visual_regression", verification_id: "vr-a", removed_oids: ["oid-b"] }
+  ]
 };
 
 /** Every type that crosses pods, in the order the samples are written. */

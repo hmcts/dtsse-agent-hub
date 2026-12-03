@@ -18,6 +18,7 @@ import { type LoginView, loginViews } from "../virtual-agents/logins.ts";
 import type { StopReason } from "../virtual-agents/stop.ts";
 import type { VirtualAgentRow } from "../virtual-agents/store.ts";
 import { neededCredentials, optionalCredentials } from "../virtual-agents/views.ts";
+import { hasVerifications, type NavVerificationRow, navVerifications, searchVerifications } from "../visual-regression/store.ts";
 import { type Artefact, DOCUMENT_SELECT, OLDEST_FIRST, toDocument } from "./artefact-store.ts";
 import { CONFLUENCE_SELECT, type ConfluenceExportView, confluenceExportView } from "./confluence.ts";
 import type { ConversationRow, ProductChange, SessionState, StopMark } from "./conversation-row.ts";
@@ -111,8 +112,8 @@ export function podSessionOf(agentStatus: AgentStatus, sessionState: SessionStat
  */
 export type ConversationMark = { where: "computer"; session: LocalSession } | { where: "assistant"; session: PodSession } | null;
 
-/** The kinds of item the sidebar lists: a chat on the person's computer, one on their pod, a feedback project and a Bulk Scan form. */
-export type SidebarKind = "local" | "cloud" | "feedback" | "form";
+/** The kinds of item the sidebar lists: a chat on the person's computer, one on their pod, a feedback project, a Bulk Scan form and a visual regression verification. */
+export type SidebarKind = "local" | "cloud" | "feedback" | "form" | "verification";
 
 /**
  * Whether every row carries the icon of its kind. Only when the person's list holds more than one kind: an icon
@@ -123,17 +124,23 @@ export function showsMarks(kinds: ReadonlySet<SidebarKind>): boolean {
   return kinds.size > 1;
 }
 
-/** `feedback` and `forms` given, whether the person has any of each, from rows the caller has read already. */
-async function listMarked(db: Database, ownerOid: string, known: { feedback?: Promise<boolean>; forms?: Promise<boolean> } = {}): Promise<boolean> {
-  const [{ local, pod, form }, hasFeedback] = await Promise.all([
+/** `feedback`, `forms` and `verifications` given, whether the person has any of each, from rows the caller has read already. */
+async function listMarked(
+  db: Database,
+  ownerOid: string,
+  known: { feedback?: Promise<boolean>; forms?: Promise<boolean>; verifications?: Promise<boolean> } = {}
+): Promise<boolean> {
+  const [{ local, pod, form }, hasFeedback, hasVerification] = await Promise.all([
     (known.forms ?? Promise.resolve(false)).then((has) => sidebarKinds(db, ownerOid, has)),
-    known.feedback ?? (feedbackEnabled() ? hasFeedbackProjects(db, ownerOid) : false)
+    known.feedback ?? (feedbackEnabled() ? hasFeedbackProjects(db, ownerOid) : false),
+    known.verifications ?? hasVerifications(db, ownerOid)
   ]);
   const kinds: [SidebarKind, boolean][] = [
     ["local", local],
     ["cloud", pod],
     ["feedback", hasFeedback],
-    ["form", form]
+    ["form", form],
+    ["verification", hasVerification]
   ];
   return showsMarks(new Set(kinds.flatMap(([kind, has]) => (has ? [kind] : []))));
 }
@@ -184,7 +191,20 @@ export interface FormLink {
   signedOff: boolean;
 }
 
-export type SidebarItem = ConversationLink | FeedbackProjectLink | FormLink;
+/** A visual regression verification the viewer owns or is on the team of, as a sidebar row. */
+export interface VerificationLink {
+  kind: "verification";
+  id: string;
+  title: string;
+  lastActiveAt: string;
+  /** When the viewer pinned it, for them alone. */
+  pinnedAt: string | null;
+  /** Whether the row carries the verification icon; see `showsMarks`. */
+  marked: boolean;
+  archivable: boolean;
+}
+
+export type SidebarItem = ConversationLink | FeedbackProjectLink | FormLink | VerificationLink;
 
 export const UNTITLED = "New chat";
 
@@ -281,6 +301,18 @@ function projectLink(row: NavProjectRow, marked: boolean): FeedbackProjectLink {
   };
 }
 
+function verificationLink(row: NavVerificationRow, marked: boolean): VerificationLink {
+  return {
+    kind: "verification",
+    id: row.id,
+    title: row.name,
+    lastActiveAt: row.lastActiveAt.toISOString(),
+    pinnedAt: row.pinnedAt?.toISOString() ?? null,
+    marked,
+    archivable: row.archivable
+  };
+}
+
 function formLink(row: SpecRow, marked: boolean): FormLink {
   return {
     kind: "form",
@@ -300,18 +332,31 @@ export async function conversationLinks(db: Database, ownerOid: string, virtualA
   return rows.map((row) => listLink(row, marked));
 }
 
-/** The sidebar: the viewer's chats, their Bulk Scan forms and, while prototype feedback is on, their feedback projects, in one list. */
+/**
+ * The sidebar: the viewer's chats, their Bulk Scan forms and, while each is on, their feedback projects and visual
+ * regression verifications, in one list.
+ */
 export async function sidebarGroups(db: Database, ownerOid: string, now: Date = new Date()): Promise<{ label: SidebarGroup; items: SidebarItem[] }[]> {
   const read = feedbackEnabled() ? navProjects(db, ownerOid) : Promise.resolve([]);
   const readForms = sidebarSpecs(db, ownerOid);
-  const [{ pinned, recent }, projects, forms, marked] = await Promise.all([
+  const readVerifications = navVerifications(db, ownerOid);
+  const [{ pinned, recent }, projects, forms, verifications, marked] = await Promise.all([
     sidebarConversations(db, ownerOid),
     read,
     readForms,
-    listMarked(db, ownerOid, { feedback: read.then((rows) => rows.length > 0), forms: readForms.then((rows) => rows.length > 0) })
+    readVerifications,
+    listMarked(db, ownerOid, {
+      feedback: read.then((rows) => rows.length > 0),
+      forms: readForms.then((rows) => rows.length > 0),
+      verifications: readVerifications.then((rows) => rows.length > 0)
+    })
   ]);
   const items: SidebarItem[] = [...pinned, ...recent].map((row) => listLink(row, marked));
-  items.push(...projects.map((row) => projectLink(row, marked)), ...forms.map((row) => formLink(row, marked)));
+  items.push(
+    ...projects.map((row) => projectLink(row, marked)),
+    ...forms.map((row) => formLink(row, marked)),
+    ...verifications.map((row) => verificationLink(row, marked))
+  );
   return groupForSidebar(
     items.sort(bySidebarOrder),
     (item) => new Date(item.lastActiveAt),
@@ -369,7 +414,10 @@ export type FeedbackProjectMatch = Pick<FeedbackProjectLink, "kind" | "id" | "ti
 /** A Bulk Scan form found by the sidebar's search, by its name. */
 export type FormMatch = Pick<FormLink, "kind" | "id" | "title" | "lastActiveAt" | "marked">;
 
-export type SidebarMatch = ConversationMatch | FeedbackProjectMatch | FormMatch;
+/** A visual regression verification found by the sidebar's search, by its name. */
+export type VerificationMatch = Pick<VerificationLink, "kind" | "id" | "title" | "lastActiveAt" | "marked">;
+
+export type SidebarMatch = ConversationMatch | FeedbackProjectMatch | FormMatch | VerificationMatch;
 
 function chatMatch(row: ConversationMatchRow, marked: boolean): ConversationMatch {
   return { ...toLink(row, marked), snippet: snippetOf(row.excerpt) };
@@ -384,19 +432,21 @@ export async function conversationMatches(db: Database, ownerOid: string, query:
   return rows.map((row) => chatMatch(row, marked));
 }
 
-/** The sidebar's search: the chats `conversationMatches` finds, and the feedback projects and forms the sidebar lists whose name matches. */
+/** The sidebar's search: the chats `conversationMatches` finds, and the feedback projects, forms and verifications the sidebar lists whose name matches. */
 export async function sidebarMatches(db: Database, ownerOid: string, query: string): Promise<SidebarMatch[]> {
   const terms = searchTerms(query);
-  const [rows, projects, forms, marked] = await Promise.all([
+  const [rows, projects, forms, verifications, marked] = await Promise.all([
     searchConversations(db, ownerOid, query),
     feedbackEnabled() ? searchProjects(db, ownerOid, terms, SEARCH_LIMIT) : [],
     searchSpecs(db, ownerOid, terms, SEARCH_LIMIT),
+    searchVerifications(db, ownerOid, terms, SEARCH_LIMIT),
     listMarked(db, ownerOid)
   ]);
   const merged = mergeMatches<SidebarMatch>(
     rows.map((row) => chatMatch(row, marked)),
     projects.map(({ id, name, lastActiveAt }) => ({ kind: "feedback", id, title: name, lastActiveAt: lastActiveAt.toISOString(), marked })),
-    forms.map(({ id, name, savedAt }) => ({ kind: "form", id, title: name, lastActiveAt: savedAt.toISOString(), marked }))
+    forms.map(({ id, name, savedAt }) => ({ kind: "form", id, title: name, lastActiveAt: savedAt.toISOString(), marked })),
+    verifications.map(({ id, name, lastActiveAt }) => ({ kind: "verification", id, title: name, lastActiveAt: lastActiveAt.toISOString(), marked }))
   );
   return merged.slice(0, SEARCH_LIMIT);
 }

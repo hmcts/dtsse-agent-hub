@@ -73,3 +73,15 @@ export async function feedbackTeam(db: Database, projectId: string): Promise<{ o
   const project = await db.feedbackProject.findUnique({ where: { id: projectId }, select: { ownerOid: true } });
   return project === null ? undefined : { ownerOid: project.ownerOid, memberOids: await feedbackMemberOids(db, projectId) };
 }
+
+/** A visual regression verification's member rows, for `visualRegressionAccess`. */
+export async function visualRegressionMemberOids(db: Database, verificationId: string): Promise<string[]> {
+  const rows = await db.visualRegressionMember.findMany({ where: { verificationId }, select: { memberOid: true }, orderBy: { memberOid: "asc" } });
+  return rows.map((row) => row.memberOid);
+}
+
+/** A verification's owner and team, for a rule asked of a verification named only by its id; `undefined` for none. */
+export async function visualRegressionTeam(db: Database, verificationId: string): Promise<{ ownerOid: string; memberOids: string[] } | undefined> {
+  const verification = await db.visualRegressionVerification.findUnique({ where: { id: verificationId }, select: { ownerOid: true } });
+  return verification === null ? undefined : { ownerOid: verification.ownerOid, memberOids: await visualRegressionMemberOids(db, verificationId) };
+}

@@ -148,3 +148,13 @@ export function FormIcon() {
     </Icon>
   );
 }
+
+/** Two pages side by side with a tick between them: one service checked against another, which is what a visual regression verification does. */
+export function VerificationIcon() {
+  return (
+    <Icon>
+      <path d="M3.5 4.5h5v11h-5zM11.5 4.5h5v11h-5z" />
+      <path d="M8.5 10l1.5 1.5 3-3" />
+    </Icon>
+  );
+}

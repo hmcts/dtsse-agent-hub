@@ -54,6 +54,7 @@ export default defineConfig({
         "src/viewer/current.ts",
         "src/web/data.ts",
         "src/web/feedback-data.ts",
+        "src/web/visual-regression-data.ts",
         "src/transcripts/store.ts",
         "src/transcripts/sweep.ts",
         "src/transcripts/views.ts",
@@ -106,7 +107,9 @@ export default defineConfig({
         "src/feedback/scenario-store.ts",
         "src/feedback/scenario-run-store.ts",
         "src/feedback/reviewer-run-store.ts",
-        "src/feedback/sweep.ts"
+        "src/feedback/sweep.ts",
+        "src/visual-regression/store.ts",
+        "src/visual-regression/sweep.ts"
       ],
       reporter: ["lcov", "text"],
       reportsDirectory: "coverage",

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionsData } from "@/assistant/connections";
 import type { SidebarGroup } from "@/assistant/grouping";
 import { unreadLabel } from "@/assistant/grouping";
@@ -32,8 +32,10 @@ import type { AssistantSize } from "@/components/assistant/SizeSettings";
 import { ShortcutsDialog, useShellShortcuts } from "@/components/assistant/shortcuts";
 import type { AssistantTemplates } from "@/components/assistant/TemplateSettings";
 import { useResizableWidth } from "@/components/assistant/useResizableWidth";
+import { VerificationMenu } from "@/components/assistant/VerificationMenu";
 import { MENTIONS_PATH, type StartChatAction, WorkflowsMenu } from "@/components/assistant/WorkflowsMenu";
 import { TickIcon } from "@/components/sidebar/icons";
+import { VISUAL_REGRESSION_PATH } from "@/components/visual-regression/look";
 import type { FeedbackPerson } from "@/feedback/store";
 import type { ModelRoute } from "@/viewer/identity";
 import type { ActionResult } from "@/web/action";
@@ -50,6 +52,8 @@ export interface ConversationActions {
   renameForm: (input: { formId: unknown; name: unknown }) => Promise<ActionResult>;
   pinForm: (input: { formId: unknown; pinned: unknown }) => Promise<ActionResult>;
   removeForm: (input: { formId: unknown }) => Promise<ActionResult>;
+  pinVerification: (input: { verificationId: unknown; pinned: unknown }) => Promise<ActionResult>;
+  archiveVerification: (input: { verificationId: unknown }) => Promise<ActionResult>;
 }
 
 interface ShellContextValue {
@@ -394,6 +398,155 @@ export function AssistantShell({
                         active ? "" : "opacity-0"
                       }`;
                       const report = (result: ActionResult) => setFailed(result.ok ? null : { id: item.id, error: result.error });
+                      const rowMenu = (rowActions: ConversationActions): ReactNode => {
+                        if (item.kind === "feedback") {
+                          return (
+                            <FeedbackMenu
+                              title={item.title}
+                              pinned={item.pinnedAt !== null}
+                              links={item.links}
+                              archivable={item.archivable}
+                              projectId={item.id}
+                              loadTeam={rowActions.feedbackTeam}
+                              setMembers={rowActions.setFeedbackMembers}
+                              triggerClassName={triggerClassName}
+                              onOpen={() => setFailed(null)}
+                              onPin={async (pinned) => {
+                                report(await rowActions.pinFeedback({ projectId: item.id, pinned }));
+                              }}
+                              onArchive={async () => {
+                                const result = await rowActions.archiveFeedback({ projectId: item.id });
+                                report(result);
+                                // The open project's page would show it archived; its list is where its owner goes.
+                                if (result.ok && active) {
+                                  router.push("/assistant/feedback");
+                                }
+                              }}
+                            />
+                          );
+                        }
+                        if (item.kind === "verification") {
+                          return (
+                            <VerificationMenu
+                              title={item.title}
+                              pinned={item.pinnedAt !== null}
+                              archivable={item.archivable}
+                              verificationId={item.id}
+                              triggerClassName={triggerClassName}
+                              onOpen={() => setFailed(null)}
+                              onPin={async (pinned) => {
+                                report(await rowActions.pinVerification({ verificationId: item.id, pinned }));
+                              }}
+                              onArchive={async () => {
+                                const result = await rowActions.archiveVerification({ verificationId: item.id });
+                                report(result);
+                                // The open verification's page would show it archived; the tool's list is where its owner goes.
+                                if (result.ok && active) {
+                                  router.push(VISUAL_REGRESSION_PATH);
+                                }
+                              }}
+                            />
+                          );
+                        }
+                        if (item.kind === "form") {
+                          return (
+                            <ChatMenu
+                              title={item.title}
+                              noun="form"
+                              label={`Options for ${item.title}`}
+                              triggerClassName={triggerClassName}
+                              pinned={item.pinnedAt !== null}
+                              onOpen={() => setFailed(null)}
+                              onPin={async (pinned) => {
+                                const result = await rowActions.pinForm({ formId: item.id, pinned });
+                                report(result);
+                                if (result.ok) {
+                                  router.refresh();
+                                }
+                              }}
+                              onRename={async (name) => {
+                                const result = await rowActions.renameForm({ formId: item.id, name });
+                                report(result);
+                                if (result.ok) {
+                                  router.refresh();
+                                }
+                              }}
+                              onDelete={async () => {
+                                const result = await rowActions.removeForm({ formId: item.id });
+                                if (!result.ok) {
+                                  report(result);
+                                  return;
+                                }
+                                setFailed(null);
+                                // The form's own page has nothing left to show, so leave it for the list of forms.
+                                if (pathname === `/assistant/bulk-scan/${item.id}` || pathname.startsWith(`/assistant/bulk-scan/${item.id}/`)) {
+                                  router.push("/assistant/bulk-scan");
+                                } else {
+                                  router.refresh();
+                                }
+                              }}
+                            />
+                          );
+                        }
+                        return (
+                          <ChatMenu
+                            title={item.title}
+                            shareHref={`/assistant/${item.id}?share=1`}
+                            local={item.kind === "local"}
+                            forkHref={`/assistant/${item.id}?fork=1`}
+                            move={
+                              folders === undefined
+                                ? undefined
+                                : {
+                                    folders: folders.list,
+                                    current: item.folderId ?? null,
+                                    onCreate: async (name) => {
+                                      const refusal = await createAndMoveInto(folders.create, folders.move, item.id, name);
+                                      if (refusal === null) {
+                                        router.refresh();
+                                      }
+                                      return refusal;
+                                    },
+                                    onMove: async (folderId) => {
+                                      const result = await folders.move({ conversationId: item.id, folderId });
+                                      report(result);
+                                      // A refusal stays under the row; a refresh would redraw it away.
+                                      if (result.ok) {
+                                        router.refresh();
+                                      }
+                                    }
+                                  }
+                            }
+                            label={`Options for ${item.title}`}
+                            triggerClassName={triggerClassName}
+                            pinned={item.pinnedAt !== null}
+                            onOpen={() => setFailed(null)}
+                            onPin={async (pinned) => {
+                              report(await rowActions.pin({ conversationId: item.id, pinned }));
+                              router.refresh();
+                            }}
+                            onRename={async (title) => {
+                              report(await rowActions.rename({ conversationId: item.id, title }));
+                              router.refresh();
+                            }}
+                            onDelete={async () => {
+                              const result = await rowActions.remove({ conversationId: item.id });
+                              if (!result.ok) {
+                                report(result);
+                                return;
+                              }
+                              setFailed(null);
+                              // The open chat's page now has nothing to show, so it has to be left; deleting any
+                              // other only takes a row out of the list.
+                              if (active) {
+                                router.push("/assistant");
+                              } else {
+                                router.refresh();
+                              }
+                            }}
+                          />
+                        );
+                      };
                       return (
                         <li key={item.id} className="group relative">
                           <Link
@@ -411,126 +564,7 @@ export function AssistantShell({
                           </Link>
                           {actions === undefined ? null : (
                             // A sibling of the link, not a child: an anchor may not hold a button.
-                            <div className="absolute right-1 top-1 flex">
-                              {item.kind === "feedback" ? (
-                                <FeedbackMenu
-                                  title={item.title}
-                                  pinned={item.pinnedAt !== null}
-                                  links={item.links}
-                                  archivable={item.archivable}
-                                  projectId={item.id}
-                                  loadTeam={actions.feedbackTeam}
-                                  setMembers={actions.setFeedbackMembers}
-                                  triggerClassName={triggerClassName}
-                                  onOpen={() => setFailed(null)}
-                                  onPin={async (pinned) => {
-                                    report(await actions.pinFeedback({ projectId: item.id, pinned }));
-                                  }}
-                                  onArchive={async () => {
-                                    const result = await actions.archiveFeedback({ projectId: item.id });
-                                    report(result);
-                                    // The open project's page would show it archived; its list is where its owner goes.
-                                    if (result.ok && active) {
-                                      router.push("/assistant/feedback");
-                                    }
-                                  }}
-                                />
-                              ) : item.kind === "form" ? (
-                                <ChatMenu
-                                  title={item.title}
-                                  noun="form"
-                                  label={`Options for ${item.title}`}
-                                  triggerClassName={triggerClassName}
-                                  pinned={item.pinnedAt !== null}
-                                  onOpen={() => setFailed(null)}
-                                  onPin={async (pinned) => {
-                                    const result = await actions.pinForm({ formId: item.id, pinned });
-                                    report(result);
-                                    if (result.ok) {
-                                      router.refresh();
-                                    }
-                                  }}
-                                  onRename={async (name) => {
-                                    const result = await actions.renameForm({ formId: item.id, name });
-                                    report(result);
-                                    if (result.ok) {
-                                      router.refresh();
-                                    }
-                                  }}
-                                  onDelete={async () => {
-                                    const result = await actions.removeForm({ formId: item.id });
-                                    if (!result.ok) {
-                                      report(result);
-                                      return;
-                                    }
-                                    setFailed(null);
-                                    // The form's own page has nothing left to show, so leave it for the list of forms.
-                                    if (pathname === `/assistant/bulk-scan/${item.id}` || pathname.startsWith(`/assistant/bulk-scan/${item.id}/`)) {
-                                      router.push("/assistant/bulk-scan");
-                                    } else {
-                                      router.refresh();
-                                    }
-                                  }}
-                                />
-                              ) : (
-                                <ChatMenu
-                                  title={item.title}
-                                  shareHref={`/assistant/${item.id}?share=1`}
-                                  local={item.kind === "local"}
-                                  forkHref={`/assistant/${item.id}?fork=1`}
-                                  move={
-                                    folders === undefined
-                                      ? undefined
-                                      : {
-                                          folders: folders.list,
-                                          current: item.folderId ?? null,
-                                          onCreate: async (name) => {
-                                            const refusal = await createAndMoveInto(folders.create, folders.move, item.id, name);
-                                            if (refusal === null) {
-                                              router.refresh();
-                                            }
-                                            return refusal;
-                                          },
-                                          onMove: async (folderId) => {
-                                            const result = await folders.move({ conversationId: item.id, folderId });
-                                            report(result);
-                                            // A refusal stays under the row; a refresh would redraw it away.
-                                            if (result.ok) {
-                                              router.refresh();
-                                            }
-                                          }
-                                        }
-                                  }
-                                  label={`Options for ${item.title}`}
-                                  triggerClassName={triggerClassName}
-                                  pinned={item.pinnedAt !== null}
-                                  onOpen={() => setFailed(null)}
-                                  onPin={async (pinned) => {
-                                    report(await actions.pin({ conversationId: item.id, pinned }));
-                                    router.refresh();
-                                  }}
-                                  onRename={async (title) => {
-                                    report(await actions.rename({ conversationId: item.id, title }));
-                                    router.refresh();
-                                  }}
-                                  onDelete={async () => {
-                                    const result = await actions.remove({ conversationId: item.id });
-                                    if (!result.ok) {
-                                      report(result);
-                                      return;
-                                    }
-                                    setFailed(null);
-                                    // The open chat's page now has nothing to show, so it has to be left; deleting any
-                                    // other only takes a row out of the list.
-                                    if (active) {
-                                      router.push("/assistant");
-                                    } else {
-                                      router.refresh();
-                                    }
-                                  }}
-                                />
-                              )}
-                            </div>
+                            <div className="absolute right-1 top-1 flex">{rowMenu(actions)}</div>
                           )}
                           {failed?.id === item.id ? (
                             <p role="alert" className="px-2.5 pb-1 text-xs text-asst-error">

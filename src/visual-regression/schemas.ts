@@ -1,0 +1,95 @@
+import { z } from "zod";
+import { boundedArray } from "../agent-api/bounded-array.ts";
+import {
+  DEFAULT_RETENTION_DAYS,
+  MAX_MEMBERS,
+  MAX_RETENTION_DAYS,
+  MAX_SCOPE_VALUE,
+  MAX_SERVICE_URL,
+  MAX_VERIFICATION_NAME,
+  MIN_RETENTION_DAYS
+} from "./limits.ts";
+import { isServiceUrl, SCOPES, scopeValueProblem } from "./verification.ts";
+
+/**
+ * Request bodies of visual regression verifications, for `parse` from `src/agent-api/http.ts`. In snake_case like the
+ * rest of the API; each parses to the camelCase input its store function takes.
+ */
+
+const name = z.string().trim().min(1).max(MAX_VERIFICATION_NAME);
+const retentionDays = z.number().int().min(MIN_RETENTION_DAYS).max(MAX_RETENTION_DAYS);
+const oid = z.string().trim().min(1).max(64);
+
+/** A service's https address, with a host and no user name or password. */
+const serviceUrl = z.string().trim().max(MAX_SERVICE_URL).refine(isServiceUrl, "must be an https address");
+
+const scope = z.enum(SCOPES);
+const scopeValue = z.string().trim().max(MAX_SCOPE_VALUE);
+
+/** What a run checks: everything, with no value, or one ticket, list type, page or journey, named in the shape ui-baseline takes. */
+const scoped = <T extends { scope?: z.infer<typeof scope>; scope_value?: string | null }>(body: T, context: z.RefinementCtx): void => {
+  const chosen = body.scope ?? "all";
+  const value = body.scope_value?.trim() ?? "";
+  if (chosen === "all") {
+    if (value !== "") {
+      context.addIssue({ code: "custom", path: ["scope_value"], message: "must be empty when everything is checked" });
+    }
+    return;
+  }
+  const problem = value === "" ? "must name what to check" : scopeValueProblem(chosen, value);
+  if (problem !== null) {
+    context.addIssue({ code: "custom", path: ["scope_value"], message: problem });
+  }
+};
+
+function scopeOf(body: { scope?: z.infer<typeof scope>; scope_value?: string | null }) {
+  const chosen = body.scope ?? "all";
+  return { scope: chosen, scopeValue: chosen === "all" ? null : (body.scope_value?.trim() ?? null) };
+}
+
+const memberOids = boundedArray(oid, MAX_MEMBERS, { message: `at most ${MAX_MEMBERS} people` });
+
+export const createVerificationBody = z
+  .strictObject({
+    name,
+    reference_url: serviceUrl,
+    target_url: serviceUrl,
+    scope: scope.optional(),
+    scope_value: scopeValue.nullable().optional(),
+    member_oids: memberOids.optional(),
+    retention_days: retentionDays.optional()
+  })
+  .superRefine(scoped)
+  .transform((body) => ({
+    name: body.name,
+    referenceUrl: body.reference_url,
+    targetUrl: body.target_url,
+    ...scopeOf(body),
+    memberOids: body.member_oids ?? [],
+    retentionDays: body.retention_days ?? DEFAULT_RETENTION_DAYS
+  }));
+
+export type CreateVerificationInput = z.output<typeof createVerificationBody>;
+
+/** The whole of what the owner can change at once on the settings tab. */
+export const verificationSettingsBody = z
+  .strictObject({
+    name,
+    reference_url: serviceUrl,
+    target_url: serviceUrl,
+    scope,
+    scope_value: scopeValue.nullable(),
+    retention_days: retentionDays
+  })
+  .superRefine(scoped)
+  .transform((body) => ({
+    name: body.name,
+    referenceUrl: body.reference_url,
+    targetUrl: body.target_url,
+    ...scopeOf(body),
+    retentionDays: body.retention_days
+  }));
+
+export type VerificationSettingsInput = z.output<typeof verificationSettingsBody>;
+
+export const verificationMembersBody = z.strictObject({ member_oids: memberOids }).transform((body) => ({ memberOids: body.member_oids }));

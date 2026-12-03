@@ -6,7 +6,7 @@ import type { ProbeOutcome } from "@/feedback/probe";
 import type { FeedbackProjectView } from "@/feedback/store";
 import type { ActionResult } from "@/web/action";
 import { FIELD, isTargetUrl, LINK, PRIMARY, plural, reviewPath, SECONDARY } from "./look";
-import { CopyField, call, PeoplePicker, type PickedPerson, useOrigin } from "./parts";
+import { CopyField, call, PeoplePicker, type PickedPerson, RetentionField, useOrigin, WizardSteps } from "./parts";
 import { draftError, draftInput, draftIsEmpty, EMPTY_DRAFT, type GenerationDraft, ScenarioGenerationFields } from "./ScenarioGenerationFields";
 
 /**
@@ -239,30 +239,7 @@ export function FeedbackWizard({
 
   return (
     <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5">
-      <ol aria-label="Steps" className={`flex flex-wrap gap-x-4 gap-y-1 text-[13px] ${step === DONE ? "hidden" : ""}`}>
-        {STEPS.map((title, index) => (
-          <li
-            key={title}
-            aria-current={index === step ? "step" : undefined}
-            className={`flex items-center gap-1.5 ${index === step ? "font-semibold text-asst-text" : "text-asst-muted"}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${index < step ? "bg-asst-accent text-asst-ink" : "border border-asst-strong"}`}
-            >
-              {index < step ? "✓" : index + 1}
-            </span>
-            <span>
-              <span className="sr-only">{index < step ? "Done: " : index === step ? "Current step: " : ""}</span>
-              {title}
-            </span>
-          </li>
-        ))}
-      </ol>
-
-      <h2 id={`${ids}-title`} ref={heading} tabIndex={-1} className="text-[17px] font-semibold outline-hidden">
-        {step === DONE ? "Ready to share" : `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
-      </h2>
+      <WizardSteps steps={STEPS} step={step} titleId={`${ids}-title`} headingRef={heading} doneTitle="Ready to share" />
 
       {step === 0 ? (
         <form
@@ -353,19 +330,7 @@ export function FeedbackWizard({
               <span className="text-xs text-asst-faint">Passwords are always hidden. Tick this if reviewers may type real personal details.</span>
             </label>
           </div>
-          <div className="flex flex-col gap-1 text-[13px]">
-            <label htmlFor={`${ids}-retention`}>Keep comments and recordings for (days)</label>
-            <input
-              id={`${ids}-retention`}
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={365}
-              value={retention}
-              onChange={(event) => setRetention(event.target.value)}
-              className={`${FIELD} w-28`}
-            />
-          </div>
+          <RetentionField id={`${ids}-retention`} label="Keep comments and recordings for (days)" value={retention} min={1} max={365} onChange={setRetention} />
           <Problem error={error} />
           <div className="flex gap-2">
             {back}

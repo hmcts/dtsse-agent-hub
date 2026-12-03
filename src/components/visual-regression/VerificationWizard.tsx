@@ -1,0 +1,229 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
+import { FIELD, LINK, PRIMARY, plural, SECONDARY } from "@/components/feedback/dev/look";
+import { call, PeoplePicker, type PickedPerson, RetentionField, WizardSteps } from "@/components/feedback/dev/parts";
+import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
+import type { VerificationView } from "@/visual-regression/store";
+import { scopeText } from "@/visual-regression/verification";
+import type { ActionResult } from "@/web/action";
+import { type CheckDraft, CheckFields, checkInput, checkProblem, EMPTY_CHECK, nameProblem, retentionProblem } from "./CheckFields";
+import { VISUAL_REGRESSION_PATH, verificationPath } from "./look";
+
+/**
+ * Starting a visual regression verification in three steps, as a feedback project is set up: what it compares and
+ * checks, the people and settings, and a last look. Nothing is saved until Create, so going back and forth loses
+ * nothing, and a refusal there leaves every answer as it was.
+ */
+
+export interface VerificationWizardActions {
+  create: (input: unknown) => Promise<ActionResult<{ verification: VerificationView }>>;
+}
+
+const STEPS = ["Verification", "People and settings", "Check and create"] as const;
+
+/** The step after the last numbered one: the verification is made. */
+const DONE = STEPS.length;
+
+export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: VerificationWizardActions; viewerOid: string }>) {
+  const ids = useId();
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState("");
+  const [check, setCheck] = useState<CheckDraft>(EMPTY_CHECK);
+  const [people, setPeople] = useState<PickedPerson[]>([]);
+  const [retention, setRetention] = useState(String(DEFAULT_RETENTION_DAYS));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<VerificationView | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+
+  // Focus moves to the new step's heading, so a keyboard or screen reader user is told where they are now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: moving to a step is the trigger, so the effect keys on the step it does not read
+  useEffect(() => {
+    if (moved.current) {
+      heading.current?.focus();
+    }
+  }, [step]);
+
+  function go(next: number): void {
+    moved.current = true;
+    setError(null);
+    setStep(next);
+  }
+
+  function nextFromVerification(): void {
+    const problem = nameProblem(name) ?? checkProblem(check);
+    if (problem !== null) {
+      setError(problem);
+      return;
+    }
+    go(1);
+  }
+
+  function nextFromTeam(): void {
+    const problem = retentionProblem(retention);
+    if (problem !== null) {
+      setError(problem);
+      return;
+    }
+    go(2);
+  }
+
+  async function create(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    const result = await call(() =>
+      actions.create({
+        name: name.trim(),
+        ...checkInput(check),
+        member_oids: people.map((person) => person.oid),
+        retention_days: Number(retention)
+      })
+    );
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setCreated(result.verification);
+    go(DONE);
+  }
+
+  const back =
+    step > 0 && step < DONE ? (
+      <button type="button" className={SECONDARY} disabled={busy} onClick={() => go(step - 1)}>
+        Back
+      </button>
+    ) : null;
+
+  return (
+    <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5">
+      <WizardSteps steps={STEPS} step={step} titleId={`${ids}-title`} headingRef={heading} doneTitle="Verification started" />
+
+      {step === 0 ? (
+        <form
+          method="post"
+          noValidate
+          className="flex flex-col gap-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            nextFromVerification();
+          }}
+        >
+          <div className="flex flex-col gap-1 text-[13px]">
+            <label htmlFor={`${ids}-name`}>Verification name</label>
+            <p id={`${ids}-name-hint`} className="text-xs text-asst-faint">
+              What the team will know it by, such as the service and the release it is for.
+            </p>
+            <input
+              id={`${ids}-name`}
+              value={name}
+              maxLength={MAX_VERIFICATION_NAME + 20}
+              aria-describedby={`${ids}-name-hint`}
+              aria-invalid={error !== null && (name.trim() === "" || name.trim().length > MAX_VERIFICATION_NAME)}
+              onChange={(event) => setName(event.target.value)}
+              className={`${FIELD} max-w-md`}
+            />
+          </div>
+          <CheckFields draft={check} onChange={setCheck} />
+          <Problem error={error} />
+          <div className="flex gap-2">
+            {back}
+            <button type="submit" className={PRIMARY}>
+              Next
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {step === 1 ? (
+        <form
+          method="post"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            nextFromTeam();
+          }}
+        >
+          <p className="text-pretty text-[13px] text-asst-body">Optional. The team sees the verification and every run of it. You can change this later.</p>
+          <div className="max-w-md">
+            <PeoplePicker label="Team members" people={people} onChange={setPeople} exclude={[viewerOid]} />
+          </div>
+          <RetentionField
+            id={`${ids}-retention`}
+            label="Keep runs for (days)"
+            value={retention}
+            min={MIN_RETENTION_DAYS}
+            max={MAX_RETENTION_DAYS}
+            onChange={setRetention}
+          />
+          <Problem error={error} />
+          <div className="flex gap-2">
+            {back}
+            <button type="submit" className={PRIMARY}>
+              Next
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {step === 2 ? (
+        <div className="flex flex-col gap-4">
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
+            <dt className="text-asst-muted">Name</dt>
+            <dd>{name.trim()}</dd>
+            <dt className="text-asst-muted">Reference service</dt>
+            <dd className="break-all">{check.referenceUrl.trim()}</dd>
+            <dt className="text-asst-muted">New service</dt>
+            <dd className="break-all">{check.targetUrl.trim()}</dd>
+            <dt className="text-asst-muted">Checks</dt>
+            <dd>{scopeText(check.scope, check.scope === "all" ? null : check.scopeValue.trim())}</dd>
+            <dt className="text-asst-muted">Team</dt>
+            <dd>{people.length === 0 ? "Just you" : people.map((person) => person.name).join(", ")}</dd>
+            <dt className="text-asst-muted">Runs kept for</dt>
+            <dd>{plural(Number(retention), "day")}</dd>
+          </dl>
+          <Problem error={error} />
+          <div className="flex gap-2">
+            {back}
+            <button type="button" className={PRIMARY} disabled={busy} onClick={() => void create()}>
+              {busy ? "Creating…" : "Create verification"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {step === DONE && created !== null ? (
+        <div className="flex flex-col gap-4">
+          <output className="block text-[13px] text-asst-body">
+            {created.name} is set up. Runs are an upcoming feature and are not available yet: for now its page holds what it checks and who is on its team.
+          </output>
+          <div>
+            <Link href={verificationPath(created.id)} className={PRIMARY}>
+              Go to verification
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {step < DONE ? (
+        <p className="text-[13px]">
+          <Link href={VISUAL_REGRESSION_PATH} className={LINK}>
+            Cancel
+          </Link>
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function Problem({ error }: Readonly<{ error: string | null }>) {
+  return (
+    <p role="alert" className={`text-[13px] text-asst-error ${error === null ? "sr-only" : ""}`}>
+      {error ?? ""}
+    </p>
+  );
+}

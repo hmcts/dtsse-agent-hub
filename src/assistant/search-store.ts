@@ -9,7 +9,7 @@ import { SEARCH_LIMIT, SNIPPET_MAX_WORDS, SNIPPET_MIN_WORDS, searchTerms, visibl
  * The SQL condition that `column`, the name of a row, holds every one of `terms`, which are lower-case already: what the
  * sidebar's search asks of the name of a feedback project or a Bulk Scan form.
  */
-export function nameHasTerms(column: "p.name" | "s.name", terms: readonly string[]) {
+export function nameHasTerms(column: "p.name" | "s.name" | "v.name", terms: readonly string[]) {
   const { sql, raw } = clientPrisma();
   return sql`NOT EXISTS (SELECT 1 FROM unnest(${terms}::text[]) AS u(term) WHERE strpos(lower(${raw(column)}), u.term) = 0)`;
 }
