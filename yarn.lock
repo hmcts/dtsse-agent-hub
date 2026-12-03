@@ -1084,7 +1084,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@hmcts-cft/scenario-runner@workspace:packages/scenario-runner":
+"@hmcts-cft/scenario-runner@workspace:*, @hmcts-cft/scenario-runner@workspace:packages/scenario-runner":
   version: 0.0.0-use.local
   resolution: "@hmcts-cft/scenario-runner@workspace:packages/scenario-runner"
   dependencies:
@@ -1093,18 +1093,32 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@hmcts-cft/ui-baseline@workspace:packages/ui-baseline":
+"@hmcts-cft/ui-baseline@workspace:*, @hmcts-cft/ui-baseline@workspace:packages/ui-baseline":
   version: 0.0.0-use.local
   resolution: "@hmcts-cft/ui-baseline@workspace:packages/ui-baseline"
   dependencies:
     "@axe-core/playwright": "npm:4.14.0"
     "@azure/identity": "npm:4.14.1"
     "@azure/storage-blob": "npm:12.34.0"
+    "@types/nunjucks": "npm:3.2.6"
     "@types/supertest": "npm:7.2.1"
     exceljs: "npm:4.4.0"
+    govuk-frontend: "npm:6.2.0"
+    nunjucks: "npm:3.2.4"
     pdfjs-dist: "npm:6.5.438"
     playwright: "npm:1.64.1"
     supertest: "npm:7.2.2"
+  languageName: unknown
+  linkType: soft
+
+"@hmcts-cft/visual-regression-runner@workspace:packages/visual-regression-runner":
+  version: 0.0.0-use.local
+  resolution: "@hmcts-cft/visual-regression-runner@workspace:packages/visual-regression-runner"
+  dependencies:
+    "@hmcts-cft/scenario-runner": "workspace:*"
+    "@hmcts-cft/ui-baseline": "workspace:*"
+    playwright: "npm:1.64.1"
+    zod: "npm:4.6.7"
   languageName: unknown
   linkType: soft
 
@@ -3332,6 +3346,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/nunjucks@npm:3.2.6":
+  version: 3.2.6
+  resolution: "@types/nunjucks@npm:3.2.6"
+  checksum: 10c0/bc62c5c9305c0c63a49a55c3553393fdc84d123b4831668212380077ee6646c3ba52bc49e3c651257addf3a47d775707dcefeaf5e1b76cf7f680096939894142
+  languageName: node
+  linkType: hard
+
 "@types/pg-pool@npm:2.0.7":
   version: 2.0.7
   resolution: "@types/pg-pool@npm:2.0.7"
@@ -3800,6 +3821,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"a-sync-waterfall@npm:^1.0.0":
+  version: 1.0.1
+  resolution: "a-sync-waterfall@npm:1.0.1"
+  checksum: 10c0/1c7b258da2c77eb1447dcc683afb10ca3dc8880de990562ccbb7b282538aba01e910345ce9e8500c1458272c7866b85fcfa5ca8159e33550b011ab5c586ec5a4
+  languageName: node
+  linkType: hard
+
 "abbrev@npm:^5.0.0":
   version: 5.0.0
   resolution: "abbrev@npm:5.0.0"
@@ -4015,7 +4043,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"asap@npm:^2.0.0":
+"asap@npm:^2.0.0, asap@npm:^2.0.3":
   version: 2.0.6
   resolution: "asap@npm:2.0.6"
   checksum: 10c0/c6d5e39fe1f15e4b87677460bd66b66050cd14c772269cee6688824c1410a08ab20254bb6784f9afb75af9144a9f9a7692d49547f4d19d715aeb7c0318f3136d
@@ -4395,6 +4423,13 @@ __metadata:
   dependencies:
     delayed-stream: "npm:~1.0.0"
   checksum: 10c0/0dbb829577e1b1e839fa82b40c07ffaf7de8a09b935cadd355a73652ae70a88b4320db322f6634a4ad93424292fa80973ac6480986247f1734a1137debf271d5
+  languageName: node
+  linkType: hard
+
+"commander@npm:^5.1.0":
+  version: 5.1.0
+  resolution: "commander@npm:5.1.0"
+  checksum: 10c0/da9d71dbe4ce039faf1fe9eac3771dca8c11d66963341f62602f7b66e36d2a3f8883407af4f9a37b1db1a55c59c0c1325f186425764c2e963dc1d67aec2a4b6d
   languageName: node
   linkType: hard
 
@@ -5606,6 +5641,13 @@ __metadata:
   version: 1.2.0
   resolution: "gopd@npm:1.2.0"
   checksum: 10c0/50fff1e04ba2b7737c097358534eacadad1e68d24cccee3272e04e007bed008e68d2614f3987788428fd192a5ae3889d08fb2331417e4fc4a9ab366b2043cead
+  languageName: node
+  linkType: hard
+
+"govuk-frontend@npm:6.2.0":
+  version: 6.2.0
+  resolution: "govuk-frontend@npm:6.2.0"
+  checksum: 10c0/ab4a6b157b2785d14479bae4c78916dfe60ac9e00da7202b6c46b656078920a0b99627ec03e24482ab6a09962e200c477323e7229d75207c6ce24a3ac35dd30f
   languageName: node
   linkType: hard
 
@@ -6867,6 +6909,24 @@ __metadata:
   version: 3.0.0
   resolution: "normalize-path@npm:3.0.0"
   checksum: 10c0/e008c8142bcc335b5e38cf0d63cfd39d6cf2d97480af9abdbe9a439221fd4d749763bab492a8ee708ce7a194bb00c9da6d0a115018672310850489137b3da046
+  languageName: node
+  linkType: hard
+
+"nunjucks@npm:3.2.4":
+  version: 3.2.4
+  resolution: "nunjucks@npm:3.2.4"
+  dependencies:
+    a-sync-waterfall: "npm:^1.0.0"
+    asap: "npm:^2.0.3"
+    commander: "npm:^5.1.0"
+  peerDependencies:
+    chokidar: ^3.3.0
+  peerDependenciesMeta:
+    chokidar:
+      optional: true
+  bin:
+    nunjucks-precompile: bin/precompile
+  checksum: 10c0/7fe5197559b7c09972c79e2a86f9c093459b9075bc9b41134cd2bc599ae93567b53bd09d472a748edc736192d9ccd2998aa8c20cfcbe6a3fffd281f91897c888
   languageName: node
   linkType: hard
 

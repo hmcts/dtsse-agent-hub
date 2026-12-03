@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
 import { scenarioSecretBody } from "../feedback/scenario-secrets.ts";
+import { isRunFile } from "./blob.ts";
 import {
   DEFAULT_RETENTION_DAYS,
   MAX_MEMBERS,
@@ -134,12 +135,13 @@ export const runProgressBody = z
   .transform((body) => ({ progress: { phase: body.phase, done: body.done, total: body.total }, logTail: body.log_tail }));
 
 /**
- * How the runner says a run ended: it passed or failed, or it stopped because it was cancelled. Timing out and being
- * lost are for the orchestrator to say, since a runner that ran out of time or vanished says nothing.
+ * How the runner says a run ended: it passed or failed, it stopped because it was cancelled, or it stopped itself at its
+ * time limit, leaving time to clean up. Being lost is for the orchestrator to say, since a runner that vanished says
+ * nothing.
  */
 export const runEndBody = z
   .strictObject({
-    status: z.enum(["passed", "failed", "cancelled"]),
+    status: z.enum(["passed", "failed", "cancelled", "timed-out"]),
     summary: z.record(z.string(), z.unknown()).optional(),
     error: z.string().max(MAX_RUN_ERROR).nullable().optional(),
     report_path: z.string().min(1).max(1024).nullable().optional(),
@@ -157,3 +159,16 @@ export const runEndBody = z
   }));
 
 export type RunEndInput = z.output<typeof runEndBody>;
+
+/** Most files the runner asks to upload in one go. */
+export const MAX_UPLOADS_SIGNED = 500;
+
+/** Files the runner is about to upload, by their path in its run's folder. */
+export const runUploadsBody = z
+  .strictObject({
+    paths: boundedArray(z.string().min(1).max(1024).refine(isRunFile, "must be a path under report/ or capture/"), MAX_UPLOADS_SIGNED, {
+      min: 1,
+      message: `at most ${MAX_UPLOADS_SIGNED} paths`
+    })
+  })
+  .transform((body) => ({ paths: body.paths }));

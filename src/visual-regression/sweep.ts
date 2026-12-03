@@ -1,4 +1,5 @@
 import type { PrismaClient } from "../store/prisma.ts";
+import { runPrefix, visualRegressionBlobs } from "./blob.ts";
 import { ARCHIVED_VERIFICATION_DAYS } from "./limits.ts";
 
 /** Archiving is counted in days, so a sweep every 10 minutes is far more often than anything becomes due. */
@@ -10,42 +11,47 @@ const VISUAL_REGRESSION_SWEEP_BATCH = 100;
 /** "vregswep". Distinct from every other sweep's lock and the migration's. */
 const VISUAL_REGRESSION_SWEEP_LOCK_KEY = 0x76_72_65_67_73_77_65_70n;
 
-/** Deletes a run's report from wherever reports are kept; one already gone is not an error, because a sweep that fails part-way deletes it again. */
-export type ReportDeleter = (reportPath: string) => Promise<void>;
+/**
+ * Deletes everything in one run's folder: its report, a baseline's captures, and whatever a run that failed part-way
+ * uploaded. A folder already empty is not an error, because a sweep that fails part-way deletes it again.
+ */
+export type RunFilesDeleter = (prefix: string) => Promise<void>;
 
-/** Where reports are kept is not wired in, so a run with one is left for a sweep that can delete it. */
-const NO_REPORT_STORE: ReportDeleter = async (reportPath) => {
-  throw new Error(`there is nowhere to delete the report ${reportPath} from`);
-};
+/** With no storage configured no run could upload anything, so there is nothing to delete. */
+function storedRunFiles(): RunFilesDeleter {
+  const blobs = visualRegressionBlobs();
+  return blobs === undefined
+    ? async () => undefined
+    : async (prefix) => {
+        await blobs.deletePrefix(prefix);
+      };
+}
 
 export interface VisualRegressionSweepOptions {
   batch?: number;
   archivedDays?: number;
   now?: Date;
-  deleteReport?: ReportDeleter;
+  deleteRunFiles?: RunFilesDeleter;
 }
 
 type Transaction = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 
-async function deleteReports(tx: Transaction, runIds: readonly string[], deleteReport: ReportDeleter): Promise<void> {
-  const rows = await tx.visualRegressionRun.findMany({ where: { id: { in: [...runIds] }, reportPath: { not: null } }, select: { reportPath: true } });
-  for (const row of rows) {
-    if (row.reportPath !== null) {
-      await deleteReport(row.reportPath);
-    }
+async function deleteFilesOf(runs: readonly { id: string; verificationId: string }[], deleteRunFiles: RunFilesDeleter): Promise<void> {
+  for (const run of runs) {
+    await deleteRunFiles(runPrefix(run.verificationId, run.id));
   }
 }
 
 /**
  * Deletes a batch of the verifications archived longer ago than `archivedDays`, their team, pins, set-ups and runs with
- * them, and then a batch of expired runs; each run's report goes before its row. Nothing is announced: an archived
+ * them, and then a batch of expired runs; each run's files go before its row. Nothing is announced: an archived
  * verification is in nobody's list already, and nor is an expired run.
  *
  * One pod sweeps per tick, under the transaction-scoped `pg_try_advisory_xact_lock` the other sweeps use. `undefined`
  * means another pod held the lock.
  */
 export async function sweepVisualRegression(prisma: PrismaClient, options: VisualRegressionSweepOptions = {}): Promise<number | undefined> {
-  const { batch = VISUAL_REGRESSION_SWEEP_BATCH, archivedDays = ARCHIVED_VERIFICATION_DAYS, now = new Date(), deleteReport = NO_REPORT_STORE } = options;
+  const { batch = VISUAL_REGRESSION_SWEEP_BATCH, archivedDays = ARCHIVED_VERIFICATION_DAYS, now = new Date(), deleteRunFiles = storedRunFiles() } = options;
   return await prisma.$transaction(async (tx) => {
     const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(${VISUAL_REGRESSION_SWEEP_LOCK_KEY}) AS locked`;
     if (lock?.locked !== true) {
@@ -58,31 +64,30 @@ export async function sweepVisualRegression(prisma: PrismaClient, options: Visua
        LIMIT ${batch}::int
     `;
     const ids = due.map((row) => row.id);
-    const runs = await tx.visualRegressionRun.findMany({ where: { verificationId: { in: ids } }, select: { id: true } });
-    await deleteReports(
-      tx,
-      runs.map((run) => run.id),
-      deleteReport
-    );
+    const runs = await tx.visualRegressionRun.findMany({ where: { verificationId: { in: ids } }, select: { id: true, verificationId: true } });
+    await deleteFilesOf(runs, deleteRunFiles);
     const deleted = await tx.visualRegressionVerification.deleteMany({ where: { id: { in: ids } } });
-    await sweepExpiredRuns(tx, { batch, now, deleteReport });
+    await sweepExpiredRuns(tx, { batch, now, deleteRunFiles });
     return deleted.count;
   });
 }
 
 /**
- * Deletes a batch of runs whose report has expired, the report first, so a report that cannot be deleted keeps its run
- * for the next sweep. A current baseline has no expiry and is kept until another replaces it.
+ * Deletes a batch of runs whose report has expired, each one's files first, so a run whose files cannot be deleted is
+ * kept for the next sweep. A current baseline has no expiry and is kept until another replaces it.
  */
-async function sweepExpiredRuns(tx: Transaction, { batch, now, deleteReport }: { batch: number; now: Date; deleteReport: ReportDeleter }): Promise<number> {
+async function sweepExpiredRuns(
+  tx: Transaction,
+  { batch, now, deleteRunFiles }: { batch: number; now: Date; deleteRunFiles: RunFilesDeleter }
+): Promise<number> {
   const expired = await tx.visualRegressionRun.findMany({
     where: { expiresAt: { lt: now } },
-    select: { id: true },
+    select: { id: true, verificationId: true },
     orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
     take: batch
   });
   const ids = expired.map((run) => run.id);
-  await deleteReports(tx, ids, deleteReport);
+  await deleteFilesOf(expired, deleteRunFiles);
   const deleted = await tx.visualRegressionRun.deleteMany({ where: { id: { in: ids } } });
   return deleted.count;
 }

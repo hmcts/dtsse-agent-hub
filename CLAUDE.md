@@ -20,9 +20,10 @@ contract changes. Running virtual agents is [`docs/virtual-agents.md`](docs/virt
 | Path | What it holds |
 | --- | --- |
 | `packages/agent-hub/` | The published client, `@hmcts-cft/agent-hub`: hooks, bridge, CLI and the pod runtime (`virtual-agent/entrypoint.sh`, the Assistant's supervisor), and the plugins it carries in `plugins/` (`welsh`, `slides`, `m365`, `m365-files`, `feedback-scenarios`), which a pod copies onto its disk: `slides`, `m365`, `m365-files` and `feedback-scenarios` always, `welsh` when its owner ticks it. Its own tests, typecheck and README |
-| `packages/ui-baseline/` | `@hmcts-cft/ui-baseline`, the visual regression tool's comparison engine: capture, compare, files, journeys and review, copied from cath-service's `apps/ui-baseline/core`. Its README names the commit it was copied from and how the copy differs |
+| `packages/ui-baseline/` | `@hmcts-cft/ui-baseline`, the visual regression tool's comparison engine: capture, compare, files, journeys and review, copied from cath-service's `apps/ui-baseline/core`. Its README names the commit it was copied from and how the copy differs. `src/report/` is the hub's own run report |
+| `packages/visual-regression-runner/` | The Job that runs one visual regression run: set-up, capture, compare, report, upload and clean-up, through the run's own routes. Its image is `docker/visual-regression-runner/` |
 | `src/app/api/agent/**` | Agent API route handlers, each wrapped in `agentRoute` / `ownedAgentRoute` (`src/agent-api/route.ts`) |
-| `src/app/api/virtual/**`, `src/app/api/orchestrator/**` | Pod routes (`virtualRoute`, its own launch token only) and orchestrator routes (`orchestratorRoute`); 404 unless `VIRTUAL_AGENTS_ENABLED=true` |
+| `src/app/api/virtual/**`, `src/app/api/orchestrator/**`, `src/app/api/visual-regression-runs/**` | Pod routes (`virtualRoute`, its own launch token only), orchestrator routes (`orchestratorRoute`) and the visual regression runner's routes (`visualRegressionRunRoute`, the run's own token, only while it runs); 404 unless `VIRTUAL_AGENTS_ENABLED=true` |
 | `src/agent-auth/` | Bearer validation against the tenant JWKS, launch-token callers, the orchestrator's app-only token, and the `AGENT_AUTH_DISABLED` dev bypasses |
 | `src/auth/`, `src/app/auth/` | Web SSO: openid-client code flow with PKCE, sealed `ah_session` cookie keyed by `oid`/`tid` |
 | `src/viewer/` | Who is using the web UI, and their model route, which `modelRouteFor` alone decides |

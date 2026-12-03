@@ -17,6 +17,12 @@ const VIEWPORT = { width: 1280, height: 800 };
 // journey.json (the ordered checkpoints and the actions between them).
 export async function runJourneys(moduleFile: string, options: RunJourneysOptions): Promise<JourneyResult[]> {
   const suite = (await import(pathToFileURL(path.resolve(moduleFile)).href)).default as JourneySuite;
+  return await runJourneySuite(suite, options);
+}
+
+// The same, for a suite built in memory rather than exported by a module: the hub's runner builds one from a
+// verification's set-up.
+export async function runJourneySuite(suite: JourneySuite, options: RunJourneysOptions): Promise<JourneyResult[]> {
   const selected = options.only?.length ? suite.journeys.filter((journey) => options.only?.includes(journey.id)) : suite.journeys;
 
   // A full run replaces the output; a partial run (--only) replaces just the journeys it runs

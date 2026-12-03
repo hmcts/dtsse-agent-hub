@@ -219,6 +219,8 @@ describe("migrate", () => {
       "virtual_agent_login",
       "visual_regression_member",
       "visual_regression_person",
+      "visual_regression_run",
+      "visual_regression_setup",
       "visual_regression_verification"
     ]);
   });

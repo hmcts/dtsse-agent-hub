@@ -24,6 +24,7 @@ export {
   type JourneyCompareSummary
 } from "./journey/compare-journeys.ts";
 export type { Journey, JourneyContext, JourneySuite } from "./journey/journey.ts";
-export { type JourneyResult, type RunJourneysOptions, runJourneys } from "./journey/run-journeys.ts";
+export { type JourneyResult, type RunJourneysOptions, runJourneySuite, runJourneys } from "./journey/run-journeys.ts";
+export { type ReportFile, type ReportInput, type ReportJourney, type ReportPage, writeReport } from "./report/report.ts";
 export { type InvestigateOptions, type InvestigateResult, investigateFindings, type Source } from "./review/investigate.ts";
 export { type ReviewOptions, type ReviewResult, reviewFindings } from "./review/review.ts";
