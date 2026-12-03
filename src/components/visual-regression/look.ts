@@ -37,10 +37,13 @@ export function verificationTab(value: unknown, owner: boolean): VerificationTab
   return tab === "settings" && !owner ? "overview" : tab;
 }
 
-/** The badge colour a run's status shows in: green passed, red for every way a run can go wrong, blue while it is going. */
-export function runBadge(status: string): "passed" | "failed" | "open" | "neutral" {
-  if (status === "passed") {
-    return "passed";
+/**
+ * The badge colour a run's status shows in: green passed, amber for differences found, which are for the team to judge,
+ * red for every way a run can go wrong, blue while it is going.
+ */
+export function runBadge(status: string): "passed" | "differs" | "failed" | "open" | "neutral" {
+  if (status === "passed" || status === "differs") {
+    return status;
   }
   if (status === "failed" || status === "timed-out" || status === "interrupted") {
     return "failed";

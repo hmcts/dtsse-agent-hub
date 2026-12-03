@@ -15,7 +15,7 @@ describe("canMove", () => {
     const moves = RUN_STATUSES.filter((to) => canMove("running", to));
 
     // Assert
-    expect(moves).toEqual(["passed", "failed", "cancelled", "timed-out", "interrupted"]);
+    expect(moves).toEqual(["passed", "differs", "failed", "cancelled", "timed-out", "interrupted"]);
   });
 
   it("should keep an ended run as it is", () => {

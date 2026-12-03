@@ -286,6 +286,22 @@ describe("visual regression runs", () => {
     expect(await getRun(prisma, ALICE.oid, verificationId, failing.id)).toMatchObject({ status: "failed", error: "pip test did not answer" });
   });
 
+  it("should end a check that found differences as differs, with its summary and report, and keep the baseline", async () => {
+    // Arrange
+    const kept = await recordedBaseline();
+    const check = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
+    await claimRuns(prisma, 10, T0);
+    const summary = { pages: { pairs: 2, match: 1, differs: 1, notCaptured: 0, accessibility: 0 } };
+
+    // Act
+    await endRun(prisma, check.id, { status: "differs", summary, reportPath: "report/index.html" }, T0);
+
+    // Assert
+    const verification = await prisma.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { baselineRunId: true } });
+    expect(verification.baselineRunId).toBe(kept);
+    expect(await getRun(prisma, ALICE.oid, verificationId, check.id)).toMatchObject({ status: "differs", error: null, summary, hasReport: true });
+  });
+
   it("should claim one run at a time per verification, oldest first", async () => {
     // Arrange
     const first = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);

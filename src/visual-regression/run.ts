@@ -10,7 +10,7 @@ export const RUN_KINDS = ["baseline", "check"] as const;
 
 export type RunKind = (typeof RUN_KINDS)[number];
 
-export const RUN_STATUSES = ["queued", "running", "passed", "failed", "cancelled", "timed-out", "interrupted"] as const;
+export const RUN_STATUSES = ["queued", "running", "passed", "differs", "failed", "cancelled", "timed-out", "interrupted"] as const;
 
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
@@ -22,10 +22,27 @@ export const RUN_STATUS_LABELS: Readonly<Record<RunStatus, string>> = {
   queued: "Queued",
   running: "Running",
   passed: "Passed",
+  differs: "Differences found",
   failed: "Failed",
   cancelled: "Cancelled",
   "timed-out": "Timed out",
   interrupted: "Interrupted"
+};
+
+/**
+ * What each status tells the team, as the Runs tab explains them. "Differs" and "failed" are kept apart
+ * because they call for different things: a difference is for the team to judge, and a failure is a run to fix and
+ * start again.
+ */
+export const RUN_STATUS_MEANINGS: Readonly<Record<RunStatus, string>> = {
+  queued: "Waiting for its turn. A verification runs one run at a time.",
+  running: "Capturing, comparing or writing its report.",
+  passed: "A baseline that captured the reference service, or a check that found the new service matches it.",
+  differs: "A check that ran to the end and found pages, journeys or files that differ from the baseline. Open its report to see where.",
+  failed: "The run could not finish, such as when a service did not answer or a set-up step broke. Its error says why.",
+  cancelled: "The verification's owner, or whoever started the run, stopped it.",
+  "timed-out": "It reached its time limit before it finished.",
+  interrupted: "It stopped without saying how it ended, such as when its Job was lost or could not start, so its clean-up may not have played."
 };
 
 export function isRunKind(value: unknown): value is RunKind {

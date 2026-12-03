@@ -14,7 +14,7 @@ export interface RunProgressReport {
 }
 
 export interface RunEndReport {
-  status: "passed" | "failed" | "cancelled" | "timed-out";
+  status: "passed" | "differs" | "failed" | "cancelled" | "timed-out";
   summary?: Record<string, unknown>;
   error?: string | null;
   reportPath?: string | null;
