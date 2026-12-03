@@ -1,7 +1,13 @@
 import {
   archiveVisualRegressionVerification,
+  cancelVisualRegressionRun,
+  clearVisualRegressionSecret,
   createVisualRegressionVerification,
+  draftVisualRegressionSetup,
+  saveVisualRegressionSetup,
   setVisualRegressionMembers,
+  setVisualRegressionSecret,
+  startVisualRegressionRun,
   updateVisualRegressionSettings
 } from "@/app/_actions/visual-regression";
 import type { VerificationActions } from "@/components/visual-regression/VerificationPage";
@@ -14,5 +20,11 @@ export const WIZARD_ACTIONS: VerificationWizardActions = { create: createVisualR
 export const VERIFICATION_ACTIONS: VerificationActions = {
   setMembers: setVisualRegressionMembers,
   updateSettings: updateVisualRegressionSettings,
-  archive: archiveVisualRegressionVerification
+  archive: archiveVisualRegressionVerification,
+  saveSetup: saveVisualRegressionSetup,
+  draftSetup: draftVisualRegressionSetup,
+  setSecret: setVisualRegressionSecret,
+  clearSecret: clearVisualRegressionSecret,
+  startRun: startVisualRegressionRun,
+  cancelRun: cancelVisualRegressionRun
 };

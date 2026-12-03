@@ -21,7 +21,9 @@ import type { ModelRoute } from "../viewer/identity.ts";
  *   one rule where holding something, rather than being named, lets a signed-in person in, and what it lets them do is
  *   held to that link: comment on its prototype and see their own recordings.
  * - **A visual regression verification is its owner's and its team's**, and nobody else's: there is no link to it.
- *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`).
+ *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`). The
+ *   team starts its runs (`canStartVisualRegressionRun`), and the owner or whoever started one cancels it
+ *   (`canCancelVisualRegressionRun`).
  *
  * A direct message is between one owner's sessions, or is an agent's reply to a person (`canReadMessage`,
  * `replyRoute`). A launch token acts as its owner only for its own virtual agent and the agents its sessions
@@ -658,6 +660,39 @@ export function canChangeVisualRegression(access: VisualRegressionAccess): boole
   return access === "owner";
 }
 
+export type PodSetupGrant = "granted" | "not_found" | "not_drafting";
+
+/**
+ * Whether a pod may act as its owner on a verification's set-up: read the verification and save set-ups. Saving is the
+ * owner's alone, so the pod's owner must own the verification (a verification they are not on is `not_found`), and
+ * the pod must name the conversation the owner started to draft it, on this virtual agent, within the same week a
+ * feedback project's scenarios allow.
+ */
+export function podSetupGrant(
+  ownerAccess: VisualRegressionAccess,
+  drafting: PodScenarioGeneration | null,
+  caller: { conversationId: string | null; virtualAgentId: string },
+  now: Date
+): PodSetupGrant {
+  if (ownerAccess === "none") {
+    return "not_found";
+  }
+  return ownerAccess === "owner" && conversationGranted(drafting, caller, now) ? "granted" : "not_drafting";
+}
+
+/** Whether the viewer may start a run of a verification, a baseline or a check: anyone on its team. */
+export function canStartVisualRegressionRun(access: VisualRegressionAccess): boolean {
+  return access !== "none";
+}
+
+/**
+ * Whether the viewer may cancel a run: the verification's owner, or the team member who started it. Another member
+ * waits for it, because runs share the verification's test accounts and seeded data.
+ */
+export function canCancelVisualRegressionRun(viewerOid: string, access: VisualRegressionAccess, run: { startedByOid: string }): boolean {
+  return access === "owner" || (access === "member" && run.startedByOid === viewerOid);
+}
+
 export type FeedbackLinkAccess = "team" | "reviewer" | "none";
 
 /** The columns `feedbackLinkAccess` reads: the link's own, and its project's. */
@@ -748,11 +783,16 @@ export function podScenarioGrant(
   if (ownerAccess === "none") {
     return "not_found";
   }
-  const granted =
-    generation !== null &&
+  return conversationGranted(generation, caller, now) ? "granted" : "not_generating";
+}
+
+/** Whether the pod names the very conversation `record` was made for, on this virtual agent, within the grant's week. */
+function conversationGranted(record: PodScenarioGeneration | null, caller: { conversationId: string | null; virtualAgentId: string }, now: Date): boolean {
+  return (
+    record !== null &&
     caller.conversationId !== null &&
-    generation.conversationId === caller.conversationId &&
-    generation.virtualAgentId === caller.virtualAgentId &&
-    now.getTime() - generation.createdAt.getTime() < POD_SCENARIO_GRANT_MS;
-  return granted ? "granted" : "not_generating";
+    record.conversationId === caller.conversationId &&
+    record.virtualAgentId === caller.virtualAgentId &&
+    now.getTime() - record.createdAt.getTime() < POD_SCENARIO_GRANT_MS
+  );
 }

@@ -1,0 +1,11 @@
+{
+  // Run by Node from its TypeScript, with types stripped, and with nothing from the Next app reachable: `nodenext`
+  // resolution and erasable syntax only. It reads the engine's and the scenario runner's source the same way, so
+  // their settings are the ones it checks them with.
+  "extends": "../ui-baseline/tsconfig.json",
+  "compilerOptions": {
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

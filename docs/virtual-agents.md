@@ -198,7 +198,7 @@ reports for itself.
 
 **Plugins.** An owner ticks any of the workspace plugins `VIRTUAL_AGENT_PLUGINS` offers, up to 20, under Plugins in
 the Assistant's settings. The orchestrator passes the names to the pod as `AGENT_HUB_PLUGINS`, comma-separated, and
-`hai` loads each from the checkout with `--plugin-dir`. A plugin the pod client carries in its own `plugins/` directory (`welsh`, `slides`, `m365`, `m365-files`, `feedback-scenarios`) is copied onto the pod's disk instead and loaded into each conversation session; see Plugins in [`agent-api.md`](agent-api.md). `slides` is always on, because the Assistant's slides panel, history, editing and builds depend on it, and so are `m365` and `m365-files`, whose opt-in is pressing Connect for Microsoft 365, and `feedback-scenarios`, whose skill serves the conversations a feedback project starts. For `slides`: the settings do not show it, it is never stored (an agent that still has it keeps it until a save changes its ticked plugins, which stores them without it; a save that changes none writes nothing), and every claim adds it to the plugins the orchestrator puts in `AGENT_HUB_PLUGINS`, so a pod loads it whichever client it runs. Adding it bumps no generation, so no running pod is replaced for it: a pod started before the hub added it, on a client that loads it only when it is named, gets it when its StatefulSet is next applied (a restart, a stop and start, a resize or a change of plugins), and until then the hub answers a deck build on it with `restart_needed`, which the page words as restarting the assistant to load the slide tools. A pod shows it is on a client that loads `slides` by itself by claiming the `slides-always-on` client feature. A change bumps `generation` and `pod_generation`, so a running
+`hai` loads each from the checkout with `--plugin-dir`. A plugin the pod client carries in its own `plugins/` directory (`welsh`, `slides`, `m365`, `m365-files`, `feedback-scenarios`, `visual-regression`) is copied onto the pod's disk instead and loaded into each conversation session; see Plugins in [`agent-api.md`](agent-api.md). `slides` is always on, because the Assistant's slides panel, history, editing and builds depend on it, and so are `m365` and `m365-files`, whose opt-in is pressing Connect for Microsoft 365, and `feedback-scenarios` and `visual-regression`, whose skills serve the conversations a feedback project and a visual regression verification start. For `slides`: the settings do not show it, it is never stored (an agent that still has it keeps it until a save changes its ticked plugins, which stores them without it; a save that changes none writes nothing), and every claim adds it to the plugins the orchestrator puts in `AGENT_HUB_PLUGINS`, so a pod loads it whichever client it runs. Adding it bumps no generation, so no running pod is replaced for it: a pod started before the hub added it, on a client that loads it only when it is named, gets it when its StatefulSet is next applied (a restart, a stop and start, a resize or a change of plugins), and until then the hub answers a deck build on it with `restart_needed`, which the page words as restarting the assistant to load the slide tools. A pod shows it is on a client that loads `slides` by itself by claiming the `slides-always-on` client feature. A change bumps `generation` and `pod_generation`, so a running
 pod is replaced and the conversation continues; a stopped agent loads them when it next starts. A ticked plugin the hub
 no longer offers stays on the agent until its owner unticks it, and is shown as no longer offered; the pod skips any
 name its checkout does not have.
@@ -298,6 +298,38 @@ It manages one kind of object, a StatefulSet per virtual agent, and reads their 
 - **Sweep orphans** on the first pass and every 30th: any StatefulSet labelled
   `app.kubernetes.io/managed-by=agent-hub-orchestrator` that `GET /api/orchestrator/live` does not name is deleted,
   and its disk with it. Nothing is deleted when the hub cannot answer.
+
+**Visual regression runs.** With `VISUAL_REGRESSION_RUNNER_IMAGE` set, each pass also takes the hub's runs
+(`src/orchestrator/runs.ts`), after its agents and only while it holds the lease:
+
+- **Claim** (`POST /api/orchestrator/visual-regression-runs/claim`): the hub first ends as `interrupted` any running run
+  whose runner has not reported for 15 minutes, on whichever cluster. Then it marks the oldest queued run of each
+  verification with none running as running on this cluster, mints each one's token, and answers with those runs and
+  every run running on this cluster.
+- **Start** each claimed run: apply the Job `visual-regression-<run id>` and record its name
+  (`POST …/visual-regression-runs/{runId}/job`). A Job that cannot be applied ends its run as `interrupted`
+  (`POST …/{runId}/end`).
+- **Settle** each running run by its Job, listed by `app.kubernetes.io/name=visual-regression-runner`. The runner ends
+  its own run. The orchestrator ends one only when the runner could not:
+
+  | The Job | The run ends as |
+  | --- | --- |
+  | gone, two minutes after the claim | `interrupted`, or `cancelled` if a cancel was asked for |
+  | failed with `DeadlineExceeded` | `timed-out` |
+  | failed for any other reason | `interrupted`, with the reason |
+  | complete, with the run still running | `interrupted` |
+
+  A cancelled run's runner stops at the end of its current phase and plays its clean-up. If it is still running ten
+  minutes after the cancel, its Job is deleted in the foreground: the pod gets `SIGTERM` and five minutes to stop, and
+  the Job stays until the pod has gone.
+- **Delete** any active Job whose run the hub no longer has running here.
+
+A Job has one pod, never restarted (`backoffLimit: 0`), with `activeDeadlineSeconds` set to the run's limit. It is
+kept for a day after it finishes for its log. The pod runs as uid 10001, the runner image's own user, with no
+ServiceAccount token, every capability dropped, a 1Gi in-memory `/dev/shm` for Chromium and an 8Gi `/work`. The run's
+token is a plain `RUN_TOKEN` in its environment, as the launch token is in a StatefulSet's, so the orchestrator needs
+no access to Secrets. Only this cluster's orchestrator judges this cluster's Jobs, so a switchover leaves a run to finish
+where it started.
 
 **Which orchestrator acts.** Preview has two clusters, `cft-preview-00` and `-01`, and during a switchover Flux runs
 an orchestrator in both. The active one is whichever holds the hub's orchestrator lease, which every claim renews; it
@@ -415,6 +447,9 @@ successful.
 | `VIRTUAL_AGENT_PUBLIC_DOMAIN` | `preview.platform.hmcts.net` | The domain of each reported port's Ingress host, also given to the pod; preview's external-dns makes the records |
 | `ORCHESTRATOR_INTERVAL_SECONDS` | `10` | Seconds between passes |
 | `ORCHESTRATOR_PORT` | `8080` | The health server's port |
+| `VISUAL_REGRESSION_RUNNER_IMAGE` | none | The visual regression runner's image, pinned by digest. Unset, the orchestrator claims no runs |
+| `VISUAL_REGRESSION_HUB_URL` | `VIRTUAL_AGENT_HUB_URL` | The hub the runners call |
+| `VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS` | `false` | `true` lets runners reach services on private addresses, which HMCTS test environments have from inside the cluster |
 
 The namespace is the ServiceAccount's own, from `/var/run/secrets/kubernetes.io/serviceaccount/namespace`; nothing
 assumes it is `dtsse` or that it is the orchestrator's alone. A missing or invalid variable stops it at startup with
@@ -428,6 +463,7 @@ every problem in one line.
 | `""` | `pods` | `get`, `list` |
 | `""` | `services` | `get`, `list`, `create`, `patch`, `delete` |
 | `networking.k8s.io` | `ingresses` | `get`, `list`, `create`, `patch`, `delete` |
+| `batch` | `jobs` | `get`, `list`, `create`, `patch`, `delete` |
 
 Applies are server-side (`fieldManager=agent-hub-orchestrator`, `force=true`), so `create` is needed alongside
 `patch`; scaling is a merge patch of the StatefulSet itself, not its `scale` subresource. The StatefulSet controller,

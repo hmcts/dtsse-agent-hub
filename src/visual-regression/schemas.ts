@@ -1,14 +1,20 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
+import { scenarioSecretBody } from "../feedback/scenario-secrets.ts";
+import { isRunFile } from "./blob.ts";
 import {
   DEFAULT_RETENTION_DAYS,
   MAX_MEMBERS,
   MAX_RETENTION_DAYS,
+  MAX_RUN_ERROR,
+  MAX_RUN_LOG,
   MAX_SCOPE_VALUE,
   MAX_SERVICE_URL,
   MAX_VERIFICATION_NAME,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
+import { RUN_KINDS } from "./run.ts";
+import { verificationSetup } from "./setup.ts";
 import { isServiceUrl, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
@@ -93,3 +99,87 @@ export const verificationSettingsBody = z
 export type VerificationSettingsInput = z.output<typeof verificationSettingsBody>;
 
 export const verificationMembersBody = z.strictObject({ member_oids: memberOids }).transform((body) => ({ memberOids: body.member_oids }));
+
+/** A run to start: a baseline or a check, of the verification's own scope unless another is given. */
+export const startRunBody = z
+  .strictObject({
+    kind: z.enum(RUN_KINDS),
+    scope: scope.optional(),
+    scope_value: scopeValue.nullable().optional()
+  })
+  .superRefine((body, context) => {
+    if (body.scope !== undefined) {
+      scoped(body, context);
+    } else if (body.scope_value != null) {
+      context.addIssue({ code: "custom", path: ["scope_value"], message: "give the scope it narrows" });
+    }
+  })
+  .transform((body) => ({ kind: body.kind, scope: body.scope === undefined ? null : scopeOf(body) }));
+
+export type StartRunInput = z.output<typeof startRunBody>;
+
+/** One secret a set-up names as `{{secret:<name>}}`, and its value, which is never read back. */
+export const verificationSecretBody = scenarioSecretBody;
+
+/** The set-up as the owner saves it. */
+export const verificationSetupBody = verificationSetup;
+
+/** How far the runner has got, and the end of its log, which the hub trims to `MAX_RUN_LOG`. */
+export const runProgressBody = z
+  .strictObject({
+    phase: z.string().trim().min(1).max(60),
+    done: z.number().int().min(0),
+    total: z.number().int().min(0),
+    log_tail: z.string().max(4 * MAX_RUN_LOG)
+  })
+  .transform((body) => ({ progress: { phase: body.phase, done: body.done, total: body.total }, logTail: body.log_tail }));
+
+/**
+ * How the runner says a run ended: it passed, it was a check that found differences, it failed, it stopped because it was
+ * cancelled, or it stopped itself at its time limit, leaving time to clean up. Being lost is for the orchestrator to say, since a runner that vanished says
+ * nothing.
+ */
+export const runEndBody = z
+  .strictObject({
+    status: z.enum(["passed", "differs", "failed", "cancelled", "timed-out"]),
+    summary: z.record(z.string(), z.unknown()).optional(),
+    error: z.string().max(MAX_RUN_ERROR).nullable().optional(),
+    report_path: z.string().min(1).max(1024).nullable().optional(),
+    log_tail: z
+      .string()
+      .max(4 * MAX_RUN_LOG)
+      .optional()
+  })
+  .transform((body) => ({
+    status: body.status,
+    summary: body.summary,
+    error: body.error ?? null,
+    reportPath: body.report_path ?? null,
+    logTail: body.log_tail
+  }));
+
+export type RunEndInput = z.output<typeof runEndBody>;
+
+/** Most files the runner asks to upload in one go. */
+export const MAX_UPLOADS_SIGNED = 500;
+
+/** Files the runner is about to upload, by their path in its run's folder. */
+export const runUploadsBody = z
+  .strictObject({
+    paths: boundedArray(z.string().min(1).max(1024).refine(isRunFile, "must be a path under report/ or capture/"), MAX_UPLOADS_SIGNED, {
+      min: 1,
+      message: `at most ${MAX_UPLOADS_SIGNED} paths`
+    })
+  })
+  .transform((body) => ({ paths: body.paths }));
+
+/** How the orchestrator ends a run its runner could not end: the runner alone says a run passed, differs or failed. */
+export const orchestratorRunEndBody = z.strictObject({
+  status: z.enum(["interrupted", "timed-out", "cancelled"]),
+  error: z.string().trim().min(1).max(MAX_RUN_ERROR)
+});
+
+/** The Job the orchestrator applied for a run: a Kubernetes object name. */
+export const runJobBody = z.strictObject({
+  job_name: z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/, "must be a Kubernetes object name of at most 63 characters")
+});

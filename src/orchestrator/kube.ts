@@ -63,11 +63,24 @@ export interface Ingress extends Resource {
   spec?: { [field: string]: unknown };
 }
 
+export interface JobCondition {
+  type: string;
+  status: string;
+  reason?: string;
+  message?: string;
+}
+
+export interface Job extends Resource {
+  spec?: { [field: string]: unknown };
+  status?: { active?: number; succeeded?: number; failed?: number; conditions?: JobCondition[] };
+}
+
 export interface Kinds {
   statefulsets: StatefulSet;
   pods: Pod;
   services: Service;
   ingresses: Ingress;
+  jobs: Job;
 }
 
 export type Kind = keyof Kinds;
@@ -76,7 +89,8 @@ const API: Record<Kind, string> = {
   statefulsets: "/apis/apps/v1",
   pods: "/api/v1",
   services: "/api/v1",
-  ingresses: "/apis/networking.k8s.io/v1"
+  ingresses: "/apis/networking.k8s.io/v1",
+  jobs: "/apis/batch/v1"
 };
 
 export interface Kube {
@@ -84,8 +98,11 @@ export interface Kube {
   list<K extends Kind>(kind: K, labelSelector: string): Promise<Kinds[K][]>;
   /** Server-side apply, taking every field this manager sets even if another manager set it last. */
   apply<K extends Kind>(kind: K, body: Kinds[K]): Promise<Kinds[K]>;
-  /** `false` when there was nothing to delete. */
-  delete(kind: Kind, name: string): Promise<boolean>;
+  /**
+   * `false` when there was nothing to delete. `Foreground` keeps the object, marked as being deleted, until what it
+   * owns has gone: a Job stays until its pod has finished stopping.
+   */
+  delete(kind: Kind, name: string, propagation?: "Background" | "Foreground"): Promise<boolean>;
   /** A merge patch of `spec.replicas` on the StatefulSet itself, so it needs no RBAC on the `scale` subresource. */
   patchScale(name: string, replicas: number): Promise<void>;
 }
@@ -211,9 +228,9 @@ export function createKube(config: KubeConfig): Kube {
       return JSON.parse(await expectOk("PATCH", `${item(kind, resource.metadata.name)}?${query}`, resource, "application/apply-patch+yaml"));
     },
 
-    async delete(kind, name) {
+    async delete(kind, name, propagation = "Background") {
       const path = item(kind, name);
-      const reply = await call("DELETE", path, { kind: "DeleteOptions", apiVersion: "v1", propagationPolicy: "Background" });
+      const reply = await call("DELETE", path, { kind: "DeleteOptions", apiVersion: "v1", propagationPolicy: propagation });
       if (reply.status === 404) {
         return false;
       }

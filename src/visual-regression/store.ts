@@ -89,7 +89,7 @@ function storedScope(scope: string): Scope {
   return scope;
 }
 
-async function announce(db: Database, verificationId: string, removedOids: readonly string[] = []): Promise<void> {
+export async function announceVerification(db: Database, verificationId: string, removedOids: readonly string[] = []): Promise<void> {
   await notify(db, { type: "visual_regression", verification_id: verificationId, removed_oids: [...removedOids] });
 }
 
@@ -110,7 +110,7 @@ export async function teamVerification(db: Database, viewerOid: string, verifica
 }
 
 /** The verification when the viewer owns it and it is not archived, or why not. */
-async function ownedVerification(db: Database, viewerOid: string, verificationId: string): Promise<TeamVerification> {
+export async function ownedVerification(db: Database, viewerOid: string, verificationId: string): Promise<TeamVerification> {
   const team = await teamVerification(db, viewerOid, verificationId);
   if (!canChangeVisualRegression(team.access)) {
     throw new HttpError(403, OWNER_ONLY);
@@ -146,7 +146,7 @@ export async function createVerification(
         members: { create: memberOids.map((memberOid) => ({ memberOid, addedByOid: ownerOid, createdAt: now })) }
       }
     });
-    await announce(tx, id);
+    await announceVerification(tx, id);
   });
   return await getVerification(prisma, ownerOid, id);
 }
@@ -262,7 +262,7 @@ export async function setVerificationMembers(
       skipDuplicates: true
     });
     await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { updatedAt: now } });
-    await announce(
+    await announceVerification(
       tx,
       verificationId,
       removed.map((member) => member.memberOid)
@@ -293,7 +293,7 @@ export async function updateVerificationSettings(
         updatedAt: now
       }
     });
-    await announce(tx, verificationId);
+    await announceVerification(tx, verificationId);
   });
   return await getVerification(prisma, viewerOid, verificationId);
 }
@@ -303,7 +303,7 @@ export async function archiveVerification(prisma: PrismaClient, viewerOid: strin
   await ownedVerification(prisma, viewerOid, verificationId);
   await prisma.$transaction(async (tx) => {
     await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { archivedAt: now, updatedAt: now } });
-    await announce(tx, verificationId);
+    await announceVerification(tx, verificationId);
   });
 }
 

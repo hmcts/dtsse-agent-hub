@@ -240,7 +240,13 @@ describe("a verification's page", () => {
     return {
       setMembers: vi.fn().mockResolvedValue({ ok: true, members: [] }),
       updateSettings: vi.fn().mockResolvedValue({ ok: true, verification: view() }),
-      archive: vi.fn().mockResolvedValue({ ok: true })
+      archive: vi.fn().mockResolvedValue({ ok: true }),
+      saveSetup: vi.fn(),
+      draftSetup: vi.fn(),
+      setSecret: vi.fn(),
+      clearSecret: vi.fn(),
+      startRun: vi.fn(),
+      cancelRun: vi.fn()
     };
   }
 
@@ -252,10 +258,10 @@ describe("a verification's page", () => {
 
   it("should show the owner every tab and a member all but the settings", () => {
     const { rerender } = render(<VerificationPage verification={view()} tab="overview" actions={actions()} />);
-    expect(tabs()).toEqual(["Overview", "Runs", "People", "Settings"]);
+    expect(tabs()).toEqual(["Overview", "Set-up", "Runs", "People", "Settings"]);
 
     rerender(<VerificationPage verification={view({ access: "member" })} tab="overview" actions={actions()} />);
-    expect(tabs()).toEqual(["Overview", "Runs", "People"]);
+    expect(tabs()).toEqual(["Overview", "Set-up", "Runs", "People"]);
   });
 
   it("should say which two services it compares and how much of them", () => {
@@ -266,11 +272,12 @@ describe("a verification's page", () => {
     expect(screen.getByText("Everything")).toBeTruthy();
   });
 
-  it("should say there are no runs yet", () => {
-    render(<VerificationPage verification={view()} tab="runs" actions={actions()} />);
+  it("should say there are no runs yet, and start none before a set-up is saved", () => {
+    render(<VerificationPage verification={view()} tab="runs" data={{ runs: [], hasSetup: false }} actions={actions()} />);
 
     expect(screen.getByText("No runs yet.")).toBeTruthy();
-    expect(screen.getByText("Runs are an upcoming feature and are not available yet.")).toBeTruthy();
+    expect(screen.getByText("Save a set-up before the first run.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Record a baseline" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("should let the owner change the team, and only show it to a member", () => {

@@ -5362,3 +5362,122 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     expect(r.errors.join("\n")).toMatch(/^agent-hub feedback:/);
   });
 });
+
+describe("visual regression set-ups, from the pod of a conversation drafting one", () => {
+  const VID = "va-setups";
+  const LAUNCH = `launch-${"v".repeat(16)}`;
+  const OWNER = { oid: "oid-owner", name: "Olive Owner", email: "olive@example.com" };
+  const VERIFICATION = "22222222-2222-4222-8222-222222222222";
+  const SETUP = { pages: [{ id: "home", reference: "/", target: "/" }] };
+
+  let home: TempClaudeHome;
+  let hub: MockHub;
+  let url: string;
+
+  beforeAll(async () => {
+    home = tempClaudeHome();
+    hub = createMockHub({ launchTokens: { [LAUNCH]: { virtualId: VID, owner: OWNER } } });
+    url = await hub.listen();
+  });
+
+  afterAll(async () => {
+    await hub.close();
+    home.cleanup();
+  });
+
+  beforeEach(() => {
+    hub.verifications.clear();
+    hub.verifications.set(VERIFICATION, {
+      drafting: true,
+      verification: { id: VERIFICATION, name: "CaTH release 4", reference_url: "https://pip.example", target_url: "https://cath.example", archived: false },
+      setup: null,
+      secret_names: ["password"]
+    });
+  });
+
+  async function run(args: string[], extra: Env = {}): Promise<Invocation> {
+    const out = sink();
+    const code = await runCli(args, {
+      ...out.options,
+      env: { HOME: home.root, CLAUDE_CONFIG_DIR: home.claude, AGENT_HUB_URL: url, AGENT_HUB_VIRTUAL_AGENT_ID: VID, AGENT_HUB_LAUNCH_TOKEN: LAUNCH, ...extra },
+      readStdin: () => "",
+      cwd: () => home.root
+    });
+    return { ...out, code };
+  }
+
+  function write(name: string, content: unknown): string {
+    fs.writeFileSync(path.join(home.root, name), typeof content === "string" ? content : JSON.stringify(content));
+    return name;
+  }
+
+  it("should save the file as the next version and say which, then print it back with the verification", async () => {
+    // Act
+    const saved = await run(["visual-regression", "setup", "put", VERIFICATION, write("setup.json", SETUP)]);
+    const read = await run(["visual-regression", "setup", "get", VERIFICATION]);
+
+    // Assert
+    expect(saved.code).toBe(0);
+    expect(saved.lines).toEqual(["agent-hub: saved the set-up as version 1; the owner reviews it on the verification's Set-up tab"]);
+    expect(read.code).toBe(0);
+    expect(JSON.parse(read.text())).toEqual({
+      verification: expect.objectContaining({ id: VERIFICATION, reference_url: "https://pip.example" }),
+      version: 1,
+      secret_names: ["password"],
+      setup: SETUP
+    });
+  });
+
+  it("should print no set-up before the first is saved", async () => {
+    const read = await run(["visual-regression", "setup", "get", VERIFICATION]);
+
+    expect(JSON.parse(read.text())).toMatchObject({ version: null, setup: null });
+  });
+
+  it("should list what the hub refused, a line each, and save nothing", async () => {
+    const r = await run(["visual-regression", "setup", "put", VERIFICATION, write("bad.json", { journeys: [] })]);
+
+    expect(r.code).toBe(1);
+    expect(r.errors.join("\n")).toContain("the hub refused bad.json; nothing was saved:\n  pages: expected array\n  pages: required");
+    expect(hub.verifications.get(VERIFICATION)?.setup).toBeNull();
+  });
+
+  it("should refuse a file that is not JSON, missing or too large, and a call with no file, with exit 2 and nothing sent", async () => {
+    // Arrange
+    const calls = hub.calls.length;
+
+    // Act
+    const codes = [
+      await run(["visual-regression", "setup", "put", VERIFICATION, write("text.json", "{nope")]),
+      await run(["visual-regression", "setup", "put", VERIFICATION, "absent.json"]),
+      await run(["visual-regression", "setup", "put", VERIFICATION, write("big.json", `{"pages":[],"x":"${"a".repeat(256 * 1024)}"}`)]),
+      await run(["visual-regression", "setup", "put", VERIFICATION]),
+      await run(["visual-regression", "setup", "get"]),
+      await run(["visual-regression", "setup", "test", VERIFICATION]),
+      await run(["visual-regression", "runs"])
+    ].map((r) => r.code);
+
+    // Assert
+    expect(codes).toEqual([2, 2, 2, 2, 2, 2, 2]);
+    expect(hub.calls.length).toBe(calls);
+  });
+
+  it("should say so when the conversation was not started for the verification, it is not the owner's, or it is archived", async () => {
+    // Arrange
+    const conversation = "0f8a6a1e-0000-4000-8000-000000000001";
+    hub.verifications.get(VERIFICATION)!.conversation = conversation;
+
+    // Act
+    const own = await run(["visual-regression", "setup", "get", VERIFICATION], { AGENT_HUB_CONVERSATION_ID: conversation });
+    const other = await run(["visual-regression", "setup", "get", VERIFICATION], { AGENT_HUB_CONVERSATION_ID: "0f8a6a1e-0000-4000-8000-000000000002" });
+    const unknown = await run(["visual-regression", "setup", "get", "33333333-3333-4333-8333-333333333333"]);
+    hub.verifications.get(VERIFICATION)!.verification.archived = true;
+    const archived = await run(["visual-regression", "setup", "put", VERIFICATION, write("setup.json", SETUP)], { AGENT_HUB_CONVERSATION_ID: conversation });
+
+    // Assert
+    expect([own.code, other.code, unknown.code, archived.code]).toEqual([0, 1, 1, 1]);
+    expect(other.errors.join("\n")).toContain("this conversation was not started to draft that verification's set-up");
+    expect(unknown.errors.join("\n")).toContain("no such verification, or it is not one your owner has");
+    expect(archived.errors.join("\n")).toContain("that verification is archived");
+  });
+});

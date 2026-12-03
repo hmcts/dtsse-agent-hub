@@ -19,9 +19,11 @@ contract changes. Running virtual agents is [`docs/virtual-agents.md`](docs/virt
 
 | Path | What it holds |
 | --- | --- |
-| `packages/agent-hub/` | The published client, `@hmcts-cft/agent-hub`: hooks, bridge, CLI and the pod runtime (`virtual-agent/entrypoint.sh`, the Assistant's supervisor), and the plugins it carries in `plugins/` (`welsh`, `slides`, `m365`, `m365-files`, `feedback-scenarios`), which a pod copies onto its disk: `slides`, `m365`, `m365-files` and `feedback-scenarios` always, `welsh` when its owner ticks it. Its own tests, typecheck and README |
+| `packages/agent-hub/` | The published client, `@hmcts-cft/agent-hub`: hooks, bridge, CLI and the pod runtime (`virtual-agent/entrypoint.sh`, the Assistant's supervisor), and the plugins it carries in `plugins/` (`welsh`, `slides`, `m365`, `m365-files`, `feedback-scenarios`, `visual-regression`), which a pod copies onto its disk: `slides`, `m365`, `m365-files`, `feedback-scenarios` and `visual-regression` always, `welsh` when its owner ticks it. Its own tests, typecheck and README |
+| `packages/ui-baseline/` | `@hmcts-cft/ui-baseline`, the visual regression tool's comparison engine: capture, compare, files, journeys and review, copied from cath-service's `apps/ui-baseline/core`. Its README names the commit it was copied from and how the copy differs. `src/report/` is the hub's own run report |
+| `packages/visual-regression-runner/` | The Job that runs one visual regression run: set-up, capture, compare, report, upload and clean-up, through the run's own routes. Its image is `docker/visual-regression-runner/` |
 | `src/app/api/agent/**` | Agent API route handlers, each wrapped in `agentRoute` / `ownedAgentRoute` (`src/agent-api/route.ts`) |
-| `src/app/api/virtual/**`, `src/app/api/orchestrator/**` | Pod routes (`virtualRoute`, its own launch token only) and orchestrator routes (`orchestratorRoute`); 404 unless `VIRTUAL_AGENTS_ENABLED=true` |
+| `src/app/api/virtual/**`, `src/app/api/orchestrator/**`, `src/app/api/visual-regression-runs/**` | Pod routes (`virtualRoute`, its own launch token only), orchestrator routes (`orchestratorRoute`) and the visual regression runner's routes (`visualRegressionRunRoute`, the run's own token, only while it runs); 404 unless `VIRTUAL_AGENTS_ENABLED=true` |
 | `src/agent-auth/` | Bearer validation against the tenant JWKS, launch-token callers, the orchestrator's app-only token, and the `AGENT_AUTH_DISABLED` dev bypasses |
 | `src/auth/`, `src/app/auth/` | Web SSO: openid-client code flow with PKCE, sealed `ah_session` cookie keyed by `oid`/`tid` |
 | `src/viewer/` | Who is using the web UI, and their model route, which `modelRouteFor` alone decides |
@@ -37,10 +39,10 @@ contract changes. Running virtual agents is [`docs/virtual-agents.md`](docs/virt
 | `src/credentials/` | Per-person credentials, CLAUDE.md and git identity: value checks, Key Vault and local encrypted stores, metadata rows |
 | `src/virtual-agents/` | Virtual agents: flag and settings, lifecycle, limits, launch tokens, plugins, store, sign-ins, sweep and views |
 | `src/assistant/`, `src/app/assistant/` | The CFT Workspace. Stores by concern (`conversation-row.ts`, `assistant-store.ts`, `conversation-store.ts`, `local-chat-store.ts`, `session-store.ts`, `artefact-store.ts`, `search-store.ts`, …), each beside a pure `<name>.ts`: exports, lookups, uploads, shares, forks, models, memory, templates, Welsh, the morning briefing. Settings are `components/assistant/SettingsDialog.tsx` |
-| `src/port-viewer/` | The viewer that serves virtual agents' web servers and feedback links' prototypes on `AGENT_HUB_VIEWER_HOST`, the tickets the hub hands out for each, and the feedback widget's bundle |
+| `src/port-viewer/` | The viewer that serves virtual agents' web servers, feedback links' prototypes and visual regression reports on `AGENT_HUB_VIEWER_HOST`, the tickets the hub hands out for each, and the feedback widget's bundle |
 | `src/visual-regression/`, `src/app/assistant/visual-regression/` | The visual regression tool: verifications of a new service against the one it replaces, their store, schemas, sweep and pages. Components are `components/visual-regression/`; see [`docs/visual-regression.md`](docs/visual-regression.md) |
 | `src/realtime/` | `hub_events` NOTIFY payloads, the per-pod LISTEN connection and in-process hub, SSE framing, the agent and UI streams |
-| `src/orchestrator/`, `src/cli/orchestrator.ts` | The virtual-agent orchestrator, run from the same image. Nothing here uses the `@/` alias |
+| `src/orchestrator/`, `src/cli/orchestrator.ts` | The virtual-agent orchestrator, run from the same image, which also runs each visual regression run as a Job (`runs.ts`). Nothing here uses the `@/` alias |
 | `src/platform/` | Where the database is (`database-target.ts`) and whether a process may read the Key Vault (`secrets.ts`) |
 | `src/health/` | The probes behind `/health`, `/health/liveness` and `/health/readiness`, which query no database |
 | `src/store/` | Prisma singleton, `DATABASE_URL` assembly, the boot-time migrator |

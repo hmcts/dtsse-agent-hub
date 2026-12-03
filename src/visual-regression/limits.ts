@@ -16,3 +16,22 @@ export const ARCHIVED_VERIFICATION_DAYS = 7;
 
 /** Verifications the tool's landing page lists, most recently changed first. */
 export const MAX_VERIFICATIONS_LISTED = 200;
+
+/** The most a set-up holds of each part, and of the whole when it is written out as JSON. */
+export const MAX_SETUP_PAGES = 1_000;
+export const MAX_SETUP_JOURNEYS = 100;
+export const MAX_SETUP_FILES = 500;
+export const MAX_SETUP_SIGN_INS = 20;
+export const MAX_SETUP_TAGS = 20;
+export const MAX_SETUP_ID = 120;
+export const MAX_SETUP_DESCRIPTION = 500;
+export const MAX_SETUP_BYTES = 512 * 1024;
+
+/** Runs the Runs tab lists, newest first. */
+export const MAX_RUNS_LISTED = 100;
+/** How long a run may take before it is timed out: ui-baseline's whole-service check takes up to two hours. */
+export const RUN_LIMIT_SECONDS = 3 * 60 * 60;
+/** How much of the end of a run's log the hub keeps for its page. */
+export const MAX_RUN_LOG = 64 * 1024;
+/** The longest error a run keeps; the migration checks the same. */
+export const MAX_RUN_ERROR = 2_000;

@@ -5,7 +5,7 @@
     "email": "hmcts@justice.gov.uk"
   },
   "metadata": {
-    "description": "Plugins the agent hub puts on virtual agents: slides, m365, m365-files and feedback-scenarios on every one, and the others for people who tick them. Anyone can also install them into Claude Code beside a cft-workspace checkout."
+    "description": "Plugins the agent hub puts on virtual agents: slides, m365, m365-files, feedback-scenarios and visual-regression on every one, and the others for people who tick them. Anyone can also install them into Claude Code beside a cft-workspace checkout."
   },
   "plugins": [
     {
@@ -32,6 +32,11 @@
       "name": "feedback-scenarios",
       "source": "./packages/agent-hub/plugins/feedback-scenarios",
       "description": "Write, push and try the scenarios of a prototype feedback project: user stories and the recipes that set their cases up"
+    },
+    {
+      "name": "visual-regression",
+      "source": "./packages/agent-hub/plugins/visual-regression",
+      "description": "Draft the set-up of a visual regression verification: the pages, journeys, files and sign-ins a run compares between a service and the one that replaces it"
     }
   ]
 }
