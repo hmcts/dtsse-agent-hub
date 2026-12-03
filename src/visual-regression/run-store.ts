@@ -506,3 +506,23 @@ export async function endRunForOrchestrator(
   }
   await endRun(prisma, runId, end, now);
 }
+
+/** The verification of a run whose report `viewerOid` may read: they are on its team and it has one. */
+export async function readableReport(db: Database, viewerOid: string, runId: string): Promise<{ verificationId: string } | undefined> {
+  if (!isUuid(runId)) {
+    return undefined;
+  }
+  const run = await db.visualRegressionRun.findUnique({ where: { id: runId }, select: { verificationId: true } });
+  if (run === null) {
+    return undefined;
+  }
+  try {
+    await runReportPath(db, viewerOid, run.verificationId, runId);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) {
+      return undefined;
+    }
+    throw error;
+  }
+  return { verificationId: run.verificationId };
+}

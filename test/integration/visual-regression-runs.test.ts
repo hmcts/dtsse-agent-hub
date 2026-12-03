@@ -12,6 +12,7 @@ import {
   getRun,
   listRuns,
   RUNNER_SILENCE_MS,
+  readableReport,
   recordRunJob,
   reportRunProgress,
   runnerRun,
@@ -403,6 +404,24 @@ describe("visual regression runs", () => {
     // Assert
     expect(path).toBe(`runs/${baseline}/report`);
     expect(status).toBe(404);
+  });
+
+  it("should open a run's report to its team alone, and to nobody while it has none", async () => {
+    // Arrange
+    const baseline = await recordedBaseline();
+    const queued = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
+
+    // Act
+    const readers = [
+      await readableReport(prisma, BOB.oid, baseline),
+      await readableReport(prisma, CAROL.oid, baseline),
+      await readableReport(prisma, BOB.oid, queued.id),
+      await readableReport(prisma, BOB.oid, "8b9c1d1e-0000-4000-8000-000000000001"),
+      await readableReport(prisma, BOB.oid, "not-a-run")
+    ];
+
+    // Assert
+    expect(readers).toEqual([{ verificationId }, undefined, undefined, undefined, undefined]);
   });
 });
 
