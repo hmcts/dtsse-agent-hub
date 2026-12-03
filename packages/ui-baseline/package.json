@@ -1,0 +1,30 @@
+{
+  "name": "@hmcts-cft/ui-baseline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ui-baseline's comparison engine, copied from hmcts/cath-service: captures pages and journeys in headless Chromium and compares two runs' accessibility trees, frames, metadata, axe results and PDF and Excel files.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "yarn run -T tsc -p tsconfig.build.json",
+    "clean": "rm -rf dist coverage",
+    "typecheck": "yarn run -T tsc -p tsconfig.json --noEmit",
+    "test": "yarn run -T vitest run",
+    "test:coverage": "yarn run -T vitest run --coverage"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@azure/identity": "4.14.1",
+    "@azure/storage-blob": "12.34.0",
+    "exceljs": "4.4.0",
+    "pdfjs-dist": "6.5.438",
+    "playwright": "1.64.1"
+  },
+  "devDependencies": {
+    "@types/supertest": "7.2.1",
+    "supertest": "7.2.2"
+  }
+}

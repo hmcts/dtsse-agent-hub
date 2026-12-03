@@ -12,6 +12,7 @@
 !packages/scenario-runner/tsconfig.json
 !packages/scenario-runner/tsconfig.build.json
 !packages/scenario-runner/src/
+!packages/ui-baseline/package.json
 !tsconfig.json
 !tsconfig.cli.json
 !next.config.mjs

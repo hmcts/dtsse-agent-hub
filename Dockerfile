@@ -18,6 +18,7 @@ COPY --chown=hmcts:hmcts .yarn ./.yarn
 COPY --chown=hmcts:hmcts packages/agent-hub/package.json ./packages/agent-hub/
 COPY --chown=hmcts:hmcts packages/bulk-scan-spec/package.json ./packages/bulk-scan-spec/
 COPY --chown=hmcts:hmcts packages/scenario-runner/package.json ./packages/scenario-runner/
+COPY --chown=hmcts:hmcts packages/ui-baseline/package.json ./packages/ui-baseline/
 
 RUN yarn install --immutable
 
@@ -53,6 +54,7 @@ COPY --chown=hmcts:hmcts .yarn ./.yarn
 COPY --chown=hmcts:hmcts packages/agent-hub/package.json ./packages/agent-hub/
 COPY --chown=hmcts:hmcts packages/bulk-scan-spec/package.json ./packages/bulk-scan-spec/
 COPY --chown=hmcts:hmcts packages/scenario-runner/package.json ./packages/scenario-runner/
+COPY --chown=hmcts:hmcts packages/ui-baseline/package.json ./packages/ui-baseline/
 RUN yarn workspaces focus --production 2>/dev/null || yarn install --immutable
 
 COPY --from=build --chown=hmcts:hmcts /app/.next/standalone ./
