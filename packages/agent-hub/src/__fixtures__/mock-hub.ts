@@ -25,6 +25,16 @@ export const QUESTION_OFFER_WINDOW_MS = 2 * 60 * 60_000;
 export type Person = { oid: string; name?: string; email?: string | null };
 export type Skill = { name?: unknown; description?: unknown };
 /** A feedback project a pod may write the scenarios of, and what trying each of them answers. */
+export type MockVerification = {
+  /** False for a verification the pod's owner is on the team of but that none of its conversations drafts. */
+  drafting: boolean;
+  /** The conversation the hub grants; another or none is refused like a pod that does not draft the set-up. */
+  conversation?: string;
+  verification: Record<string, unknown>;
+  setup: { version: number; saved_at: string; content: unknown } | null;
+  secret_names: string[];
+};
+
 export type MockFeedbackProject = {
   /** False for a project the pod's owner is on the team of but that none of its conversations writes. */
   generating: boolean;
@@ -378,6 +388,7 @@ export function createMockHub({
   const lookupAnswers: { virtual_id: string; lookup_id: string; body: Record<string, unknown> }[] = [];
   // project id → the scenarios a pod writing it may read, replace and try
   const feedbackProjects = new Map<string, MockFeedbackProject>();
+  const verifications = new Map<string, MockVerification>();
   const welshAnswers: { virtual_id: string; job_id: string; body: Record<string, unknown> }[] = [];
   // job id → a deck build a pod may read, and every answer a supervisor gave to one
   const deckBuilds = new Map<string, MockDeckBuild & { virtualId: string; answered: boolean }>();
@@ -691,6 +702,31 @@ export function createMockHub({
     return send(res, 404, { error: "not found" });
   }
 
+  function handleVerificationSetup(res: ServerResponse, method: string, verificationId: string, body: Body, conversation: string | undefined) {
+    const entry = verifications.get(verificationId);
+    if (entry === undefined) {
+      return send(res, 404, { error: "not found" });
+    }
+    if (!entry.drafting || (entry.conversation !== undefined && entry.conversation !== conversation)) {
+      return send(res, 403, { error: "this conversation was not started to draft that verification's set-up" });
+    }
+    if (method === "GET") {
+      return send(res, 200, { verification: entry.verification, setup: entry.setup, secret_names: entry.secret_names });
+    }
+    if (method === "PUT") {
+      if (entry.verification.archived === true) {
+        return send(res, 409, { error: "that verification is archived" });
+      }
+      if (!Array.isArray(body.pages)) {
+        return send(res, 400, { error: "pages: expected array\npages: required" });
+      }
+      const version = (entry.setup?.version ?? 0) + 1;
+      entry.setup = { version, saved_at: "2026-12-03T09:00:00.000Z", content: body };
+      return send(res, 200, { version });
+    }
+    return send(res, 404, { error: "not found" });
+  }
+
   function handleVirtual(
     req: IncomingMessage,
     res: ServerResponse,
@@ -802,6 +838,9 @@ export function createMockHub({
         deckBuildAnswers.push({ virtual_id: id, job_id: kind, ...(octets ? { pptx: octets } : { error: body.error }) });
         return send(res, 204);
       }
+    }
+    if (area === "visual-regression" && kind && sub === "setup" && parts[6] === undefined) {
+      return handleVerificationSetup(res, req.method ?? "", kind, body, req.headers["x-agent-hub-conversation"] as string | undefined);
     }
     if (area === "feedback" && kind === "scenarios" && sub) {
       return handleFeedbackScenarios(res, req.method ?? "", sub, parts[6], body, req.headers["x-agent-hub-conversation"] as string | undefined);
@@ -1981,6 +2020,7 @@ export function createMockHub({
     podJobRefusals,
     docmosisIndexAnswers,
     feedbackProjects,
+    verifications,
     attachments,
     sessionStreams,
     // A wake for one of a virtual agent's conversations: kept, and sent on every sessions stream, until a session

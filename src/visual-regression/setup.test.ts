@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { selectSetup, setupCounts, type VerificationSetup, verificationSetup } from "./setup.ts";
 
@@ -197,5 +198,19 @@ describe("selectSetup", () => {
 
     // Assert
     expect(selection).toEqual({ pages: [], journeys: [expect.objectContaining({ id: "subscription-basket" })], files: [] });
+  });
+});
+
+describe("the visual-regression-setup skill", () => {
+  it("should teach a worked example the set-up accepts", () => {
+    // Arrange
+    const skill = readFileSync(new URL("../../packages/agent-hub/plugins/visual-regression/skills/visual-regression-setup/SKILL.md", import.meta.url), "utf8");
+    const example = [...skill.matchAll(/```json\n([\s\S]*?)```/g)].at(-1)?.[1];
+
+    // Act
+    const parsed = verificationSetup.safeParse(JSON.parse(example ?? "null"));
+
+    // Assert
+    expect(parsed.error?.issues ?? []).toEqual([]);
   });
 });

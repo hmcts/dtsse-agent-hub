@@ -540,6 +540,23 @@ export type FeedbackScenariosResponse = {
 
 export type FeedbackScenariosPut = { groups: number; scenarios: number };
 
+/** A verification whose set-up the pod is drafting, its current set-up, and the names of the secrets it holds. */
+export type VerificationSetupResponse = {
+  verification: {
+    id: string;
+    name: string;
+    reference_url: string;
+    target_url: string;
+    scope: string;
+    scope_value: string | null;
+    archived: boolean;
+  };
+  setup: { version: number; saved_at: string; content: unknown } | null;
+  secret_names: string[];
+};
+
+export type VerificationSetupPut = { version: number };
+
 /** How one try of a scenario on the runner ended. */
 export type FeedbackScenarioTest = {
   scenario_id: string;

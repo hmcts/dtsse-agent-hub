@@ -345,8 +345,9 @@ describe("hubPlugins", () => {
     const m365 = installBundled("m365", l.project);
     const files = installBundled("m365-files", l.project);
     const scenarios = installBundled("feedback-scenarios", l.project);
+    const regression = installBundled("visual-regression", l.project);
     const welsh = installBundled("welsh", l.project);
-    const dirs = [welsh, scenarios, files, slides, m365].join(path.delimiter);
+    const dirs = [welsh, regression, scenarios, files, slides, m365].join(path.delimiter);
     const env = { AGENT_HUB_PLUGINS: "pcs,welsh,slides,welsh", [BUNDLED_DIRS_VAR]: dirs };
 
     // Act
@@ -358,10 +359,11 @@ describe("hubPlugins", () => {
       { name: "m365", dir: m365 },
       { name: "m365-files", dir: files },
       { name: "feedback-scenarios", dir: scenarios },
+      { name: "visual-regression", dir: regression },
       { name: "welsh", dir: welsh },
       { name: "pcs", dir: path.join(l.project, "apps", "pcs", ".claude") }
     ]);
-    expect(found.slice(0, 5).map((plugin) => plugin.name)).toEqual(loadedBundled(env));
+    expect(found.slice(0, 6).map((plugin) => plugin.name)).toEqual(loadedBundled(env));
   });
 
   it("should skip an entry whose source is missing when the marketplace is malformed", () => {

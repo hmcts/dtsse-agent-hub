@@ -181,6 +181,7 @@ model User {
   feedbackProjectStates         FeedbackProjectPerson[]
   feedbackRefinements           FeedbackRefinement[]
   feedbackScenarioGenerations   FeedbackScenarioGeneration[]
+  visualRegressionDraftings     VisualRegressionDrafting[]
   visualRegressionVerifications VisualRegressionVerification[] @relation("visualRegressionOwner")
   visualRegressionMemberships   VisualRegressionMember[]       @relation("visualRegressionMember")
   visualRegressionMembersAdded  VisualRegressionMember[]       @relation("visualRegressionMemberAddedBy")
@@ -587,6 +588,7 @@ model AssistantConversation {
   documents                  AssistantDocument[]
   feedbackRefinement         FeedbackRefinement?
   feedbackScenarioGeneration FeedbackScenarioGeneration?
+  visualRegressionDrafting   VisualRegressionDrafting?
   scheduledRuns              AssistantScheduledRun[]
 
   @@index([ownerOid, lastActiveAt(sort: Desc)], map: "assistant_conversation_owner_active_idx")
@@ -1645,16 +1647,33 @@ model VisualRegressionVerification {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner    User                     @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
-  members  VisualRegressionMember[]
-  people   VisualRegressionPerson[]
-  setups   VisualRegressionSetup[]  @relation("visualRegressionSetups")
-  setup    VisualRegressionSetup?   @relation("visualRegressionCurrentSetup", fields: [id, setupVersion], references: [verificationId, version], onDelete: NoAction, onUpdate: NoAction)
-  runs     VisualRegressionRun[]    @relation("visualRegressionRuns")
-  baseline VisualRegressionRun?     @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
+  owner     User                       @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
+  members   VisualRegressionMember[]
+  people    VisualRegressionPerson[]
+  setups    VisualRegressionSetup[]    @relation("visualRegressionSetups")
+  setup     VisualRegressionSetup?     @relation("visualRegressionCurrentSetup", fields: [id, setupVersion], references: [verificationId, version], onDelete: NoAction, onUpdate: NoAction)
+  runs      VisualRegressionRun[]      @relation("visualRegressionRuns")
+  baseline  VisualRegressionRun?       @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
+  draftings VisualRegressionDrafting[]
 
   @@index([ownerOid, createdAt], map: "visual_regression_verification_owner_idx")
   @@map("visual_regression_verification")
+}
+
+/// A conversation the owner started to draft the verification's set-up, which is what lets its pod save one.
+model VisualRegressionDrafting {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  verificationId String   @map("verification_id") @db.Uuid
+  conversationId String   @unique @map("conversation_id") @db.Uuid
+  ownerOid       String   @map("owner_oid")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  verification VisualRegressionVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+  conversation AssistantConversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  owner        User                         @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
+
+  @@index([verificationId, createdAt], map: "visual_regression_drafting_verification_idx")
+  @@map("visual_regression_drafting")
 }
 
 model VisualRegressionMember {
