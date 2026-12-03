@@ -1719,6 +1719,8 @@ model VisualRegressionRun {
   scopeValue        String?   @map("scope_value")
   setupVersion      Int       @map("setup_version")
   baselineRunId     String?   @map("baseline_run_id") @db.Uuid
+  /// SHA-256 of the runner's bearer, while it is running.
+  runTokenHash      Bytes?    @map("run_token_hash")
   jobName           String?   @map("job_name")
   /// {phase, done, total}, as the runner last said.
   progress          Json      @default("{}")
