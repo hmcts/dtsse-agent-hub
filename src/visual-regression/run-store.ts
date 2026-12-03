@@ -1,0 +1,359 @@
+import { canCancelVisualRegressionRun, canStartVisualRegressionRun } from "../access/rules.ts";
+import { HttpError } from "../agent-api/http.ts";
+import { isUuid } from "../agents/ids.ts";
+import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
+import { MAX_RUN_LOG, MAX_RUNS_LISTED } from "./limits.ts";
+import { canMove, type EndedStatus, hasEnded, isRunKind, isRunStatus, type RunKind, type RunStatus, runExpiry } from "./run.ts";
+import type { StartRunInput } from "./schemas.ts";
+import { announceVerification, teamVerification, type VerificationPerson } from "./store.ts";
+import { isScope, type Scope } from "./verification.ts";
+
+/**
+ * Runs of a verification: the team starts and reads them, and the owner or whoever started one cancels it. The
+ * orchestrator claims queued runs one at a time per verification and the runner reports how each goes; those calls
+ * come with their own credentials, so they take no viewer.
+ */
+
+export interface RunProgress {
+  phase: string;
+  done: number;
+  total: number;
+}
+
+export interface RunSummary {
+  id: string;
+  kind: RunKind;
+  status: RunStatus;
+  startedBy: VerificationPerson;
+  referenceUrl: string;
+  targetUrl: string;
+  scope: Scope;
+  scopeValue: string | null;
+  setupVersion: number;
+  baselineRunId: string | null;
+  /** Whether it is the baseline the verification's checks now compare with. */
+  currentBaseline: boolean;
+  progress: RunProgress | null;
+  hasReport: boolean;
+  error: string | null;
+  cancelRequested: boolean;
+  /** Whether the viewer may cancel it now (`canCancelVisualRegressionRun`). */
+  cancellable: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface RunView extends RunSummary {
+  logTail: string;
+  summary: unknown;
+}
+
+/** A run the orchestrator has claimed, with what it needs to apply its Job. */
+export interface ClaimedRun {
+  id: string;
+  verificationId: string;
+  kind: RunKind;
+}
+
+/** What the runner says when a run ends. */
+export interface RunEnd {
+  status: EndedStatus;
+  summary?: unknown;
+  error?: string | null;
+  reportPath?: string | null;
+}
+
+const RUN_NOT_FOUND = "that run is not there";
+const PERSON = { select: { oid: true, name: true, email: true } } as const;
+
+const RUN_SELECT = {
+  id: true,
+  kind: true,
+  status: true,
+  referenceUrl: true,
+  targetUrl: true,
+  scope: true,
+  scopeValue: true,
+  setupVersion: true,
+  baselineRunId: true,
+  progress: true,
+  reportPath: true,
+  error: true,
+  cancelRequestedAt: true,
+  startedByOid: true,
+  createdAt: true,
+  startedAt: true,
+  endedAt: true,
+  expiresAt: true,
+  startedBy: PERSON
+} as const;
+
+type RunRow = Prisma.VisualRegressionRunGetPayload<{ select: typeof RUN_SELECT }>;
+
+function storedProgress(value: unknown): RunProgress | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const { phase, done, total } = value as Record<string, unknown>;
+  return typeof phase === "string" && typeof done === "number" && typeof total === "number" ? { phase, done, total } : null;
+}
+
+function summaryOf(row: RunRow, viewerOid: string, access: "owner" | "member", baselineRunId: string | null): RunSummary {
+  if (!isRunKind(row.kind) || !isRunStatus(row.status) || !isScope(row.scope)) {
+    throw new Error(`a run holds a kind, status or scope this build does not know: ${row.kind}, ${row.status}, ${row.scope}`);
+  }
+  const status = row.status;
+  return {
+    id: row.id,
+    kind: row.kind,
+    status,
+    startedBy: row.startedBy,
+    referenceUrl: row.referenceUrl,
+    targetUrl: row.targetUrl,
+    scope: row.scope,
+    scopeValue: row.scopeValue,
+    setupVersion: row.setupVersion,
+    baselineRunId: row.baselineRunId,
+    currentBaseline: row.id === baselineRunId,
+    progress: storedProgress(row.progress),
+    hasReport: row.reportPath !== null,
+    error: row.error,
+    cancelRequested: row.cancelRequestedAt !== null,
+    cancellable: !hasEnded(status) && row.cancelRequestedAt === null && canCancelVisualRegressionRun(viewerOid, access, row),
+    createdAt: row.createdAt.toISOString(),
+    startedAt: row.startedAt?.toISOString() ?? null,
+    endedAt: row.endedAt?.toISOString() ?? null,
+    expiresAt: row.expiresAt?.toISOString() ?? null
+  };
+}
+
+async function currentBaseline(db: Database, verificationId: string): Promise<string | null> {
+  const row = await db.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { baselineRunId: true } });
+  return row.baselineRunId;
+}
+
+/**
+ * Queues a run. A check needs a baseline to compare with, and either needs a saved set-up; both are taken as they are
+ * now, along with the verification's addresses and, unless `input` narrows it, its scope.
+ */
+export async function startRun(
+  prisma: PrismaClient,
+  viewerOid: string,
+  verificationId: string,
+  input: StartRunInput,
+  now: Date = new Date()
+): Promise<RunView> {
+  const { verification, access } = await teamVerification(prisma, viewerOid, verificationId);
+  if (!canStartVisualRegressionRun(access)) {
+    throw new HttpError(404, RUN_NOT_FOUND);
+  }
+  if (verification.archivedAt !== null) {
+    throw new HttpError(409, "that verification is archived");
+  }
+  const id = await prisma.$transaction(async (tx) => {
+    const current = await tx.visualRegressionVerification.findUniqueOrThrow({
+      where: { id: verificationId },
+      select: { referenceUrl: true, targetUrl: true, scope: true, scopeValue: true, setupVersion: true, baselineRunId: true }
+    });
+    if (current.setupVersion === null) {
+      throw new HttpError(409, "save the verification's set-up before starting a run");
+    }
+    if (input.kind === "check" && current.baselineRunId === null) {
+      throw new HttpError(409, "record a baseline before checking against it");
+    }
+    const scope = input.scope ?? { scope: current.scope, scopeValue: current.scopeValue };
+    const run = await tx.visualRegressionRun.create({
+      data: {
+        verificationId,
+        kind: input.kind,
+        startedByOid: viewerOid,
+        referenceUrl: current.referenceUrl,
+        targetUrl: current.targetUrl,
+        scope: scope.scope,
+        scopeValue: scope.scopeValue,
+        setupVersion: current.setupVersion,
+        baselineRunId: input.kind === "check" ? current.baselineRunId : null,
+        createdAt: now,
+        updatedAt: now
+      },
+      select: { id: true }
+    });
+    await announceVerification(tx, verificationId);
+    return run.id;
+  });
+  return await getRun(prisma, viewerOid, verificationId, id);
+}
+
+/** The verification's runs, newest first. */
+export async function listRuns(db: Database, viewerOid: string, verificationId: string): Promise<RunSummary[]> {
+  const { access } = await teamVerification(db, viewerOid, verificationId);
+  const baseline = await currentBaseline(db, verificationId);
+  const rows = await db.visualRegressionRun.findMany({
+    where: { verificationId },
+    select: RUN_SELECT,
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    take: MAX_RUNS_LISTED
+  });
+  return rows.map((row) => summaryOf(row, viewerOid, access, baseline));
+}
+
+/** One run, with the end of its log and what it found. */
+export async function getRun(db: Database, viewerOid: string, verificationId: string, runId: string): Promise<RunView> {
+  const { access } = await teamVerification(db, viewerOid, verificationId);
+  if (!isUuid(runId)) {
+    throw new HttpError(404, RUN_NOT_FOUND);
+  }
+  const row = await db.visualRegressionRun.findFirst({ where: { id: runId, verificationId }, select: { ...RUN_SELECT, logTail: true, summary: true } });
+  if (row === null) {
+    throw new HttpError(404, RUN_NOT_FOUND);
+  }
+  return { ...summaryOf(row, viewerOid, access, await currentBaseline(db, verificationId)), logTail: row.logTail, summary: row.summary };
+}
+
+/** Where a run's report is, for the team alone: a 404 for anyone else, or while it has none. */
+export async function runReportPath(db: Database, viewerOid: string, verificationId: string, runId: string): Promise<string> {
+  const run = await getRun(db, viewerOid, verificationId, runId);
+  const row = await db.visualRegressionRun.findUniqueOrThrow({ where: { id: run.id }, select: { reportPath: true } });
+  if (row.reportPath === null) {
+    throw new HttpError(404, "that run has no report");
+  }
+  return row.reportPath;
+}
+
+/**
+ * Cancels a run. A queued one ends at once; a running one is asked to stop, and ends once the orchestrator has stopped
+ * its Job, which plays clean-up on the way out.
+ */
+export async function cancelRun(prisma: PrismaClient, viewerOid: string, verificationId: string, runId: string, now: Date = new Date()): Promise<RunView> {
+  const run = await getRun(prisma, viewerOid, verificationId, runId);
+  const { access } = await teamVerification(prisma, viewerOid, verificationId);
+  if (!canCancelVisualRegressionRun(viewerOid, access, { startedByOid: run.startedBy.oid })) {
+    throw new HttpError(403, "only the verification's owner or whoever started the run can cancel it");
+  }
+  if (hasEnded(run.status)) {
+    throw new HttpError(409, "that run has ended");
+  }
+  await prisma.$transaction(async (tx) => {
+    const retention = await tx.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { retentionDays: true } });
+    const queued = await tx.visualRegressionRun.updateMany({
+      where: { id: runId, status: "queued" },
+      data: { status: "cancelled", endedAt: now, expiresAt: runExpiry(now, retention.retentionDays), updatedAt: now }
+    });
+    if (queued.count === 0) {
+      await tx.visualRegressionRun.updateMany({
+        where: { id: runId, status: "running", cancelRequestedAt: null },
+        data: { cancelRequestedAt: now, updatedAt: now }
+      });
+    }
+    await announceVerification(tx, verificationId);
+  });
+  return await getRun(prisma, viewerOid, verificationId, runId);
+}
+
+/**
+ * Claims the oldest queued run of each verification that has none running, oldest first and at most `limit`, and
+ * marks each running. Only the orchestrator that holds the lease claims, and the unique index on running runs refuses
+ * a second turn for a verification should two ever overlap.
+ */
+export async function claimRuns(prisma: PrismaClient, limit: number, now: Date = new Date()): Promise<ClaimedRun[]> {
+  return await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string; verificationId: string; kind: string }[]>`
+      WITH next AS (
+        SELECT DISTINCT ON (q.verification_id) q.id, q.created_at
+          FROM visual_regression_run q
+          JOIN visual_regression_verification v ON v.id = q.verification_id
+         WHERE q.status = 'queued'
+           AND v.archived_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM visual_regression_run x WHERE x.verification_id = q.verification_id AND x.status = 'running')
+         ORDER BY q.verification_id, q.created_at, q.id
+      ), chosen AS (
+        SELECT id FROM next ORDER BY created_at, id LIMIT ${limit}
+      )
+      UPDATE visual_regression_run r
+         SET status = 'running', started_at = ${now}, updated_at = ${now}
+        FROM chosen
+       WHERE r.id = chosen.id AND r.status = 'queued'
+      RETURNING r.id::text AS id, r.verification_id::text AS "verificationId", r.kind`;
+    for (const verificationId of new Set(rows.map((row) => row.verificationId))) {
+      await announceVerification(tx, verificationId);
+    }
+    return rows.map((row) => {
+      if (!isRunKind(row.kind)) {
+        throw new Error(`a run holds a kind this build does not know: ${row.kind}`);
+      }
+      return { id: row.id, verificationId: row.verificationId, kind: row.kind };
+    });
+  });
+}
+
+/** Records the Job the orchestrator applied for a running run. */
+export async function recordRunJob(prisma: PrismaClient, runId: string, jobName: string, now: Date = new Date()): Promise<void> {
+  await prisma.visualRegressionRun.updateMany({ where: { id: runId, status: "running" }, data: { jobName, updatedAt: now } });
+}
+
+/** What the runner last said: how far it has got, and the end of its log. Answers whether it has been asked to stop. */
+export async function reportRunProgress(
+  prisma: PrismaClient,
+  runId: string,
+  report: { progress: RunProgress; logTail: string },
+  now: Date = new Date()
+): Promise<{ cancelRequested: boolean }> {
+  return await prisma.$transaction(async (tx) => {
+    const run = await tx.visualRegressionRun.findUnique({ where: { id: runId }, select: { verificationId: true, status: true, cancelRequestedAt: true } });
+    if (run === null || run.status !== "running") {
+      throw new HttpError(409, "that run is not running");
+    }
+    await tx.visualRegressionRun.update({
+      where: { id: runId },
+      data: { progress: { ...report.progress }, logTail: report.logTail.slice(-MAX_RUN_LOG), updatedAt: now }
+    });
+    await announceVerification(tx, run.verificationId);
+    return { cancelRequested: run.cancelRequestedAt !== null };
+  });
+}
+
+/**
+ * Ends a run. A baseline that passed becomes the verification's baseline, and the one it replaces starts to expire;
+ * every other ended run expires after the verification's retention.
+ */
+export async function endRun(prisma: PrismaClient, runId: string, end: RunEnd, now: Date = new Date()): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const [run] = await tx.$queryRaw<{ verificationId: string; kind: string; status: string }[]>`
+      SELECT verification_id::text AS "verificationId", kind, status FROM visual_regression_run WHERE id = ${runId}::uuid FOR UPDATE`;
+    if (run === undefined) {
+      throw new HttpError(404, RUN_NOT_FOUND);
+    }
+    if (!isRunStatus(run.status) || !canMove(run.status, end.status)) {
+      throw new HttpError(409, `a run that is ${run.status} cannot become ${end.status}`);
+    }
+    const verification = await tx.visualRegressionVerification.findUniqueOrThrow({
+      where: { id: run.verificationId },
+      select: { retentionDays: true, baselineRunId: true }
+    });
+    const becomesBaseline = run.kind === "baseline" && end.status === "passed";
+    await tx.visualRegressionRun.update({
+      where: { id: runId },
+      data: {
+        status: end.status,
+        endedAt: now,
+        expiresAt: becomesBaseline ? null : runExpiry(now, verification.retentionDays),
+        ...(end.summary === undefined ? {} : { summary: end.summary as Prisma.InputJsonValue }),
+        error: end.error ?? null,
+        reportPath: end.reportPath ?? null,
+        updatedAt: now
+      }
+    });
+    if (becomesBaseline) {
+      if (verification.baselineRunId !== null) {
+        await tx.visualRegressionRun.update({
+          where: { id: verification.baselineRunId },
+          data: { expiresAt: runExpiry(now, verification.retentionDays), updatedAt: now }
+        });
+      }
+      await tx.visualRegressionVerification.update({ where: { id: run.verificationId }, data: { baselineRunId: runId, updatedAt: now } });
+    }
+    await announceVerification(tx, run.verificationId);
+  });
+}

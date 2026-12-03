@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
+import { scenarioSecretBody } from "../feedback/scenario-secrets.ts";
 import {
   DEFAULT_RETENTION_DAYS,
   MAX_MEMBERS,
@@ -9,6 +10,8 @@ import {
   MAX_VERIFICATION_NAME,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
+import { RUN_KINDS } from "./run.ts";
+import { verificationSetup } from "./setup.ts";
 import { isServiceUrl, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
@@ -93,3 +96,27 @@ export const verificationSettingsBody = z
 export type VerificationSettingsInput = z.output<typeof verificationSettingsBody>;
 
 export const verificationMembersBody = z.strictObject({ member_oids: memberOids }).transform((body) => ({ memberOids: body.member_oids }));
+
+/** A run to start: a baseline or a check, of the verification's own scope unless another is given. */
+export const startRunBody = z
+  .strictObject({
+    kind: z.enum(RUN_KINDS),
+    scope: scope.optional(),
+    scope_value: scopeValue.nullable().optional()
+  })
+  .superRefine((body, context) => {
+    if (body.scope !== undefined) {
+      scoped(body, context);
+    } else if (body.scope_value != null) {
+      context.addIssue({ code: "custom", path: ["scope_value"], message: "give the scope it narrows" });
+    }
+  })
+  .transform((body) => ({ kind: body.kind, scope: body.scope === undefined ? null : scopeOf(body) }));
+
+export type StartRunInput = z.output<typeof startRunBody>;
+
+/** One secret a set-up names as `{{secret:<name>}}`, and its value, which is never read back. */
+export const verificationSecretBody = scenarioSecretBody;
+
+/** The set-up as the owner saves it. */
+export const verificationSetupBody = verificationSetup;
