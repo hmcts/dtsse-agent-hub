@@ -366,7 +366,7 @@ function Item({
     );
   }
   return (
-    <li className="group flex items-start gap-3.5">
+    <li data-entry={item.key} className="group flex items-start gap-3.5">
       <span className="mt-px">
         <Mark size="sm" />
       </span>
@@ -936,7 +936,11 @@ export function ChatView({
    * somebody else's. Only a restart of the assistant gives the session the current client, so that is what is offered.
    */
   const restartNeeded = pod && sessionLacks(claim, status, "plain-prompt");
-  const scroller = useStickToBottom<HTMLDivElement>(`${thread.length}:${doing.state}`);
+  // An answer is read from its first line, so a long one arriving opens at its start, not its end. Only while it is
+  // the newest item: tool lines and notices after it are the session still going, and are followed to the bottom.
+  const newest = thread.at(-1);
+  const answerStart = newest?.type === "assistant" ? newest.key : null;
+  const scroller = useStickToBottom<HTMLDivElement>(`${thread.length}:${doing.state}`, answerStart);
   function markDocumentBusy(busy: boolean): void {
     documentBusy.current = busy;
   }

@@ -80,3 +80,87 @@ describe("useStickToBottom", () => {
     expect(scroller.scrollTop).toBe(400);
   });
 });
+
+/**
+ * Rows of `rowHeight`, the last of them `answerRows` tall and marked as the answer to read from its start. jsdom does
+ * no layout, so each row reports where it sits through `getBoundingClientRect`, from the scroller's own scroll.
+ */
+function Answered({ entries, answer, answerRows }: { entries: string[]; answer: string | null; answerRows: number }) {
+  const scroller = useStickToBottom<HTMLDivElement>(`${entries.length}:${answerRows}`, answer);
+  return (
+    <div ref={scroller.ref} onScroll={scroller.onScroll} data-testid="scroller">
+      {entries.map((entry) => (
+        <div key={entry} data-entry={entry === answer ? entry : undefined} data-rows={entry === answer ? answerRows : 1}>
+          {entry}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const ROW = 100;
+
+function laidOut(scroller: HTMLElement, clientHeight: number): void {
+  const rows = () => [...scroller.children].map((row) => Number((row as HTMLElement).dataset.rows));
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, value: clientHeight });
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => rows().reduce((sum, n) => sum + n * ROW, 0) });
+  scroller.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+  for (const [index, row] of [...scroller.children].entries()) {
+    (row as HTMLElement).getBoundingClientRect = () =>
+      ({
+        top:
+          rows()
+            .slice(0, index)
+            .reduce((sum, n) => sum + n * ROW, 0) - scroller.scrollTop
+      }) as DOMRect;
+  }
+}
+
+describe("useStickToBottom with an answer to read from its start", () => {
+  it("should show the start of an answer taller than the room left for it, and stay there as more arrives", () => {
+    const { rerender } = render(<Answered entries={["a", "b"]} answer={null} answerRows={1} />);
+    const scroller = screen.getByTestId("scroller");
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={5} />);
+    laidOut(scroller, 200);
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={6} />);
+
+    expect(scroller.scrollTop).toBe(200 - 12);
+    fireEvent.scroll(scroller);
+    rerender(<Answered entries={["a", "b", "c", "d"]} answer={null} answerRows={6} />);
+    expect(scroller.scrollTop).toBe(188);
+  });
+
+  it("should go to the bottom when the answer fits, and to its start once it has outgrown the room", () => {
+    const { rerender } = render(<Answered entries={["a", "b"]} answer={null} answerRows={1} />);
+    const scroller = screen.getByTestId("scroller");
+    laidOut(scroller, 300);
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={1} />);
+    laidOut(scroller, 300);
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={2} />);
+
+    expect(scroller.scrollTop).toBe(400);
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={5} />);
+    expect(scroller.scrollTop).toBe(188);
+  });
+
+  it("should not pull the reader back to an answer's start when they scrolled to the bottom for themselves", () => {
+    const { rerender } = render(<Answered entries={["a", "b"]} answer={null} answerRows={1} />);
+    const scroller = screen.getByTestId("scroller");
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={1} />);
+    laidOut(scroller, 300);
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={2} />);
+
+    scrollTo(scroller, 390);
+    rerender(<Answered entries={["a", "b", "c"]} answer="c" answerRows={5} />);
+    expect(scroller.scrollTop).toBe(700);
+  });
+
+  it("should follow to the bottom when no entry with the answer's key is rendered", () => {
+    const { rerender } = render(<Answered entries={["a"]} answer={null} answerRows={1} />);
+    const scroller = screen.getByTestId("scroller");
+    laidOut(scroller, 100);
+    rerender(<Answered entries={["a", "b"]} answer="missing" answerRows={1} />);
+
+    expect(scroller.scrollTop).toBe(200);
+  });
+});
