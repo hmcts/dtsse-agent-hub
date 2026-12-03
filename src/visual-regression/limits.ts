@@ -33,3 +33,5 @@ export const MAX_RUNS_LISTED = 100;
 export const RUN_LIMIT_SECONDS = 3 * 60 * 60;
 /** How much of the end of a run's log the hub keeps for its page. */
 export const MAX_RUN_LOG = 64 * 1024;
+/** The longest error a run keeps; the migration checks the same. */
+export const MAX_RUN_ERROR = 2_000;

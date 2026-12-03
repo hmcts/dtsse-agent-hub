@@ -4,7 +4,11 @@ import { isUuid } from "../agents/ids.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
 import { MAX_RUN_LOG, MAX_RUNS_LISTED } from "./limits.ts";
 import { canMove, type EndedStatus, hasEnded, isRunKind, isRunStatus, type RunKind, type RunStatus, runExpiry } from "./run.ts";
+import { buildRunSpec, type RunSpec } from "./run-spec.ts";
+import { mintRunToken, runTokenMatches } from "./run-token.ts";
 import type { StartRunInput } from "./schemas.ts";
+import { verificationSetup } from "./setup.ts";
+import { runSecrets } from "./setup-store.ts";
 import { announceVerification, teamVerification, type VerificationPerson } from "./store.ts";
 import { isScope, type Scope } from "./verification.ts";
 
@@ -55,6 +59,8 @@ export interface ClaimedRun {
   id: string;
   verificationId: string;
   kind: RunKind;
+  /** The runner's bearer, which the hub keeps only the hash of and hands out only here. */
+  token: string;
 }
 
 /** What the runner says when a run ends. */
@@ -63,6 +69,7 @@ export interface RunEnd {
   summary?: unknown;
   error?: string | null;
   reportPath?: string | null;
+  logTail?: string;
 }
 
 const RUN_NOT_FOUND = "that run is not there";
@@ -279,12 +286,16 @@ export async function claimRuns(prisma: PrismaClient, limit: number, now: Date =
     for (const verificationId of new Set(rows.map((row) => row.verificationId))) {
       await announceVerification(tx, verificationId);
     }
-    return rows.map((row) => {
+    const claimed: ClaimedRun[] = [];
+    for (const row of rows) {
       if (!isRunKind(row.kind)) {
         throw new Error(`a run holds a kind this build does not know: ${row.kind}`);
       }
-      return { id: row.id, verificationId: row.verificationId, kind: row.kind };
-    });
+      const { token, hash } = mintRunToken();
+      await tx.visualRegressionRun.update({ where: { id: row.id }, data: { runTokenHash: hash } });
+      claimed.push({ id: row.id, verificationId: row.verificationId, kind: row.kind, token });
+    }
+    return claimed;
   });
 }
 
@@ -340,8 +351,10 @@ export async function endRun(prisma: PrismaClient, runId: string, end: RunEnd, n
         endedAt: now,
         expiresAt: becomesBaseline ? null : runExpiry(now, verification.retentionDays),
         ...(end.summary === undefined ? {} : { summary: end.summary as Prisma.InputJsonValue }),
+        ...(end.logTail === undefined ? {} : { logTail: end.logTail.slice(-MAX_RUN_LOG) }),
         error: end.error ?? null,
         reportPath: end.reportPath ?? null,
+        runTokenHash: null,
         updatedAt: now
       }
     });
@@ -355,5 +368,57 @@ export async function endRun(prisma: PrismaClient, runId: string, end: RunEnd, n
       await tx.visualRegressionVerification.update({ where: { id: run.verificationId }, data: { baselineRunId: runId, updatedAt: now } });
     }
     await announceVerification(tx, run.verificationId);
+  });
+}
+
+const NOT_THIS_RUN = "send this run's own token while it is running";
+
+/** The running run `token` was minted for, or a 401 for any other token, an ended run or a run that is not there. */
+export async function runnerRun(db: Database, runId: string, token: string | null): Promise<{ id: string; verificationId: string }> {
+  const run = isUuid(runId)
+    ? await db.visualRegressionRun.findUnique({ where: { id: runId }, select: { id: true, verificationId: true, status: true, runTokenHash: true } })
+    : null;
+  if (run === null || token === null || run.status !== "running" || !runTokenMatches(token, run.runTokenHash)) {
+    throw new HttpError(401, NOT_THIS_RUN);
+  }
+  return { id: run.id, verificationId: run.verificationId };
+}
+
+/** What the runner of a running run plays and captures, with the verification's secrets opened for it. */
+export async function runSpec(db: Database, runId: string, sessionSecret: string): Promise<RunSpec> {
+  const run = await db.visualRegressionRun.findUniqueOrThrow({
+    where: { id: runId },
+    select: {
+      id: true,
+      verificationId: true,
+      kind: true,
+      referenceUrl: true,
+      targetUrl: true,
+      scope: true,
+      scopeValue: true,
+      setupVersion: true,
+      setup: { select: { content: true } },
+      baseline: { select: { id: true, reportPath: true } }
+    }
+  });
+  if (!isRunKind(run.kind) || !isScope(run.scope)) {
+    throw new Error(`a run holds a kind or scope this build does not know: ${run.kind}, ${run.scope}`);
+  }
+  if (run.kind === "check" && run.baseline?.reportPath == null) {
+    throw new HttpError(409, "the baseline this check compares with is gone");
+  }
+  const baseline = run.baseline?.reportPath == null ? null : { runId: run.baseline.id, reportPath: run.baseline.reportPath };
+  return buildRunSpec({
+    runId: run.id,
+    verificationId: run.verificationId,
+    kind: run.kind,
+    referenceUrl: run.referenceUrl,
+    targetUrl: run.targetUrl,
+    scope: run.scope,
+    scopeValue: run.scopeValue,
+    setupVersion: run.setupVersion,
+    setup: verificationSetup.parse(run.setup.content),
+    secrets: await runSecrets(db, run.verificationId, sessionSecret),
+    baseline
   });
 }

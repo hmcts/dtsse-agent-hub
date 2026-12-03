@@ -9,7 +9,9 @@ import {
   listRuns,
   recordRunJob,
   reportRunProgress,
+  runnerRun,
   runReportPath,
+  runSpec,
   startRun
 } from "../../src/visual-regression/run-store.ts";
 import { verificationSetup } from "../../src/visual-regression/setup.ts";
@@ -287,10 +289,10 @@ describe("visual regression runs", () => {
     const again = await claimRuns(prisma, 10, T0);
 
     // Assert
-    expect(claimed).toEqual([{ id: first.id, verificationId, kind: "baseline" }]);
+    expect(claimed).toEqual([{ id: first.id, verificationId, kind: "baseline", token: expect.stringMatching(/^ahr_/) }]);
     expect(again).toEqual([]);
     await endRun(prisma, first.id, { status: "passed" }, T0);
-    expect(await claimRuns(prisma, 10, T0)).toEqual([{ id: second.id, verificationId, kind: "baseline" }]);
+    expect(await claimRuns(prisma, 10, T0)).toEqual([{ id: second.id, verificationId, kind: "baseline", token: expect.stringMatching(/^ahr_/) }]);
   });
 
   it("should not claim a run of an archived verification", async () => {
@@ -459,5 +461,70 @@ describe("sweepVisualRegression with runs", () => {
     expect(count).toBe(1);
     expect(deleted).toEqual([`runs/${baseline}/report`]);
     expect(await prisma.visualRegressionRun.count()).toBe(0);
+  });
+});
+
+describe("a run's runner", () => {
+  beforeEach(async () => {
+    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
+  });
+
+  it("should accept the token minted for a run while it runs, and no other", async () => {
+    // Arrange
+    const first = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    const [claimed] = await claimRuns(prisma, 10, T0);
+
+    // Act
+    const accepted = await runnerRun(prisma, first.id, claimed?.token ?? null);
+    const statuses = [
+      await refusal(runnerRun(prisma, first.id, null)),
+      await refusal(runnerRun(prisma, first.id, `ahr_${"A".repeat(43)}`)),
+      await refusal(runnerRun(prisma, "not-a-run", claimed?.token ?? null))
+    ];
+
+    // Assert
+    expect(accepted).toEqual({ id: first.id, verificationId });
+    expect(statuses).toEqual([401, 401, 401]);
+  });
+
+  it("should stop accepting a run's token once the run has ended", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    const [claimed] = await claimRuns(prisma, 10, T0);
+    await endRun(prisma, run.id, { status: "passed" }, T0);
+
+    // Act
+    const status = await refusal(runnerRun(prisma, run.id, claimed?.token ?? null));
+
+    // Assert
+    expect(status).toBe(401);
+    const stored = await prisma.visualRegressionRun.findUniqueOrThrow({ where: { id: run.id }, select: { runTokenHash: true } });
+    expect(stored.runTokenHash).toBeNull();
+  });
+
+  it("should give a check's runner the set-up it started with, its secrets and its baseline", async () => {
+    // Arrange
+    await setSecret(prisma, ALICE.oid, verificationId, { name: "pip_password", value: "hunter2" }, SECRET);
+    const baseline = await recordedBaseline(T0);
+    const check = await startRun(prisma, BOB.oid, verificationId, { kind: "check", scope: { scope: "route", scopeValue: "/" } }, T0);
+    await saveSetup(prisma, ALICE.oid, verificationId, verificationSetup.parse({}), T0);
+    await claimRuns(prisma, 10, T0);
+
+    // Act
+    const spec = await runSpec(prisma, check.id, SECRET);
+
+    // Assert
+    expect(spec).toMatchObject({
+      run_id: check.id,
+      kind: "check",
+      reference_url: PIP,
+      target_url: CATH,
+      scope: "route",
+      scope_value: "/",
+      setup_version: 1,
+      secrets: { pip_password: "hunter2" },
+      baseline: { run_id: baseline, report_path: `runs/${baseline}/report` }
+    });
+    expect(spec.pages.map((page) => page.id)).toEqual(["home"]);
   });
 });

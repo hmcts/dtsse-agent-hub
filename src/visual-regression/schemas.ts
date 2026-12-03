@@ -5,6 +5,8 @@ import {
   DEFAULT_RETENTION_DAYS,
   MAX_MEMBERS,
   MAX_RETENTION_DAYS,
+  MAX_RUN_ERROR,
+  MAX_RUN_LOG,
   MAX_SCOPE_VALUE,
   MAX_SERVICE_URL,
   MAX_VERIFICATION_NAME,
@@ -120,3 +122,38 @@ export const verificationSecretBody = scenarioSecretBody;
 
 /** The set-up as the owner saves it. */
 export const verificationSetupBody = verificationSetup;
+
+/** How far the runner has got, and the end of its log, which the hub trims to `MAX_RUN_LOG`. */
+export const runProgressBody = z
+  .strictObject({
+    phase: z.string().trim().min(1).max(60),
+    done: z.number().int().min(0),
+    total: z.number().int().min(0),
+    log_tail: z.string().max(4 * MAX_RUN_LOG)
+  })
+  .transform((body) => ({ progress: { phase: body.phase, done: body.done, total: body.total }, logTail: body.log_tail }));
+
+/**
+ * How the runner says a run ended: it passed or failed, or it stopped because it was cancelled. Timing out and being
+ * lost are for the orchestrator to say, since a runner that ran out of time or vanished says nothing.
+ */
+export const runEndBody = z
+  .strictObject({
+    status: z.enum(["passed", "failed", "cancelled"]),
+    summary: z.record(z.string(), z.unknown()).optional(),
+    error: z.string().max(MAX_RUN_ERROR).nullable().optional(),
+    report_path: z.string().min(1).max(1024).nullable().optional(),
+    log_tail: z
+      .string()
+      .max(4 * MAX_RUN_LOG)
+      .optional()
+  })
+  .transform((body) => ({
+    status: body.status,
+    summary: body.summary,
+    error: body.error ?? null,
+    reportPath: body.report_path ?? null,
+    logTail: body.log_tail
+  }));
+
+export type RunEndInput = z.output<typeof runEndBody>;

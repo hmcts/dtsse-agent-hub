@@ -2,9 +2,21 @@
 
 import { revalidatePath } from "next/cache";
 import { parse } from "@/agent-api/http";
+import { parseLines } from "@/feedback/scenario-actions";
+import { requiredSessionSecret } from "@/feedback/scenario-run-store";
+import { scenarioSecretNameBody } from "@/feedback/scenario-secrets";
 import { prisma } from "@/store/prisma";
 import { requireViewer } from "@/viewer/current";
-import { createVerificationBody, verificationMembersBody, verificationSettingsBody } from "@/visual-regression/schemas";
+import { cancelRun, type RunView, startRun } from "@/visual-regression/run-store";
+import {
+  createVerificationBody,
+  startRunBody,
+  verificationMembersBody,
+  verificationSecretBody,
+  verificationSettingsBody,
+  verificationSetupBody
+} from "@/visual-regression/schemas";
+import { clearSecret, type SetupView, saveSetup, setSecret } from "@/visual-regression/setup-store";
 import {
   archiveVerification,
   createVerification,
@@ -18,9 +30,9 @@ import {
 import { type ActionResult, runAction, text } from "@/web/action";
 
 /**
- * Setting a visual regression verification up, and its team and settings. Each re-reads the viewer; who may do which
- * is the store's, through `src/access/rules.ts`. Every write revalidates the Assistant's layout, since each changes a
- * row of the sidebar as well as the verification's own pages.
+ * Setting a visual regression verification up: its team, settings, set-up and secrets, and starting and cancelling its
+ * runs. Each re-reads the viewer; who may do which is the store's, through `src/access/rules.ts`. Every write
+ * revalidates the Assistant's layout, since each changes a row of the sidebar as well as the verification's own pages.
  */
 
 export async function createVisualRegressionVerification(input: unknown): Promise<ActionResult<{ verification: VerificationView }>> {
@@ -85,5 +97,57 @@ export async function pinVisualRegressionVerification(input: { verificationId: u
     await pinVerification(prisma, viewer.oid, text(input.verificationId), input.pinned);
     revalidatePath("/assistant", "layout");
     return { ok: true };
+  });
+}
+
+/** Saves the set-up as its next version: what new runs play and capture. Every problem is said, one to a line. */
+export async function saveVisualRegressionSetup(input: { verificationId: unknown; setup: unknown }): Promise<ActionResult<{ setup: SetupView }>> {
+  return await runAction<{ setup: SetupView }>("save visual regression set-up", async () => {
+    const viewer = await requireViewer();
+    const setup = parseLines(verificationSetupBody, input.setup);
+    const saved = await saveSetup(prisma, viewer.oid, text(input.verificationId), setup);
+    revalidatePath("/assistant", "layout");
+    return { ok: true, setup: saved };
+  });
+}
+
+/** Stores a named secret the set-up reads as `{{secret:<name>}}`; its value is never shown again. */
+export async function setVisualRegressionSecret(input: { verificationId: unknown; name: unknown; value: unknown }): Promise<ActionResult<{ names: string[] }>> {
+  return await runAction<{ names: string[] }>("set visual regression secret", async () => {
+    const viewer = await requireViewer();
+    const secret = parseLines(verificationSecretBody, { name: input.name, value: input.value });
+    const names = await setSecret(prisma, viewer.oid, text(input.verificationId), secret, requiredSessionSecret());
+    revalidatePath("/assistant", "layout");
+    return { ok: true, names };
+  });
+}
+
+export async function clearVisualRegressionSecret(input: { verificationId: unknown; name: unknown }): Promise<ActionResult<{ names: string[] }>> {
+  return await runAction<{ names: string[] }>("clear visual regression secret", async () => {
+    const viewer = await requireViewer();
+    const { name } = parseLines(scenarioSecretNameBody, { name: input.name });
+    const names = await clearSecret(prisma, viewer.oid, text(input.verificationId), name, requiredSessionSecret());
+    revalidatePath("/assistant", "layout");
+    return { ok: true, names };
+  });
+}
+
+/** Queues a baseline or a check; the orchestrator starts it once the verification has nothing else running. */
+export async function startVisualRegressionRun(input: { verificationId: unknown; run: unknown }): Promise<ActionResult<{ run: RunView }>> {
+  return await runAction<{ run: RunView }>("start visual regression run", async () => {
+    const viewer = await requireViewer();
+    const body = parse(startRunBody, input.run);
+    const run = await startRun(prisma, viewer.oid, text(input.verificationId), body);
+    revalidatePath("/assistant", "layout");
+    return { ok: true, run };
+  });
+}
+
+export async function cancelVisualRegressionRun(input: { verificationId: unknown; runId: unknown }): Promise<ActionResult<{ run: RunView }>> {
+  return await runAction<{ run: RunView }>("cancel visual regression run", async () => {
+    const viewer = await requireViewer();
+    const run = await cancelRun(prisma, viewer.oid, text(input.verificationId), text(input.runId));
+    revalidatePath("/assistant", "layout");
+    return { ok: true, run };
   });
 }

@@ -26,6 +26,8 @@ CREATE TABLE "visual_regression_run" (
   "setup_version"   INTEGER     NOT NULL,
   -- The baseline a check compares with; a baseline run has none.
   "baseline_run_id" UUID        REFERENCES "visual_regression_run" ("id") ON DELETE SET NULL,
+  -- The SHA-256 of the bearer its runner reports with, minted when the orchestrator claims it and cleared when it ends.
+  "run_token_hash"  BYTEA       CHECK (octet_length("run_token_hash") = 32),
   -- The Kubernetes Job the orchestrator applied for it, once it has.
   "job_name"        TEXT        CHECK (char_length("job_name") <= 63),
   -- What the runner last said it was doing: {phase, done, total}.
