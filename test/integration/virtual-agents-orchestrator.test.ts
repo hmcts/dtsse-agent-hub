@@ -152,7 +152,7 @@ describe("POST /api/orchestrator/claim", () => {
       model_route: "own_licence",
       size: "small",
       exposed_ports: [],
-      plugins: ["feedback-scenarios", "m365", "m365-files", "slides"],
+      plugins: ["feedback-scenarios", "m365", "m365-files", "slides", "visual-regression"],
       owner: { oid: ALICE.oid },
       launch_token: expect.stringMatching(/^ahv_[A-Za-z0-9_-]{43}$/)
     });

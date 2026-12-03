@@ -60,7 +60,7 @@ function runActions(): { [K in keyof RunActions]: RunActions[K] & Mock } {
 }
 
 function setupActions(): { [K in keyof SetupActions]: SetupActions[K] & Mock } {
-  return { saveSetup: vi.fn(), setSecret: vi.fn(), clearSecret: vi.fn() };
+  return { saveSetup: vi.fn(), setSecret: vi.fn(), clearSecret: vi.fn(), draftSetup: vi.fn() };
 }
 
 afterEach(() => {
@@ -307,6 +307,53 @@ describe("the Set-up tab", () => {
     expect(actions.clearSecret).toHaveBeenCalledWith({ verificationId: V, name: "token" });
     expect(screen.getByText("Secret token removed.")).toBeTruthy();
     expect(screen.getByText("No secrets.")).toBeTruthy();
+  });
+
+  it("should start the Assistant's drafting with the owner's notes, open its conversation, and say why when it is refused", async () => {
+    // Arrange
+    const actions = setupActions();
+    actions.draftSetup.mockResolvedValueOnce({ ok: false, error: "the CFT Workspace is off" }).mockResolvedValueOnce({ ok: true, id: "c9" });
+    render(<SetupTab verificationId={V} setup={null} secretNames={[]} owner actions={actions} />);
+    fireEvent.click(screen.getByText("Ask the Assistant to draft it"));
+    fireEvent.change(screen.getByLabelText("Notes for the Assistant (optional)"), { target: { value: "The civil lists" } });
+
+    // Act
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start the conversation" }));
+    });
+    const refused = screen.getByRole("alert").textContent;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start the conversation" }));
+    });
+
+    // Assert
+    expect(refused).toBe("the CFT Workspace is off");
+    expect(actions.draftSetup).toHaveBeenCalledWith({ verificationId: V, notes: "The civil lists" });
+    expect(push).toHaveBeenCalledWith("/assistant/c9");
+  });
+
+  it("should offer to improve a set-up there is, and offer a member no drafting", () => {
+    render(<SetupTab verificationId={V} setup={setupView()} secretNames={[]} owner actions={setupActions()} />);
+    expect(screen.getByText("Ask the Assistant to improve it")).toBeTruthy();
+    cleanup();
+
+    render(<SetupTab verificationId={V} setup={setupView()} secretNames={[]} owner={false} actions={setupActions()} />);
+    expect(screen.queryByText(/Ask the Assistant/)).toBeNull();
+  });
+
+  it("should replace the text being edited when a new version arrives, as one the Assistant saved does", () => {
+    // Arrange
+    const { rerender } = render(<SetupTab verificationId={V} setup={setupView()} secretNames={[]} owner actions={setupActions()} />);
+    fireEvent.change(screen.getByLabelText("Set-up, as JSON"), { target: { value: "{}" } });
+    const next = { ...setupView(), version: 4, setup: { pages: [{ id: "lists", reference: "/a", target: "/b" }] } as never };
+
+    // Act
+    rerender(<SetupTab verificationId={V} setup={next} secretNames={[]} owner actions={setupActions()} />);
+
+    // Assert
+    expect(JSON.parse((screen.getByLabelText("Set-up, as JSON") as HTMLTextAreaElement).value)).toEqual({
+      pages: [{ id: "lists", reference: "/a", target: "/b" }]
+    });
   });
 
   it("should list the refreshed page's secrets once they arrive", async () => {

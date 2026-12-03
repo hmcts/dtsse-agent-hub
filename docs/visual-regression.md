@@ -45,7 +45,7 @@ need more, and until they have it a run stays queued:
 
 The Set-up tab shows the current set-up, which is versioned: each save is a new version and a run records the one it
 ran. The owner edits it as JSON, and keeps its secrets (passwords for its sign-ins) beside it; the team sees the secrets'
-names and never their values. A check is offered once there is a current baseline, the last baseline that passed, and
+names and never their values. Rather than write the set-up by hand, the owner can ask their Assistant to draft it, with notes of their own: the Assistant reads both services' code, writes the set-up and saves it as the next version, for the owner to check and edit here (see Visual regression set-ups from a pod in [`agent-api.md`](agent-api.md)). A check is offered once there is a current baseline, the last baseline that passed, and
 compares with it. The owner, or whoever started a run, can cancel it while it is queued or running.
 
 A run's report is the engine's HTML, with inline scripts, so it is served on the viewer's host rather than the hub's, and

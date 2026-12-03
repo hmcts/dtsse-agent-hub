@@ -2,11 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { parse } from "@/agent-api/http";
+import { startConversation } from "@/app/_actions/assistant";
 import { parseLines } from "@/feedback/scenario-actions";
 import { requiredSessionSecret } from "@/feedback/scenario-run-store";
 import { scenarioSecretNameBody } from "@/feedback/scenario-secrets";
 import { prisma } from "@/store/prisma";
 import { requireViewer } from "@/viewer/current";
+import { draftRequest, draftSetupBody } from "@/visual-regression/drafting";
+import { podVerification, recordDrafting } from "@/visual-regression/drafting-store";
 import { cancelRun, type RunView, startRun } from "@/visual-regression/run-store";
 import {
   createVerificationBody,
@@ -16,11 +19,12 @@ import {
   verificationSettingsBody,
   verificationSetupBody
 } from "@/visual-regression/schemas";
-import { clearSecret, type SetupView, saveSetup, setSecret } from "@/visual-regression/setup-store";
+import { clearSecret, currentSetup, type SetupView, saveSetup, secretNames, setSecret } from "@/visual-regression/setup-store";
 import {
   archiveVerification,
   createVerification,
   getVerification,
+  ownedVerification,
   pinVerification,
   setVerificationMembers,
   updateVerificationSettings,
@@ -108,6 +112,49 @@ export async function saveVisualRegressionSetup(input: { verificationId: unknown
     const saved = await saveSetup(prisma, viewer.oid, text(input.verificationId), setup);
     revalidatePath("/assistant", "layout");
     return { ok: true, setup: saved };
+  });
+}
+
+/**
+ * Starts a conversation that drafts the verification's set-up, and records that it does, which is what lets its pod
+ * save set-ups. The owner's alone, as saving one is. The conversation is started as any is, so it is refused the same
+ * way while the Workspace is off or the person has accounts still to connect.
+ */
+export async function draftVisualRegressionSetup(input: { verificationId: unknown; notes?: unknown }): Promise<ActionResult<{ id: string }>> {
+  return await runAction<{ id: string }>("draft visual regression set-up", async () => {
+    const viewer = await requireViewer();
+    const verificationId = text(input.verificationId);
+    const { notes } = parseLines(draftSetupBody, { notes: input.notes ?? "" });
+    await ownedVerification(prisma, viewer.oid, verificationId);
+    const [verification, setup, names] = await Promise.all([
+      podVerification(prisma, verificationId),
+      currentSetup(prisma, viewer.oid, verificationId),
+      secretNames(prisma, viewer.oid, verificationId, requiredSessionSecret())
+    ]);
+    const request = draftRequest({
+      verification: {
+        id: verification.id,
+        name: verification.name,
+        referenceUrl: verification.reference_url,
+        targetUrl: verification.target_url,
+        scope: verification.scope,
+        scopeValue: verification.scope_value
+      },
+      setupVersion: setup?.version ?? null,
+      secretNames: names,
+      notes,
+      now: new Date()
+    });
+    if ("error" in request) {
+      return { ok: false, error: request.error };
+    }
+    // Recorded before the first message is sent, so the pod's first command already has its grant.
+    const started = await startConversation({ ...request, beforeSend: (conversationId) => recordDrafting(prisma, viewer.oid, verificationId, conversationId) });
+    if (!started.ok) {
+      return started;
+    }
+    revalidatePath("/assistant", "layout");
+    return { ok: true, id: started.id };
   });
 }
 

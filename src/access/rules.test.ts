@@ -58,6 +58,7 @@ import {
   POD_SCENARIO_GRANT_MS,
   peopleLookup,
   podScenarioGrant,
+  podSetupGrant,
   replyRoute,
   type SharedConversationRef,
   tagRefusal,
@@ -1256,6 +1257,28 @@ describe("prototype feedback", () => {
 
       expect(podScenarioGrant("owner", at(POD_SCENARIO_GRANT_MS - 1), caller, NOW)).toBe("granted");
       expect(podScenarioGrant("owner", at(POD_SCENARIO_GRANT_MS), caller, NOW)).toBe("not_generating");
+    });
+  });
+
+  describe("podSetupGrant", () => {
+    const NOW = new Date("2026-12-01T12:00:00.000Z");
+    const drafting = { conversationId: "c1", virtualAgentId: "va-1", createdAt: new Date("2026-12-01T09:00:00.000Z") };
+    const caller = { conversationId: "c1", virtualAgentId: "va-1" };
+
+    it("should grant the conversation the owner started to draft the set-up, on its virtual agent", () => {
+      expect(podSetupGrant("owner", drafting, caller, NOW)).toBe("granted");
+    });
+
+    it("should refuse a member, who cannot save a set-up, and hide the verification from anyone off its team", () => {
+      expect(podSetupGrant("member", drafting, caller, NOW)).toBe("not_drafting");
+      expect(podSetupGrant("none", drafting, caller, NOW)).toBe("not_found");
+    });
+
+    it("should refuse another conversation, another virtual agent, no drafting and an old one", () => {
+      expect(podSetupGrant("owner", drafting, { ...caller, conversationId: "c2" }, NOW)).toBe("not_drafting");
+      expect(podSetupGrant("owner", { ...drafting, virtualAgentId: "va-2" }, caller, NOW)).toBe("not_drafting");
+      expect(podSetupGrant("owner", null, caller, NOW)).toBe("not_drafting");
+      expect(podSetupGrant("owner", { ...drafting, createdAt: new Date(NOW.getTime() - POD_SCENARIO_GRANT_MS) }, caller, NOW)).toBe("not_drafting");
     });
   });
 });

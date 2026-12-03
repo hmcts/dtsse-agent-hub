@@ -12,6 +12,7 @@ export interface SetupActions {
   saveSetup: (input: { verificationId: unknown; setup: unknown }) => Promise<ActionResult<{ setup: SetupView }>>;
   setSecret: (input: { verificationId: unknown; name: unknown; value: unknown }) => Promise<ActionResult<{ names: string[] }>>;
   clearSecret: (input: { verificationId: unknown; name: unknown }) => Promise<ActionResult<{ names: string[] }>>;
+  draftSetup: (input: { verificationId: unknown; notes: unknown }) => Promise<ActionResult<{ id: string }>>;
 }
 
 function counts(setup: SetupView["setup"]): string {
@@ -48,8 +49,10 @@ export function SetupTab({
             Version {setup.version}, saved by {setup.savedBy.name} <time dateTime={setup.savedAt}>{when(setup.savedAt)}</time>: {counts(setup.setup)}.
           </p>
         )}
+        {owner ? <Draft verificationId={verificationId} hasSetup={setup !== null} actions={actions} /> : null}
         {owner ? (
-          <SetupEditor verificationId={verificationId} setup={setup} actions={actions} />
+          // Keyed by version, so a version saved elsewhere, as the Assistant saves one, replaces the text being edited.
+          <SetupEditor key={setup?.version ?? 0} verificationId={verificationId} setup={setup} actions={actions} />
         ) : setup === null ? null : (
           <pre className="max-h-[480px] overflow-auto rounded-lg border border-asst-line bg-asst-field p-3 text-[12px]">
             {JSON.stringify(setup.setup, null, 2)}
@@ -58,6 +61,70 @@ export function SetupTab({
       </section>
       <Secrets verificationId={verificationId} names={secretNames} owner={owner} actions={actions} />
     </div>
+  );
+}
+
+/** Starts a conversation in which the owner's Assistant drafts the set-up and saves it as the next version. */
+function Draft({ verificationId, hasSetup, actions }: Readonly<{ verificationId: string; hasSetup: boolean; actions: SetupActions }>) {
+  const router = useRouter();
+  const id = useId();
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function draft(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    const result = await call(() => actions.draftSetup({ verificationId, notes }));
+    if (result.ok) {
+      router.push(`/assistant/${result.id}`);
+      return;
+    }
+    setBusy(false);
+    setError(result.error);
+  }
+
+  return (
+    <details className="rounded-xl border border-asst-line px-4 py-3">
+      <summary className="cursor-pointer text-[13px] font-semibold">{hasSetup ? "Ask the Assistant to improve it" : "Ask the Assistant to draft it"}</summary>
+      <form
+        method="post"
+        noValidate
+        className="mt-3 flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void draft();
+        }}
+      >
+        <p className="text-[13px] text-asst-muted">
+          Your Assistant reads both services' code, writes the set-up and saves it as the next version, for you to check here before the first run.
+        </p>
+        <label htmlFor={`${id}-notes`} className="text-[13px]">
+          Notes for the Assistant (optional)
+        </label>
+        <p id={`${id}-notes-hint`} className="text-[13px] text-asst-muted">
+          Which pages, journeys or files matter most, and which test accounts to sign in as.
+        </p>
+        <textarea
+          id={`${id}-notes`}
+          aria-describedby={`${id}-notes-hint`}
+          value={notes}
+          rows={4}
+          onChange={(event) => setNotes(event.target.value)}
+          className={FIELD}
+        />
+        <div>
+          <button type="submit" className={SECONDARY} disabled={busy} aria-busy={busy}>
+            Start the conversation
+          </button>
+        </div>
+        {error === null ? null : (
+          <p role="alert" className="text-[13px] text-asst-error">
+            {error}
+          </p>
+        )}
+      </form>
+    </details>
   );
 }
 
