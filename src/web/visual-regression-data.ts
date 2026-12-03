@@ -1,7 +1,10 @@
 import "server-only";
 import { HttpError } from "../agent-api/http.ts";
+import { requiredSessionSecret } from "../feedback/scenario-run-store.ts";
 import { prisma } from "../store/prisma.ts";
 import type { Identity } from "../users/identity.ts";
+import { getRun, listRuns, type RunSummary, type RunView } from "../visual-regression/run-store.ts";
+import { currentSetup, type SetupView, secretNames } from "../visual-regression/setup-store.ts";
 import { getVerification, listVerifications, type VerificationSummary, type VerificationView } from "../visual-regression/store.ts";
 
 /**
@@ -27,4 +30,20 @@ async function orMissing<T>(read: () => Promise<T>): Promise<T | undefined> {
 
 export async function visualRegressionVerification(viewer: Identity, verificationId: string): Promise<VerificationView | undefined> {
   return await orMissing(async () => await getVerification(prisma, viewer.oid, verificationId));
+}
+
+export async function visualRegressionRuns(viewer: Identity, verificationId: string): Promise<RunSummary[] | undefined> {
+  return await orMissing(async () => await listRuns(prisma, viewer.oid, verificationId));
+}
+
+export async function visualRegressionRun(viewer: Identity, verificationId: string, runId: string): Promise<RunView | undefined> {
+  return await orMissing(async () => await getRun(prisma, viewer.oid, verificationId, runId));
+}
+
+/** The set-up new runs play, `null` before the owner first saves one, and the names of its secrets. */
+export async function visualRegressionSetup(viewer: Identity, verificationId: string): Promise<{ setup: SetupView | null; secretNames: string[] } | undefined> {
+  return await orMissing(async () => ({
+    setup: await currentSetup(prisma, viewer.oid, verificationId),
+    secretNames: await secretNames(prisma, viewer.oid, verificationId, requiredSessionSecret())
+  }));
 }

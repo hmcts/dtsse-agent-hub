@@ -7,14 +7,26 @@ import { DANGER, FIELD, PRIMARY, plural, when } from "@/components/feedback/dev/
 import { ArchiveDialog, call, RetentionField, SaveMessage } from "@/components/feedback/dev/parts";
 import { TeamEditor } from "@/components/feedback/dev/TeamEditor";
 import { ARCHIVED_VERIFICATION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
+import type { RunSummary } from "@/visual-regression/run-store";
+import type { SetupView } from "@/visual-regression/setup-store";
 import type { VerificationPerson, VerificationView } from "@/visual-regression/store";
 import { scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
 import { type CheckDraft, CheckFields, checkInput, checkProblem, nameProblem, retentionProblem } from "./CheckFields";
 import { TAB_LABELS, TABS, type VerificationTab, VISUAL_REGRESSION_PATH, verificationPath } from "./look";
+import { type RunActions, RunsTab } from "./Runs";
+import { type SetupActions, SetupTab } from "./SetupTab";
+
+/** What the open tab reads beyond the verification: its runs, or its set-up and the names of its secrets. */
+export interface TabData {
+  runs?: RunSummary[];
+  setup?: { setup: SetupView | null; secretNames: string[] };
+  /** Whether a set-up has been saved, which the Runs tab needs before it can start one. */
+  hasSetup?: boolean;
+}
 
 /** The server actions a verification's page hands its tabs. */
-export interface VerificationActions {
+export interface VerificationActions extends SetupActions, RunActions {
   setMembers: (input: { verificationId: unknown; memberOids: unknown }) => Promise<ActionResult<{ members: VerificationPerson[] }>>;
   updateSettings: (input: { verificationId: unknown; settings: unknown }) => Promise<ActionResult<{ verification: VerificationView }>>;
   archive: (input: { verificationId: unknown }) => Promise<ActionResult>;
@@ -24,8 +36,9 @@ export interface VerificationActions {
 export function VerificationPage({
   verification,
   tab,
+  data = {},
   actions
-}: Readonly<{ verification: VerificationView; tab: VerificationTab; actions: VerificationActions }>) {
+}: Readonly<{ verification: VerificationView; tab: VerificationTab; data?: TabData; actions: VerificationActions }>) {
   const owner = verification.access === "owner";
   const archived = verification.archivedAt !== null;
   const tabs = TABS.filter((t) => t !== "settings" || owner);
@@ -53,7 +66,12 @@ export function VerificationPage({
         </ul>
       </nav>
       {tab === "overview" ? <Overview verification={verification} /> : null}
-      {tab === "runs" ? <Runs /> : null}
+      {tab === "setup" && data.setup !== undefined ? (
+        <SetupTab verificationId={verification.id} setup={data.setup.setup} secretNames={data.setup.secretNames} owner={owner && !archived} actions={actions} />
+      ) : null}
+      {tab === "runs" && data.runs !== undefined ? (
+        <RunsTab verificationId={verification.id} runs={data.runs} hasSetup={data.hasSetup ?? false} archived={archived} actions={actions} />
+      ) : null}
       {tab === "people" ? <People verification={verification} actions={actions} owner={owner && !archived} /> : null}
       {tab === "settings" && owner ? <Settings verification={verification} actions={actions} /> : null}
     </div>
@@ -82,20 +100,6 @@ function Overview({ verification }: Readonly<{ verification: VerificationView }>
           <time dateTime={verification.createdAt}>{when(verification.createdAt)}</time>
         </dd>
       </dl>
-    </section>
-  );
-}
-
-function Runs() {
-  return (
-    <section aria-labelledby="verification-runs" className="flex flex-col gap-3">
-      <h2 id="verification-runs" className="text-[15px] font-semibold">
-        Runs
-      </h2>
-      <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-asst-line px-5 py-6">
-        <p className="text-[15px]">No runs yet.</p>
-        <p className="text-[13px] text-asst-muted">Runs are an upcoming feature and are not available yet.</p>
-      </div>
     </section>
   );
 }

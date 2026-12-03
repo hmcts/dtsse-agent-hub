@@ -46,7 +46,18 @@ export interface SignInGrant {
   origin: string;
 }
 
-type Purpose = "viewer-ticket" | "viewer-cookie" | "feedback-ticket" | "feedback-cookie" | "sign-in-grant";
+/** A person's hold on one run's report, re-checked against the run and its team on every request. */
+export interface ReportGrant {
+  oid: string;
+  runId: string;
+}
+
+export interface ReportTicket extends ReportGrant {
+  /** Where to land under the report's prefix. */
+  path: string;
+}
+
+type Purpose = "viewer-ticket" | "viewer-cookie" | "feedback-ticket" | "feedback-cookie" | "sign-in-grant" | "report-ticket" | "report-cookie";
 
 function keyFor(secret: string, purpose: Purpose): string {
   return `${secret}\u0000agent-hub:${purpose}`;
@@ -127,4 +138,35 @@ export async function openSignInGrant(value: string | undefined, secret: string)
     return undefined;
   }
   return { token: payload.token, origin: payload.origin };
+}
+
+function reportGrantOf(payload: Record<string, unknown> | undefined, purpose: Purpose): ReportGrant | undefined {
+  if (payload === undefined || payload.purpose !== purpose) {
+    return undefined;
+  }
+  const { oid, runId } = payload;
+  return typeof oid === "string" && typeof runId === "string" ? { oid, runId } : undefined;
+}
+
+export async function sealReportTicket(ticket: ReportTicket, secret: string, now = new Date()): Promise<string> {
+  const { oid, runId, path } = ticket;
+  return await seal({ oid, runId, path, purpose: "report-ticket" }, keyFor(secret, "report-ticket"), TICKET_MAX_AGE, now);
+}
+
+export async function openReportTicket(token: string | null | undefined, secret: string): Promise<ReportTicket | undefined> {
+  const payload = await open(token ?? undefined, keyFor(secret, "report-ticket"));
+  const grant = reportGrantOf(payload, "report-ticket");
+  if (grant === undefined || typeof payload?.path !== "string") {
+    return undefined;
+  }
+  return { ...grant, path: payload.path };
+}
+
+export async function sealReportCookie(grant: ReportGrant, secret: string, now = new Date()): Promise<string> {
+  const { oid, runId } = grant;
+  return await seal({ oid, runId, purpose: "report-cookie" }, keyFor(secret, "report-cookie"), VIEWER_COOKIE_MAX_AGE, now);
+}
+
+export async function openReportCookie(token: string | undefined, secret: string): Promise<ReportGrant | undefined> {
+  return reportGrantOf(await open(token, keyFor(secret, "report-cookie")), "report-cookie");
 }
