@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parse } from "../agent-api/http.ts";
 import { DEFAULT_RETENTION_DAYS } from "./limits.ts";
-import { createVerificationBody, verificationMembersBody, verificationSettingsBody } from "./schemas.ts";
+import { createVerificationBody, startRunBody, verificationMembersBody, verificationSettingsBody } from "./schemas.ts";
 
 const PIP = "https://pip-frontend.test.platform.hmcts.net";
 const CATH = "https://cath.aat.platform.hmcts.net";
@@ -107,5 +107,26 @@ describe("verificationSettingsBody", () => {
 describe("verificationMembersBody", () => {
   it("should take the team's oids", () => {
     expect(parse(verificationMembersBody, { member_oids: ["oid-b", "oid-c"] })).toEqual({ memberOids: ["oid-b", "oid-c"] });
+  });
+});
+
+describe("startRunBody", () => {
+  it("should use the verification's own scope when none is given", () => {
+    expect(parse(startRunBody, { kind: "check" })).toEqual({ kind: "check", scope: null });
+  });
+
+  it("should narrow a run to the scope it is given", () => {
+    expect(parse(startRunBody, { kind: "baseline", scope: "ticket", scope_value: "743" })).toEqual({
+      kind: "baseline",
+      scope: { scope: "ticket", scopeValue: "743" }
+    });
+  });
+
+  it("should refuse a scope value with no scope for it to narrow", () => {
+    expect(() => parse(startRunBody, { kind: "check", scope_value: "743" })).toThrow(/^scope_value: give the scope it narrows/);
+  });
+
+  it("should refuse a kind of run there is not", () => {
+    expect(() => parse(startRunBody, { kind: "rerun" })).toThrow(/^kind: /);
   });
 });

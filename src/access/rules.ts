@@ -21,7 +21,9 @@ import type { ModelRoute } from "../viewer/identity.ts";
  *   one rule where holding something, rather than being named, lets a signed-in person in, and what it lets them do is
  *   held to that link: comment on its prototype and see their own recordings.
  * - **A visual regression verification is its owner's and its team's**, and nobody else's: there is no link to it.
- *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`).
+ *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`). The
+ *   team starts its runs (`canStartVisualRegressionRun`), and the owner or whoever started one cancels it
+ *   (`canCancelVisualRegressionRun`).
  *
  * A direct message is between one owner's sessions, or is an agent's reply to a person (`canReadMessage`,
  * `replyRoute`). A launch token acts as its owner only for its own virtual agent and the agents its sessions
@@ -656,6 +658,19 @@ export function visualRegressionAccess(viewerOid: string, verification: { ownerO
 /** Whether the viewer may rename a verification, change its settings or team, or archive it: its owner alone. */
 export function canChangeVisualRegression(access: VisualRegressionAccess): boolean {
   return access === "owner";
+}
+
+/** Whether the viewer may start a run of a verification, a baseline or a check: anyone on its team. */
+export function canStartVisualRegressionRun(access: VisualRegressionAccess): boolean {
+  return access !== "none";
+}
+
+/**
+ * Whether the viewer may cancel a run: the verification's owner, or the team member who started it. Another member
+ * waits for it, because runs share the verification's test accounts and seeded data.
+ */
+export function canCancelVisualRegressionRun(viewerOid: string, access: VisualRegressionAccess, run: { startedByOid: string }): boolean {
+  return access === "owner" || (access === "member" && run.startedByOid === viewerOid);
 }
 
 export type FeedbackLinkAccess = "team" | "reviewer" | "none";

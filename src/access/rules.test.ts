@@ -7,6 +7,7 @@ import {
   canActAsVirtualAgent,
   canAgentMessageAgent,
   canAttachUpload,
+  canCancelVisualRegressionRun,
   canChangeDeck,
   canChangeDocmosis,
   canChangeFeedbackProject,
@@ -38,6 +39,7 @@ import {
   canSeeOtherFeedbackLinks,
   canSessionUseAttachment,
   canShareConversationWith,
+  canStartVisualRegressionRun,
   canSuggestPerson,
   canUseCredentialRoutes,
   canUseDocmosisLibrary,
@@ -1115,6 +1117,29 @@ describe("prototype feedback", () => {
       expect(canChangeVisualRegression("owner")).toBe(true);
       expect(canChangeVisualRegression("member")).toBe(false);
       expect(canChangeVisualRegression("none")).toBe(false);
+    });
+  });
+
+  describe("canStartVisualRegressionRun", () => {
+    it("should let anyone on the team start a run, and nobody else", () => {
+      expect(canStartVisualRegressionRun("owner")).toBe(true);
+      expect(canStartVisualRegressionRun("member")).toBe(true);
+      expect(canStartVisualRegressionRun("none")).toBe(false);
+    });
+  });
+
+  describe("canCancelVisualRegressionRun", () => {
+    it("should let the owner cancel anyone's run", () => {
+      expect(canCancelVisualRegressionRun(OWNER, "owner", { startedByOid: COLLEAGUE })).toBe(true);
+    });
+
+    it("should let a member cancel only a run they started", () => {
+      expect(canCancelVisualRegressionRun(COLLEAGUE, "member", { startedByOid: COLLEAGUE })).toBe(true);
+      expect(canCancelVisualRegressionRun(COLLEAGUE, "member", { startedByOid: OWNER })).toBe(false);
+    });
+
+    it("should not let someone off the team cancel a run, even one they once started", () => {
+      expect(canCancelVisualRegressionRun(ELSEWHERE, "none", { startedByOid: ELSEWHERE })).toBe(false);
     });
   });
 

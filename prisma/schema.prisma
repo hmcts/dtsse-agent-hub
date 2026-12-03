@@ -97,7 +97,6 @@ enum VirtualAgentSize {
   @@map("virtual_agent_size")
 }
 
-
 enum ModelRoute {
   gateway
   own_licence
@@ -147,90 +146,92 @@ model User {
   firstSeenAt DateTime @default(now()) @map("first_seen_at") @db.Timestamptz(6)
   lastSeenAt  DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
 
-  agents      Agent[]
-  messages    Message[]
-  channels    Channel[]
-  credentials   Credential[]
-  virtualAgents VirtualAgent[]
-  assistantConversations AssistantConversation[]
-  assistantFolders  AssistantFolder[]
-  assistantUploads       AssistantUpload[]
-  assistantTemplates     AssistantTemplate[]
-  bulkScanSpecs          BulkScanSpec[]
-  bulkScanSpecsSaved     BulkScanSpecVersion[] @relation("bulkScanSavedBy")
-  bulkScanSpecsSignedOff BulkScanSpecVersion[] @relation("bulkScanSignedOffBy")
-  assistantExportDefault AssistantExportDefault?
-  assistantModelChoice   AssistantModelChoice?
-  assistantSchedule      AssistantSchedule?
-  assistantScheduledPrompts AssistantScheduledPrompt[]
-  assistantScheduledRuns    AssistantScheduledRun[]
-  assistantDocmosisLibraries AssistantDocmosisLibrary[]
-  conversationsSharedWithThem AssistantConversationShare[] @relation("shareRecipient")
-  conversationsTheyShared     AssistantConversationShare[] @relation("shareOwner")
-  conversationsForkedToThem   AssistantConversationFork[]  @relation("forkRecipient")
-  conversationsTheyForked     AssistantConversationFork[]  @relation("forkOwner")
-  assistantWelshFiles         AssistantWelshFile[]
-  feedbackProjects            FeedbackProject[]   @relation("feedbackProjectOwner")
-  feedbackMemberships         FeedbackMember[]    @relation("feedbackMember")
-  feedbackMembersAdded        FeedbackMember[]    @relation("feedbackMemberAddedBy")
-  feedbackThreads             FeedbackThread[]    @relation("feedbackThreadAuthor")
-  feedbackThreadsResolved     FeedbackThread[]    @relation("feedbackThreadResolver")
-  feedbackComments            FeedbackComment[]   @relation("feedbackCommentAuthor")
-  feedbackMentions            FeedbackMention[]   @relation("feedbackMention")
-  feedbackRecordings          FeedbackRecording[] @relation("feedbackRecordingAuthor")
-  feedbackProjectStates       FeedbackProjectPerson[]
-  feedbackRefinements         FeedbackRefinement[]
-  feedbackScenarioGenerations FeedbackScenarioGeneration[]
+  agents                        Agent[]
+  messages                      Message[]
+  channels                      Channel[]
+  credentials                   Credential[]
+  virtualAgents                 VirtualAgent[]
+  assistantConversations        AssistantConversation[]
+  assistantFolders              AssistantFolder[]
+  assistantUploads              AssistantUpload[]
+  assistantTemplates            AssistantTemplate[]
+  bulkScanSpecs                 BulkScanSpec[]
+  bulkScanSpecsSaved            BulkScanSpecVersion[]          @relation("bulkScanSavedBy")
+  bulkScanSpecsSignedOff        BulkScanSpecVersion[]          @relation("bulkScanSignedOffBy")
+  assistantExportDefault        AssistantExportDefault?
+  assistantModelChoice          AssistantModelChoice?
+  assistantSchedule             AssistantSchedule?
+  assistantScheduledPrompts     AssistantScheduledPrompt[]
+  assistantScheduledRuns        AssistantScheduledRun[]
+  assistantDocmosisLibraries    AssistantDocmosisLibrary[]
+  conversationsSharedWithThem   AssistantConversationShare[]   @relation("shareRecipient")
+  conversationsTheyShared       AssistantConversationShare[]   @relation("shareOwner")
+  conversationsForkedToThem     AssistantConversationFork[]    @relation("forkRecipient")
+  conversationsTheyForked       AssistantConversationFork[]    @relation("forkOwner")
+  assistantWelshFiles           AssistantWelshFile[]
+  feedbackProjects              FeedbackProject[]              @relation("feedbackProjectOwner")
+  feedbackMemberships           FeedbackMember[]               @relation("feedbackMember")
+  feedbackMembersAdded          FeedbackMember[]               @relation("feedbackMemberAddedBy")
+  feedbackThreads               FeedbackThread[]               @relation("feedbackThreadAuthor")
+  feedbackThreadsResolved       FeedbackThread[]               @relation("feedbackThreadResolver")
+  feedbackComments              FeedbackComment[]              @relation("feedbackCommentAuthor")
+  feedbackMentions              FeedbackMention[]              @relation("feedbackMention")
+  feedbackRecordings            FeedbackRecording[]            @relation("feedbackRecordingAuthor")
+  feedbackProjectStates         FeedbackProjectPerson[]
+  feedbackRefinements           FeedbackRefinement[]
+  feedbackScenarioGenerations   FeedbackScenarioGeneration[]
   visualRegressionVerifications VisualRegressionVerification[] @relation("visualRegressionOwner")
   visualRegressionMemberships   VisualRegressionMember[]       @relation("visualRegressionMember")
   visualRegressionMembersAdded  VisualRegressionMember[]       @relation("visualRegressionMemberAddedBy")
   visualRegressionStates        VisualRegressionPerson[]
+  visualRegressionSetups        VisualRegressionSetup[]
+  visualRegressionRuns          VisualRegressionRun[]
 
   @@map("user")
 }
 
 model Agent {
-  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ownerOid        String      @map("owner_oid")
-  sessionId       String      @unique @map("session_id")
-  name            String
+  id                      String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid                String      @map("owner_oid")
+  sessionId               String      @unique @map("session_id")
+  name                    String
   /// Where `name` came from: user for a name the person chose with Claude Code's /rename, derived for one the
   /// client worked out, which is also what a client that does not report it is read as. See src/agents/name-source.ts.
-  nameSource      String      @default("derived") @map("name_source")
-  cwd             String?
-  repo            String?
-  branch          String?
-  host            String?
-  status          AgentStatus @default(idle)
-  lastHeartbeatAt DateTime    @default(now()) @map("last_heartbeat_at") @db.Timestamptz(6)
-  readCursor      BigInt      @default(0) @map("read_cursor")
-  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  endedAt         DateTime?   @map("ended_at") @db.Timestamptz(6)
+  nameSource              String      @default("derived") @map("name_source")
+  cwd                     String?
+  repo                    String?
+  branch                  String?
+  host                    String?
+  status                  AgentStatus @default(idle)
+  lastHeartbeatAt         DateTime    @default(now()) @map("last_heartbeat_at") @db.Timestamptz(6)
+  readCursor              BigInt      @default(0) @map("read_cursor")
+  createdAt               DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  endedAt                 DateTime?   @map("ended_at") @db.Timestamptz(6)
   /// The virtual agent whose session registered this agent, if any. Its launch token may act for this agent alone.
-  virtualAgentId  String?     @map("virtual_agent_id") @db.Uuid
+  virtualAgentId          String?     @map("virtual_agent_id") @db.Uuid
   /// The skills its session reported, as [{name, description}]. See src/agents/skills.ts.
-  skills          Json        @default("[]")
+  skills                  Json        @default("[]")
   /// What its client claimed it understands of the hub's optional wire fields, as ["name"], or null from a client
   /// that reported nothing, which claims nothing. See src/agents/client-features.ts.
-  clientFeatures  Json?       @map("client_features")
+  clientFeatures          Json?       @map("client_features")
   /// The assistant conversation this agent is a session of, if any. With a virtual agent as well, it is a pod's chat
   /// session and no post may tag it; with none, it is a session on its owner's own computer.
-  assistantConversationId String? @map("assistant_conversation_id") @db.Uuid
+  assistantConversationId String?     @map("assistant_conversation_id") @db.Uuid
   /// When the person removed this laptop session's chat. Such a session is never linked another one: see
   /// deleteConversation in src/assistant/conversation-store.ts.
-  chatRemovedAt   DateTime?   @map("chat_removed_at") @db.Timestamptz(6)
+  chatRemovedAt           DateTime?   @map("chat_removed_at") @db.Timestamptz(6)
 
-  owner         User              @relation(fields: [ownerOid], references: [oid])
-  authored      Message[]         @relation("authorAgent")
-  received      Message[]         @relation("targetAgent")
-  subscriptions Subscription[]
-  deliveries    Delivery[]
-  tagged        MessageTag[]
-  transcript    TranscriptEntry[]
-  virtualAgent  VirtualAgent?     @relation("virtualAgentSessions", fields: [virtualAgentId], references: [id], onDelete: SetNull)
-  currentOf     VirtualAgent[]    @relation("virtualAgentCurrent")
-  assistantConversation AssistantConversation?   @relation("assistantConversationSessions", fields: [assistantConversationId], references: [id], onDelete: Cascade)
-  currentOfConversation AssistantConversation[]  @relation("assistantConversationCurrent")
+  owner                 User                    @relation(fields: [ownerOid], references: [oid])
+  authored              Message[]               @relation("authorAgent")
+  received              Message[]               @relation("targetAgent")
+  subscriptions         Subscription[]
+  deliveries            Delivery[]
+  tagged                MessageTag[]
+  transcript            TranscriptEntry[]
+  virtualAgent          VirtualAgent?           @relation("virtualAgentSessions", fields: [virtualAgentId], references: [id], onDelete: SetNull)
+  currentOf             VirtualAgent[]          @relation("virtualAgentCurrent")
+  assistantConversation AssistantConversation?  @relation("assistantConversationSessions", fields: [assistantConversationId], references: [id], onDelete: Cascade)
+  currentOfConversation AssistantConversation[] @relation("assistantConversationCurrent")
   questions             AgentQuestion[]
 
   @@index([ownerOid])
@@ -262,11 +263,11 @@ model Message {
   body          String
   createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  authorAgent Agent?         @relation("authorAgent", fields: [authorAgentId], references: [id], onDelete: SetNull)
-  author      User           @relation(fields: [authorOid], references: [oid])
-  targetAgent Agent?         @relation("targetAgent", fields: [targetAgentId], references: [id], onDelete: SetNull)
-  parent      Message?       @relation("thread", fields: [inReplyTo], references: [id], onDelete: SetNull)
-  replies     Message[]      @relation("thread")
+  authorAgent Agent?            @relation("authorAgent", fields: [authorAgentId], references: [id], onDelete: SetNull)
+  author      User              @relation(fields: [authorOid], references: [oid])
+  targetAgent Agent?            @relation("targetAgent", fields: [targetAgentId], references: [id], onDelete: SetNull)
+  parent      Message?          @relation("thread", fields: [inReplyTo], references: [id], onDelete: SetNull)
+  replies     Message[]         @relation("thread")
   topics      MessageTopic[]
   tags        MessageTag[]
   deliveries  Delivery[]
@@ -321,7 +322,7 @@ model Delivery {
   state       DeliveryState @default(queued)
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   /// Not read or written by the app.
-  deliveredAt DateTime?     @map("delivered_at") @db.Timestamptz(6) @ignore
+  deliveredAt DateTime?     @map("delivered_at") @ignore @db.Timestamptz(6)
 
   message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
   agent   Agent   @relation(fields: [agentId], references: [id], onDelete: Cascade)
@@ -401,78 +402,78 @@ model DevCredentialValue {
 
 /// A Claude Code session the hub runs for a person in the preview cluster. `desired` and `generation` are what the person asked for; `status` and `observedGeneration` are what the orchestrator and the pod last reported.
 model VirtualAgent {
-  id                  String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ownerOid            String                  @map("owner_oid")
-  name                String
-  desired             VirtualAgentDesired     @default(running)
-  status              VirtualAgentStatus      @default(requested)
-  statusDetail        String?                 @map("status_detail")
-  statusChangedAt     DateTime                @default(now()) @map("status_changed_at") @db.Timestamptz(6)
-  generation          Int                     @default(1)
-  observedGeneration  Int                     @default(0) @map("observed_generation")
+  id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid               String                  @map("owner_oid")
+  name                   String
+  desired                VirtualAgentDesired     @default(running)
+  status                 VirtualAgentStatus      @default(requested)
+  statusDetail           String?                 @map("status_detail")
+  statusChangedAt        DateTime                @default(now()) @map("status_changed_at") @db.Timestamptz(6)
+  generation             Int                     @default(1)
+  observedGeneration     Int                     @default(0) @map("observed_generation")
   /// How many claims in a row the orchestrator could not apply; 0 once one is observed.
-  applyFailures       Int                     @default(0) @map("apply_failures")
-  claimedBy           String?                 @map("claimed_by")
-  claimedAt           DateTime?               @map("claimed_at") @db.Timestamptz(6)
+  applyFailures          Int                     @default(0) @map("apply_failures")
+  claimedBy              String?                 @map("claimed_by")
+  claimedAt              DateTime?               @map("claimed_at") @db.Timestamptz(6)
   /// The cluster its StatefulSet and disk are on; kept when the claim is released.
-  cluster             String?
+  cluster                String?
   /// Generated by the database from the id: `va-<first 8 hex>`. Never written.
-  statefulsetName     String                  @unique(map: "virtual_agent_statefulset_name_key") @default(dbgenerated()) @map("statefulset_name")
+  statefulsetName        String                  @unique(map: "virtual_agent_statefulset_name_key") @default(dbgenerated()) @map("statefulset_name")
   /// Generated by the database from the id: `work-va-<first 8 hex>-0`, the claim template's PVC. Never written.
-  pvcName             String                  @default(dbgenerated()) @map("pvc_name")
-  launchTokenHash     Bytes?                  @unique(map: "virtual_agent_launch_token_hash_key") @map("launch_token_hash")
-  launchTokenIssuedAt DateTime?               @map("launch_token_issued_at") @db.Timestamptz(6)
-  agentId             String?                 @map("agent_id") @db.Uuid
-  modelRoute          ModelRoute              @map("model_route")
-  size                VirtualAgentSize        @default(small)
+  pvcName                String                  @default(dbgenerated()) @map("pvc_name")
+  launchTokenHash        Bytes?                  @unique(map: "virtual_agent_launch_token_hash_key") @map("launch_token_hash")
+  launchTokenIssuedAt    DateTime?               @map("launch_token_issued_at") @db.Timestamptz(6)
+  agentId                String?                 @map("agent_id") @db.Uuid
+  modelRoute             ModelRoute              @map("model_route")
+  size                   VirtualAgentSize        @default(small)
   /// The ports the pod reports listening on beyond loopback: at most 10 distinct, from 1024 to 65535, ascending.
-  exposedPorts        Int[]                   @default([]) @map("exposed_ports")
+  exposedPorts           Int[]                   @default([]) @map("exposed_ports")
   /// The ports the pod reports listening on loopback only, which the Service cannot reach; as `exposedPorts`.
-  localOnlyPorts      Int[]                   @default([]) @map("local_only_ports")
+  localOnlyPorts         Int[]                   @default([]) @map("local_only_ports")
   /// The workspace plugins the pod loads, as a sorted array of at most 20 names. See src/virtual-agents/plugins.ts.
-  plugins             Json                    @default("[]")
+  plugins                Json                    @default("[]")
   /// Stamped on the pod template; moved with `generation` by everything but a change of ports.
-  podGeneration       Int                     @default(1) @map("pod_generation")
+  podGeneration          Int                     @default(1) @map("pod_generation")
   /// What the pod last reported its volume holds. Null means it has not said, which is not the same as nothing.
-  uploadsBytes        BigInt?                 @map("uploads_bytes")
-  volumeUsedBytes     BigInt?                 @map("volume_used_bytes")
-  volumeTotalBytes    BigInt?                 @map("volume_total_bytes")
+  uploadsBytes           BigInt?                 @map("uploads_bytes")
+  volumeUsedBytes        BigInt?                 @map("volume_used_bytes")
+  volumeTotalBytes       BigInt?                 @map("volume_total_bytes")
   /// The largest uploads it holds, as [{upload_id, bytes}], at most 200. See src/assistant/upload-report.ts.
-  uploadsFiles        Json                    @default("[]") @map("uploads_files")
+  uploadsFiles           Json                    @default("[]") @map("uploads_files")
   /// How many it holds in all, which is more than `uploadsFiles` names once it holds more than the cap.
-  uploadsFilesTotal   Int?                    @map("uploads_files_total")
-  uploadsReportedAt   DateTime?               @map("uploads_reported_at") @db.Timestamptz(6)
+  uploadsFilesTotal      Int?                    @map("uploads_files_total")
+  uploadsReportedAt      DateTime?               @map("uploads_reported_at") @db.Timestamptz(6)
   /// How many conversation sessions the pod says it runs at once. The cap is in the pod template, so a running pod
   /// enforces the figure it booted with; null means it has not said. See src/assistant/memory-report.ts.
-  sessionsMax         Int?                    @map("sessions_max")
+  sessionsMax            Int?                    @map("sessions_max")
   /// What the pod last reported its container cgroup says. Null means it has not said, not that it is idle.
-  memoryLimitBytes    BigInt?                 @map("memory_limit_bytes")
-  memoryCurrentBytes  BigInt?                 @map("memory_current_bytes")
+  memoryLimitBytes       BigInt?                 @map("memory_limit_bytes")
+  memoryCurrentBytes     BigInt?                 @map("memory_current_bytes")
   /// The high-water mark since it booted, shown as what the pod reached at its busiest.
-  memoryPeakBytes     BigInt?                 @map("memory_peak_bytes")
+  memoryPeakBytes        BigInt?                 @map("memory_peak_bytes")
   /// The part the kernel cannot reclaim, which the memory warning is computed from; see src/assistant/memory-report.ts.
-  memoryAnonBytes     BigInt?                 @map("memory_anon_bytes")
-  memoryReportedAt    DateTime?               @map("memory_reported_at") @db.Timestamptz(6)
-  startedAt           DateTime                @default(now()) @map("started_at") @db.Timestamptz(6)
-  lastActiveAt        DateTime?               @map("last_active_at") @db.Timestamptz(6)
+  memoryAnonBytes        BigInt?                 @map("memory_anon_bytes")
+  memoryReportedAt       DateTime?               @map("memory_reported_at") @db.Timestamptz(6)
+  startedAt              DateTime                @default(now()) @map("started_at") @db.Timestamptz(6)
+  lastActiveAt           DateTime?               @map("last_active_at") @db.Timestamptz(6)
   /// Not read or written by the app.
-  stoppedAt           DateTime?               @map("stopped_at") @db.Timestamptz(6) @ignore
-  stopReason          VirtualAgentStopReason? @map("stop_reason")
+  stoppedAt              DateTime?               @map("stopped_at") @ignore @db.Timestamptz(6)
+  stopReason             VirtualAgentStopReason? @map("stop_reason")
   /// Not read or written by the app.
-  stopDetail          String?                 @map("stop_detail") @ignore
-  diskExpiresAt       DateTime?               @map("disk_expires_at") @db.Timestamptz(6)
-  diskDeletedAt       DateTime?               @map("disk_deleted_at") @db.Timestamptz(6)
+  stopDetail             String?                 @map("stop_detail") @ignore
+  diskExpiresAt          DateTime?               @map("disk_expires_at") @db.Timestamptz(6)
+  diskDeletedAt          DateTime?               @map("disk_deleted_at") @db.Timestamptz(6)
   /// When the owner asked it to sign in to Azure, until its pod relays that sign-in. See src/virtual-agents/logins.ts.
-  azureSignInRequestedAt DateTime?            @map("azure_sign_in_requested_at") @db.Timestamptz(6)
+  azureSignInRequestedAt DateTime?               @map("azure_sign_in_requested_at") @db.Timestamptz(6)
   /// What the client its pod booted on claimed, as `agent.clientFeatures`; null when the pod reports no claim. See `podSupports`.
-  clientFeatures      Json?                   @map("client_features")
-  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime                @default(now()) @map("updated_at") @db.Timestamptz(6)
+  clientFeatures         Json?                   @map("client_features")
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner    User                @relation(fields: [ownerOid], references: [oid])
-  agent    Agent?              @relation("virtualAgentCurrent", fields: [agentId], references: [id], onDelete: SetNull)
-  sessions Agent[]             @relation("virtualAgentSessions")
-  logins   VirtualAgentLogin[]
+  owner         User                    @relation(fields: [ownerOid], references: [oid])
+  agent         Agent?                  @relation("virtualAgentCurrent", fields: [agentId], references: [id], onDelete: SetNull)
+  sessions      Agent[]                 @relation("virtualAgentSessions")
+  logins        VirtualAgentLogin[]
   conversations AssistantConversation[]
   lookups       AssistantLookup[]
   welshJobs     AssistantWelshJob[]
@@ -515,77 +516,77 @@ model VirtualAgentLogin {
 
 /// One CFT Workspace chat. Its agent is created with it, so messages queue before the pod starts a session for it.
 model AssistantConversation {
-  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ownerOid          String    @map("owner_oid")
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid            String    @map("owner_oid")
   /// The virtual agent whose pod runs the conversation's sessions; null for a conversation that is a person's own
   /// local Claude Code session, which runs on their laptop and so has no pod.
-  virtualAgentId    String?   @map("virtual_agent_id") @db.Uuid
-  agentId           String?   @map("agent_id") @db.Uuid
-  title             String?
+  virtualAgentId      String?   @map("virtual_agent_id") @db.Uuid
+  agentId             String?   @map("agent_id") @db.Uuid
+  title               String?
   /// Which of the three things that can name a conversation named this one: agent, message or user, and message for
   /// a title from before this column that could not be attributed. See src/assistant/titles.ts; it is what keeps an
   /// automatic title refreshable and a chosen one alone.
-  titleSource       String    @default("message") @map("title_source")
+  titleSource         String    @default("message") @map("title_source")
   /// One of src/assistant/products.ts.
-  product           String    @default("general")
+  product             String    @default("general")
   /// Every change of product, as [{product, at}].
-  productHistory    Json      @default("[]") @map("product_history")
+  productHistory      Json      @default("[]") @map("product_history")
   /// Every answer the person stopped, as [{at}].
-  stopHistory       Json      @default("[]") @map("stop_history")
-  wakeRequestedAt   DateTime? @map("wake_requested_at") @db.Timestamptz(6)
+  stopHistory         Json      @default("[]") @map("stop_history")
+  wakeRequestedAt     DateTime? @map("wake_requested_at") @db.Timestamptz(6)
   /// What the pod's supervisor last reported: starting, live or queued; null for no session.
-  sessionState      String?   @map("session_state")
-  sessionDetail     String?   @map("session_detail")
-  lastActiveAt      DateTime  @default(now()) @map("last_active_at") @db.Timestamptz(6)
+  sessionState        String?   @map("session_state")
+  sessionDetail       String?   @map("session_detail")
+  lastActiveAt        DateTime  @default(now()) @map("last_active_at") @db.Timestamptz(6)
   /// How many journey videos the conversation has finished, 0 before there is one. The ready video is its latest.
-  videoVersion      Int       @default(0) @map("video_version")
-  videoName         String?   @map("video_name")
-  videoUpdatedAt    DateTime? @map("video_updated_at") @db.Timestamptz(6)
+  videoVersion        Int       @default(0) @map("video_version")
+  videoName           String?   @map("video_name")
+  videoUpdatedAt      DateTime? @map("video_updated_at") @db.Timestamptz(6)
   /// Where a copy was forked from; null once the source is deleted, and for a conversation that is not a copy.
-  forkedFromId          String?   @map("forked_from_id") @db.Uuid
-  forkedFromOwnerName   String?   @map("forked_from_owner_name")
-  forkedFromTitle       String?   @map("forked_from_title")
-  forkedAt              DateTime? @map("forked_at") @db.Timestamptz(6)
+  forkedFromId        String?   @map("forked_from_id") @db.Uuid
+  forkedFromOwnerName String?   @map("forked_from_owner_name")
+  forkedFromTitle     String?   @map("forked_from_title")
+  forkedAt            DateTime? @map("forked_at") @db.Timestamptz(6)
   /// The words copied from the source, in src/assistant/forks.ts's shape.
-  forkedThread          Json?     @map("forked_thread")
-  forkedEarlierHidden   Boolean   @default(false) @map("forked_earlier_hidden")
+  forkedThread        Json?     @map("forked_thread")
+  forkedEarlierHidden Boolean   @default(false) @map("forked_earlier_hidden")
   /// When the copied words went to the copy's session, with the first message sent in it.
-  forkContextSentAt     DateTime? @map("fork_context_sent_at") @db.Timestamptz(6)
+  forkContextSentAt   DateTime? @map("fork_context_sent_at") @db.Timestamptz(6)
   /// When something was first said or written in the conversation; null while it is empty, which leaves it out of the
   /// sidebar and the search. Set once and never cleared: see announceFirstContent in src/assistant/first-content.ts.
-  firstContentAt        DateTime? @map("first_content_at") @db.Timestamptz(6)
+  firstContentAt      DateTime? @map("first_content_at") @db.Timestamptz(6)
   /// The owner's folder the chat is in, as a label; null for none. See src/assistant/folder-store.ts.
-  folderId         String?   @map("folder_id") @db.Uuid
+  folderId            String?   @map("folder_id") @db.Uuid
   /// When the person pinned it above the sidebar's date groups; null while it is not pinned. See src/assistant/grouping.ts.
-  pinnedAt              DateTime? @map("pinned_at") @db.Timestamptz(6)
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  pinnedAt            DateTime? @map("pinned_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner        User             @relation(fields: [ownerOid], references: [oid])
-  virtualAgent VirtualAgent?    @relation(fields: [virtualAgentId], references: [id], onDelete: Cascade)
-  agent        Agent?           @relation("assistantConversationCurrent", fields: [agentId], references: [id], onDelete: SetNull)
-  sessions     Agent[]          @relation("assistantConversationSessions")
-  uploads      AssistantUpload[]
-  shares       AssistantConversationShare[]
-  forks        AssistantConversationFork[]
-  forkedFrom   AssistantConversation?  @relation("forkedFrom", fields: [forkedFromId], references: [id], onDelete: SetNull)
-  copies       AssistantConversation[] @relation("forkedFrom")
-  folder  AssistantFolder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  decks         AssistantDeck[]
-  docmosisItems AssistantDocmosis[]
-  notifyItems   AssistantNotify[]
-  deckVersions AssistantDeckVersion[]
-  deckAssets   AssistantDeckAsset[]
-  deckBuilds   AssistantDeckBuild[]
-  podJobs      AssistantPodJob[]
-  docmosisVersions AssistantDocmosisVersion[]
-  docmosisAssets   AssistantDocmosisAsset[]
-  notifyVersions   AssistantNotifyVersion[]
-  videos           AssistantVideo[]
-  documents        AssistantDocument[]
-  feedbackRefinement FeedbackRefinement?
+  owner                      User                         @relation(fields: [ownerOid], references: [oid])
+  virtualAgent               VirtualAgent?                @relation(fields: [virtualAgentId], references: [id], onDelete: Cascade)
+  agent                      Agent?                       @relation("assistantConversationCurrent", fields: [agentId], references: [id], onDelete: SetNull)
+  sessions                   Agent[]                      @relation("assistantConversationSessions")
+  uploads                    AssistantUpload[]
+  shares                     AssistantConversationShare[]
+  forks                      AssistantConversationFork[]
+  forkedFrom                 AssistantConversation?       @relation("forkedFrom", fields: [forkedFromId], references: [id], onDelete: SetNull)
+  copies                     AssistantConversation[]      @relation("forkedFrom")
+  folder                     AssistantFolder?             @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  decks                      AssistantDeck[]
+  docmosisItems              AssistantDocmosis[]
+  notifyItems                AssistantNotify[]
+  deckVersions               AssistantDeckVersion[]
+  deckAssets                 AssistantDeckAsset[]
+  deckBuilds                 AssistantDeckBuild[]
+  podJobs                    AssistantPodJob[]
+  docmosisVersions           AssistantDocmosisVersion[]
+  docmosisAssets             AssistantDocmosisAsset[]
+  notifyVersions             AssistantNotifyVersion[]
+  videos                     AssistantVideo[]
+  documents                  AssistantDocument[]
+  feedbackRefinement         FeedbackRefinement?
   feedbackScenarioGeneration FeedbackScenarioGeneration?
-  scheduledRuns AssistantScheduledRun[]
+  scheduledRuns              AssistantScheduledRun[]
 
   @@index([ownerOid, lastActiveAt(sort: Desc)], map: "assistant_conversation_owner_active_idx")
   @@map("assistant_conversation")
@@ -659,7 +660,7 @@ model AssistantDeck {
   updatedAt      DateTime? @map("updated_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation AssistantConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   versions     AssistantDeckVersion[]
   builds       AssistantDeckBuild[]
 
@@ -683,7 +684,7 @@ model AssistantDocmosis {
   pdfState       String    @default("pending") @map("pdf_state")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation AssistantConversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   versions     AssistantDocmosisVersion[]
 
   @@index([conversationId, createdAt], map: "assistant_docmosis_conversation_idx")
@@ -704,7 +705,7 @@ model AssistantNotify {
   updatedAt      DateTime? @map("updated_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation AssistantConversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   versions     AssistantNotifyVersion[]
 
   @@index([conversationId, createdAt], map: "assistant_notify_conversation_idx")
@@ -713,23 +714,23 @@ model AssistantNotify {
 
 /// One version of a slide deck's outline. The latest 100 are kept, and the latest 3 keep their .pptx.
 model AssistantDeckVersion {
-  itemId         String   @map("item_id") @db.Uuid
-  conversationId String   @map("conversation_id") @db.Uuid
+  itemId         String    @map("item_id") @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
   version        Int
   /// The outline, in src/assistant/deck.ts's shape.
   outline        Json
   /// user or agent.
   by             String
   summary        String?
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   pptx           Bytes?
   /// Who wrote it through the web UI's editor, which only they may amend; null for every other write.
-  editorOid      String?  @map("editor_oid")
+  editorOid      String?   @map("editor_oid")
   /// The last amend; null for a version never amended.
   updatedAt      DateTime? @map("updated_at") @db.Timestamptz(6)
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  item         AssistantDeck @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item         AssistantDeck         @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@id([itemId, version])
   @@map("assistant_deck_version")
@@ -738,30 +739,30 @@ model AssistantDeckVersion {
 /// One version of a conversation's Docmosis template. The latest 50 are kept, and the latest 10 keep their PDF.
 model AssistantDocmosisVersion {
   itemId         String   @map("item_id") @db.Uuid
-  conversationId String    @map("conversation_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
   version        Int
   /// The person's amends of this version's data.
-  revision       Int       @default(0)
+  revision       Int      @default(0)
   name           String
-  docxSha256     String    @map("docx_sha256")
+  docxSha256     String   @map("docx_sha256")
   /// The form schema, in src/assistant/docmosis.ts's shape.
   schema         Json
   data           Json
   /// user or agent.
   by             String
   /// Who wrote it through the web UI, which only they may amend; null for every other write.
-  editorOid      String?   @map("editor_oid")
+  editorOid      String?  @map("editor_oid")
   summary        String?
   pdf            Bytes?
   /// {short, long} when the last render of this version failed.
-  renderError    Json?     @map("render_error")
-  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  renderError    Json?    @map("render_error")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
   /// The library path and git blob SHA-1 of a version loaded from the template library; null for every other version.
-  sourcePath     String?   @map("source_path")
-  sourceBlobSha  String?   @map("source_blob_sha")
+  sourcePath     String?  @map("source_path")
+  sourceBlobSha  String?  @map("source_blob_sha")
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  item         AssistantDocmosis @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item         AssistantDocmosis     @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@id([itemId, version])
   @@map("assistant_docmosis_version")
@@ -865,7 +866,7 @@ model AssistantNotifyVersion {
   updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  item         AssistantNotify @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item         AssistantNotify       @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@id([itemId, version])
   @@map("assistant_notify_version")
@@ -957,8 +958,8 @@ model AssistantFolder {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner         User                    @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
-  conversations AssistantConversation[]
+  owner            User                       @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
+  conversations    AssistantConversation[]
   scheduledPrompts AssistantScheduledPrompt[]
 
   @@index([ownerOid, name], map: "assistant_folder_owner_idx")
@@ -1003,23 +1004,23 @@ model AssistantConversationFork {
 
 /// A file attached to an Assistant message: the metadata, which outlives the bytes in `AssistantUploadPart`.
 model AssistantUpload {
-  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  conversationId String   @map("conversation_id") @db.Uuid
-  ownerOid       String   @map("owner_oid")
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId       String    @map("conversation_id") @db.Uuid
+  ownerOid             String    @map("owner_oid")
   /// Stamped in the sending message's transaction; null while the person is still composing.
-  messageId      BigInt?  @map("message_id")
-  fileName       String   @map("file_name")
+  messageId            BigInt?   @map("message_id")
+  fileName             String    @map("file_name")
   /// What the pod writes it as. Decided by the hub and constrained in SQL, never built from `fileName`.
-  storedName     String   @map("stored_name")
-  mediaType      String   @map("media_type")
-  bytes          BigInt
+  storedName           String    @map("stored_name")
+  mediaType            String    @map("media_type")
+  bytes                BigInt
   /// pending, stored, fetched or expired.
-  state          String   @default("pending")
+  state                String    @default("pending")
   /// When the owner asked for the pod's own copy to go, and when a report of the pod's confirmed it had.
   podDeleteRequestedAt DateTime? @map("pod_delete_requested_at") @db.Timestamptz(6)
   podDeletedAt         DateTime? @map("pod_deleted_at") @db.Timestamptz(6)
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   owner        User                  @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
@@ -1124,7 +1125,7 @@ model AgentQuestion {
   /// Not read or written by the app.
   answerMessageId BigInt?   @map("answer_message_id") @ignore
 
-  agent         Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@unique([agentId, toolUseId], map: "agent_question_tool_use_key")
   @@index([agentId, askedAt], map: "agent_question_agent_idx")
@@ -1205,8 +1206,8 @@ model AssistantScheduledRun {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   prompt       AssistantScheduledPrompt? @relation(fields: [promptId], references: [id], onDelete: SetNull)
-  owner        User                     @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
-  conversation AssistantConversation?   @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  owner        User                      @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
+  conversation AssistantConversation?    @relation(fields: [conversationId], references: [id], onDelete: SetNull)
 
   @@index([promptId, createdAt(sort: Desc)], map: "assistant_scheduled_run_prompt_idx")
   @@index([createdAt], map: "assistant_scheduled_run_created_idx")
@@ -1259,29 +1260,29 @@ model AssistantWelshFile {
 /// A prototype feedback project: its share links, the threads reviewers pin to pages and the recordings they make.
 /// See src/feedback/.
 model FeedbackProject {
-  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ownerOid      String    @map("owner_oid")
-  name          String
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid        String    @map("owner_oid")
+  name            String
   /// Whether recordings mask every input's value; passwords are masked whatever this says.
-  maskInputs    Boolean   @default(false) @map("mask_inputs")
+  maskInputs      Boolean   @default(false) @map("mask_inputs")
   /// 1–365 days a thread or recording is kept.
-  retentionDays Int       @default(90) @map("retention_days")
+  retentionDays   Int       @default(90) @map("retention_days")
   /// The sealed map of recipe secrets by name (src/feedback/scenario-secrets.ts); null is none.
-  scenarioSecrets String? @map("scenario_secrets")
+  scenarioSecrets String?   @map("scenario_secrets")
   /// Sign-in services, as https origins, that this project's links and scenarios may use besides the hub-wide ones.
-  signInOrigins String[] @default([]) @map("sign_in_origins")
-  archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  signInOrigins   String[]  @default([]) @map("sign_in_origins")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner      User                @relation("feedbackProjectOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
-  members    FeedbackMember[]
-  links      FeedbackLink[]
-  threads    FeedbackThread[]
-  recordings FeedbackRecording[]
-  people     FeedbackProjectPerson[]
-  refinements FeedbackRefinement[]
-  scenarioGroups FeedbackScenarioGroup[]
+  owner               User                         @relation("feedbackProjectOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
+  members             FeedbackMember[]
+  links               FeedbackLink[]
+  threads             FeedbackThread[]
+  recordings          FeedbackRecording[]
+  people              FeedbackProjectPerson[]
+  refinements         FeedbackRefinement[]
+  scenarioGroups      FeedbackScenarioGroup[]
   scenarioGenerations FeedbackScenarioGeneration[]
 
   @@index([ownerOid, createdAt], map: "feedback_project_owner_idx")
@@ -1366,13 +1367,13 @@ model FeedbackThread {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  project    FeedbackProject    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  link       FeedbackLink       @relation(fields: [linkId], references: [id], onDelete: Cascade)
-  author     User               @relation("feedbackThreadAuthor", fields: [authorOid], references: [oid], onDelete: Cascade)
-  resolvedBy User?              @relation("feedbackThreadResolver", fields: [resolvedByOid], references: [oid], onDelete: SetNull)
-  recording  FeedbackRecording? @relation(fields: [recordingId], references: [id], onDelete: SetNull)
-  scenario   FeedbackScenario?  @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
-  comments   FeedbackComment[]
+  project     FeedbackProject            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  link        FeedbackLink               @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  author      User                       @relation("feedbackThreadAuthor", fields: [authorOid], references: [oid], onDelete: Cascade)
+  resolvedBy  User?                      @relation("feedbackThreadResolver", fields: [resolvedByOid], references: [oid], onDelete: SetNull)
+  recording   FeedbackRecording?         @relation(fields: [recordingId], references: [id], onDelete: SetNull)
+  scenario    FeedbackScenario?          @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
+  comments    FeedbackComment[]
   refinements FeedbackRefinementThread[]
 
   @@index([linkId, pagePath, createdAt], map: "feedback_thread_link_idx")
@@ -1587,11 +1588,11 @@ model FeedbackScenarioRun {
 
 /// A person's Bulk Scan form spec, held as versions. See src/bulk-scan/spec-store.ts.
 model BulkScanSpec {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ownerOid  String   @map("owner_oid")
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid  String    @map("owner_oid")
   name      String
   pinnedAt  DateTime? @map("pinned_at") @db.Timestamptz(6)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   owner    User                  @relation(fields: [ownerOid], references: [oid])
   versions BulkScanSpecVersion[]
@@ -1601,13 +1602,13 @@ model BulkScanSpec {
 }
 
 model BulkScanSpecVersion {
-  specId        String    @map("spec_id") @db.Uuid
-  version       Int
-  spec          Json
-  savedByOid    String    @map("saved_by_oid")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  signedOffByOid String?  @map("signed_off_by_oid")
-  signedOffAt   DateTime? @map("signed_off_at") @db.Timestamptz(6)
+  specId         String    @map("spec_id") @db.Uuid
+  version        Int
+  spec           Json
+  savedByOid     String    @map("saved_by_oid")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  signedOffByOid String?   @map("signed_off_by_oid")
+  signedOffAt    DateTime? @map("signed_off_at") @db.Timestamptz(6)
 
   bulkScanSpec BulkScanSpec @relation(fields: [specId], references: [id], onDelete: Cascade)
   savedBy      User         @relation("bulkScanSavedBy", fields: [savedByOid], references: [oid])
@@ -1631,13 +1632,23 @@ model VisualRegressionVerification {
   scopeValue    String?   @map("scope_value")
   /// 1–365 days a run's report is kept.
   retentionDays Int       @default(30) @map("retention_days")
+  /// The set-up a new run uses; null until the owner first saves one.
+  setupVersion  Int?      @map("setup_version")
+  /// The baseline run new checks compare with.
+  baselineRunId String?   @map("baseline_run_id") @db.Uuid
+  /// The set-up's named secrets, sealed; see src/feedback/scenario-secrets.ts.
+  secrets       String?
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner   User                     @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
-  members VisualRegressionMember[]
-  people  VisualRegressionPerson[]
+  owner    User                     @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
+  members  VisualRegressionMember[]
+  people   VisualRegressionPerson[]
+  setups   VisualRegressionSetup[]  @relation("visualRegressionSetups")
+  setup    VisualRegressionSetup?   @relation("visualRegressionCurrentSetup", fields: [id, setupVersion], references: [verificationId, version], onDelete: NoAction, onUpdate: NoAction)
+  runs     VisualRegressionRun[]    @relation("visualRegressionRuns")
+  baseline VisualRegressionRun?     @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
 
   @@index([ownerOid, createdAt], map: "visual_regression_verification_owner_idx")
   @@map("visual_regression_verification")
@@ -1670,4 +1681,63 @@ model VisualRegressionPerson {
 
   @@id([verificationId, personOid])
   @@map("visual_regression_person")
+}
+
+/// One saved version of a verification's set-up. See src/visual-regression/setup.ts.
+model VisualRegressionSetup {
+  verificationId String   @map("verification_id") @db.Uuid
+  version        Int
+  /// Checked by `verificationSetup` before it is saved.
+  content        Json
+  savedByOid     String   @map("saved_by_oid")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  verification VisualRegressionVerification   @relation("visualRegressionSetups", fields: [verificationId], references: [id], onDelete: Cascade)
+  savedBy      User                           @relation(fields: [savedByOid], references: [oid], onDelete: Cascade)
+  current      VisualRegressionVerification[] @relation("visualRegressionCurrentSetup")
+  runs         VisualRegressionRun[]
+
+  @@id([verificationId, version])
+  @@map("visual_regression_setup")
+}
+
+/// A baseline or a check of a verification. See src/visual-regression/run.ts.
+model VisualRegressionRun {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  verificationId    String    @map("verification_id") @db.Uuid
+  /// baseline or check.
+  kind              String
+  /// queued, running, passed, failed, cancelled, timed-out or interrupted.
+  status            String    @default("queued")
+  startedByOid      String    @map("started_by_oid")
+  referenceUrl      String    @map("reference_url")
+  targetUrl         String    @map("target_url")
+  scope             String
+  scopeValue        String?   @map("scope_value")
+  setupVersion      Int       @map("setup_version")
+  baselineRunId     String?   @map("baseline_run_id") @db.Uuid
+  jobName           String?   @map("job_name")
+  /// {phase, done, total}, as the runner last said.
+  progress          Json      @default("{}")
+  logTail           String    @default("") @map("log_tail")
+  summary           Json?
+  error             String?
+  reportPath        String?   @map("report_path")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt         DateTime? @map("started_at") @db.Timestamptz(6)
+  /// Asked to stop while running; the orchestrator stops its Job.
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamptz(6)
+  endedAt           DateTime? @map("ended_at") @db.Timestamptz(6)
+  expiresAt         DateTime? @map("expires_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  verification VisualRegressionVerification   @relation("visualRegressionRuns", fields: [verificationId], references: [id], onDelete: Cascade)
+  startedBy    User                           @relation(fields: [startedByOid], references: [oid], onDelete: Cascade)
+  setup        VisualRegressionSetup          @relation(fields: [verificationId, setupVersion], references: [verificationId, version], onDelete: Cascade)
+  baseline     VisualRegressionRun?           @relation("visualRegressionRunBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
+  checks       VisualRegressionRun[]          @relation("visualRegressionRunBaseline")
+  baselineOf   VisualRegressionVerification[] @relation("visualRegressionBaseline")
+
+  @@index([verificationId, createdAt(sort: Desc)], map: "visual_regression_run_verification_idx")
+  @@map("visual_regression_run")
 }
