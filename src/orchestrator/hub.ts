@@ -76,8 +76,35 @@ export interface Lease {
 /** The agents claimed while this cluster holds the hub's lease, or the holder while another does. */
 export type Claim = { active: true; agents: ClaimedAgent[] } | { active: false; lease: Lease };
 
+/** A visual regression run the hub has just marked running on this cluster, with its runner's token. */
+export interface ClaimedRun {
+  id: string;
+  kind: "baseline" | "check";
+  token: string;
+  limit_seconds: number;
+}
+
+/** A run the hub has running on this cluster, which ought to have a Job. */
+export interface RunningRun {
+  id: string;
+  job_name: string | null;
+  started_at: string;
+  cancel_requested_at: string | null;
+}
+
+export type RunClaim = { active: true; runs: ClaimedRun[]; running: RunningRun[] } | { active: false };
+
+export interface RunEndBody {
+  status: "interrupted" | "timed-out" | "cancelled";
+  error: string;
+}
+
 export interface Hub {
   claim(cluster: string): Promise<Claim>;
+  claimRuns(cluster: string): Promise<RunClaim>;
+  recordRunJob(id: string, jobName: string): Promise<void>;
+  /** Resolves when the run has ended, whether this ended it or its runner had already. */
+  endRun(id: string, body: RunEndBody): Promise<void>;
   observed(id: string, body: ObservedBody): Promise<void>;
   applyFailed(id: string, body: ApplyFailedBody): Promise<void>;
   live(): Promise<LiveAgent[]>;
@@ -212,6 +239,37 @@ export function createHub({
 
     async applyFailed(id, body) {
       await call("POST", `/api/orchestrator/virtual-agents/${encodeURIComponent(id)}/apply-failed`, body);
+    },
+
+    async claimRuns(cluster) {
+      const response = await call("POST", "/api/orchestrator/visual-regression-runs/claim", { cluster });
+      let answer: { active?: unknown; runs?: unknown; running?: unknown };
+      try {
+        answer = (await response.json()) as typeof answer;
+      } catch {
+        answer = {};
+      }
+      if (answer.active === false) {
+        return { active: false };
+      }
+      if (!Array.isArray(answer.runs) || !Array.isArray(answer.running)) {
+        throw new Error("POST /api/orchestrator/visual-regression-runs/claim: the hub's answer was not a list of runs");
+      }
+      return { active: true, runs: answer.runs as ClaimedRun[], running: answer.running as RunningRun[] };
+    },
+
+    async recordRunJob(id, jobName) {
+      await call("POST", `/api/orchestrator/visual-regression-runs/${encodeURIComponent(id)}/job`, { job_name: jobName });
+    },
+
+    async endRun(id, body) {
+      try {
+        await call("POST", `/api/orchestrator/visual-regression-runs/${encodeURIComponent(id)}/end`, body);
+      } catch (error) {
+        if (!(error instanceof HubError && error.status === 409)) {
+          throw error;
+        }
+      }
     },
 
     async live() {

@@ -1722,6 +1722,7 @@ model VisualRegressionRun {
   /// SHA-256 of the runner's bearer, while it is running.
   runTokenHash      Bytes?    @map("run_token_hash")
   jobName           String?   @map("job_name")
+  cluster           String?
   /// {phase, done, total}, as the runner last said.
   progress          Json      @default("{}")
   logTail           String    @default("") @map("log_tail")

@@ -1,12 +1,17 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../../src/agent-api/http.ts";
+import * as orchestratorEndRoute from "../../src/app/api/orchestrator/visual-regression-runs/[runId]/end/route.ts";
+import * as runJobRoute from "../../src/app/api/orchestrator/visual-regression-runs/[runId]/job/route.ts";
+import * as claimRunsRoute from "../../src/app/api/orchestrator/visual-regression-runs/claim/route.ts";
 import { decodeEvent, HUB_CHANNEL } from "../../src/realtime/events.ts";
 import {
   cancelRun,
   claimRuns,
+  claimRunsForOrchestrator,
   endRun,
   getRun,
   listRuns,
+  RUNNER_SILENCE_MS,
   recordRunJob,
   reportRunProgress,
   runnerRun,
@@ -19,6 +24,7 @@ import { clearSecret, currentSetup, runSecrets, saveSetup, secretNames, setSecre
 import { archiveVerification, createVerification } from "../../src/visual-regression/store.ts";
 import { sweepVisualRegression } from "../../src/visual-regression/sweep.ts";
 import { connect, insertUser, person, prisma, resetDatabase } from "./database.ts";
+import { orchestrator } from "./virtual-agent-suite.ts";
 
 /**
  * A verification's set-up, secrets and runs through Postgres. Alice owns the verification, Bob is on its team and Carol
@@ -529,5 +535,140 @@ describe("a run's runner", () => {
       baseline: { run_id: baseline, report_path: `runs/${baseline}/report` }
     });
     expect(spec.pages.map((page) => page.id)).toEqual(["home"]);
+  });
+});
+
+describe("the orchestrator's runs", () => {
+  beforeEach(async () => {
+    vi.stubEnv("VIRTUAL_AGENTS_ENABLED", "true");
+    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function claimed(cluster = "preview-01"): Promise<Response> {
+    return await orchestrator(claimRunsRoute.POST, "/api/orchestrator/visual-regression-runs/claim", {}, "POST", { cluster });
+  }
+
+  it("should claim a queued run onto the cluster, with its token and limit, and list it as running there", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+
+    // Act
+    const response = await claimed();
+
+    // Assert
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { active: boolean; runs: { id: string; token: string }[]; running: { id: string; job_name: string | null }[] };
+    expect(body).toEqual({
+      active: true,
+      runs: [{ id: run.id, kind: "baseline", token: expect.stringMatching(/^ahr_/), limit_seconds: 10_800 }],
+      running: [{ id: run.id, job_name: null, started_at: expect.any(String), cancel_requested_at: null }]
+    });
+    expect(await runnerRun(prisma, run.id, body.runs[0]?.token ?? null)).toEqual({ id: run.id, verificationId });
+    expect((await prisma.visualRegressionRun.findUniqueOrThrow({ where: { id: run.id } })).cluster).toBe("preview-01");
+  });
+
+  it("should give a cluster that does not hold the lease nothing, and list another cluster's runs to neither", async () => {
+    // Arrange
+    await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimed("preview-01");
+
+    // Act
+    const standby = await (await claimed("preview-00")).json();
+    await prisma.orchestratorLease.deleteMany();
+    const taken = await (await claimed("preview-00")).json();
+
+    // Assert
+    expect(standby).toEqual({ active: false, runs: [], running: [], lease: { cluster: "preview-01", renewed_at: expect.any(String) } });
+    expect(taken).toEqual({ active: true, runs: [], running: [] });
+  });
+
+  it("should record the run's Job, and refuse a name that is not a Kubernetes one", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimed();
+
+    // Act
+    const recorded = await orchestrator(runJobRoute.POST, `/api/orchestrator/visual-regression-runs/${run.id}/job`, { runId: run.id }, "POST", {
+      job_name: `visual-regression-${run.id}`
+    });
+    const refused = await orchestrator(runJobRoute.POST, `/api/orchestrator/visual-regression-runs/${run.id}/job`, { runId: run.id }, "POST", {
+      job_name: "Not A Name"
+    });
+    const unknown = await orchestrator(runJobRoute.POST, "/api/orchestrator/visual-regression-runs/nope/job", { runId: "nope" }, "POST", { job_name: "x" });
+    const listed = (await (await claimed()).json()) as { running: { job_name: string | null }[] };
+
+    // Assert
+    expect([recorded.status, refused.status, unknown.status]).toEqual([204, 400, 404]);
+    expect(listed.running).toEqual([expect.objectContaining({ job_name: `visual-regression-${run.id}` })]);
+  });
+
+  it("should let the orchestrator end a running run as interrupted, and answer 409 once the run has ended", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimed();
+    const end = (body: unknown) =>
+      orchestrator(orchestratorEndRoute.POST, `/api/orchestrator/visual-regression-runs/${run.id}/end`, { runId: run.id }, "POST", body);
+
+    // Act
+    const first = await end({ status: "interrupted", error: "the run's Job was lost" });
+    const again = await end({ status: "interrupted", error: "the run's Job was lost" });
+    const passed = await end({ status: "passed", error: "x" });
+    const unknown = await orchestrator(orchestratorEndRoute.POST, "/api/orchestrator/visual-regression-runs/nope/end", { runId: "nope" }, "POST", {
+      status: "interrupted",
+      error: "lost"
+    });
+
+    // Assert
+    expect([first.status, again.status, passed.status, unknown.status]).toEqual([204, 409, 400, 404]);
+    expect(await getRun(prisma, ALICE.oid, verificationId, run.id)).toMatchObject({ status: "interrupted", error: "the run's Job was lost", hasReport: false });
+  });
+
+  it("should end a running run whose runner has gone silent, wherever it runs, and claim the next one for the verification", async () => {
+    // Arrange
+    const first = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimRunsForOrchestrator(prisma, "preview-00", { now: T0 });
+    const second = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    const later = new Date(T0.getTime() + RUNNER_SILENCE_MS + 1);
+
+    // Act
+    const claim = await claimRunsForOrchestrator(prisma, "preview-00", { now: later });
+
+    // Assert
+    expect(await getRun(prisma, ALICE.oid, verificationId, first.id)).toMatchObject({
+      status: "interrupted",
+      error: "the runner had not reported for 15 minutes"
+    });
+    expect(claim).toMatchObject({ active: true, runs: [{ id: second.id }], running: [{ id: second.id }] });
+  });
+
+  it("should keep a run that has reported lately", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimRunsForOrchestrator(prisma, "preview-00", { now: T0 });
+    const nearly = new Date(T0.getTime() + RUNNER_SILENCE_MS - 1);
+    await reportRunProgress(prisma, run.id, { progress: { phase: "pages", done: 1, total: 9 }, logTail: "" }, nearly);
+
+    // Act
+    const claim = await claimRunsForOrchestrator(prisma, "preview-00", { now: new Date(nearly.getTime() + RUNNER_SILENCE_MS - 1) });
+
+    // Assert
+    expect(claim).toMatchObject({ active: true, runs: [], running: [{ id: run.id }] });
+  });
+
+  it("should list a cancelled running run with when it was asked to stop", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimRunsForOrchestrator(prisma, "preview-00", { now: T0 });
+    await cancelRun(prisma, ALICE.oid, verificationId, run.id, T0);
+
+    // Act
+    const claim = await claimRunsForOrchestrator(prisma, "preview-00", { now: T0 });
+
+    // Assert
+    expect(claim).toMatchObject({ active: true, running: [{ id: run.id, cancelRequestedAt: T0 }] });
   });
 });

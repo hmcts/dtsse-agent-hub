@@ -26,17 +26,20 @@ RUN YARN_ENABLE_SCRIPTS=false yarn workspaces focus @hmcts-cft/visual-regression
 FROM mcr.microsoft.com/playwright:v1.64.1-noble AS runtime
 
 ENV NODE_ENV=production
+# A user of its own with a fixed uid, which the orchestrator's Job names in runAsUser: the kubelet cannot prove a named
+# user is not root, and the uid of the base image's pwuser is the base image's to change.
+RUN useradd --uid 10001 --user-group --create-home runner
 WORKDIR /app
-COPY --from=dependencies --chown=pwuser:pwuser /app/node_modules ./node_modules
-COPY --chown=pwuser:pwuser package.json ./
-COPY --chown=pwuser:pwuser packages/scenario-runner/package.json ./packages/scenario-runner/
-COPY --chown=pwuser:pwuser packages/scenario-runner/src ./packages/scenario-runner/src
-COPY --chown=pwuser:pwuser packages/ui-baseline/package.json ./packages/ui-baseline/
-COPY --chown=pwuser:pwuser packages/ui-baseline/src ./packages/ui-baseline/src
-COPY --chown=pwuser:pwuser packages/visual-regression-runner/package.json ./packages/visual-regression-runner/
-COPY --chown=pwuser:pwuser packages/visual-regression-runner/src ./packages/visual-regression-runner/src
+COPY --from=dependencies --chown=10001:10001 /app/node_modules ./node_modules
+COPY --chown=10001:10001 package.json ./
+COPY --chown=10001:10001 packages/scenario-runner/package.json ./packages/scenario-runner/
+COPY --chown=10001:10001 packages/scenario-runner/src ./packages/scenario-runner/src
+COPY --chown=10001:10001 packages/ui-baseline/package.json ./packages/ui-baseline/
+COPY --chown=10001:10001 packages/ui-baseline/src ./packages/ui-baseline/src
+COPY --chown=10001:10001 packages/visual-regression-runner/package.json ./packages/visual-regression-runner/
+COPY --chown=10001:10001 packages/visual-regression-runner/src ./packages/visual-regression-runner/src
 
-USER pwuser
+USER 10001
 WORKDIR /app/packages/visual-regression-runner
 
 CMD ["node", "src/main.ts"]
