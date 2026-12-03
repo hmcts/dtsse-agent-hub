@@ -1,8 +1,9 @@
 name: Publish the visual-regression-runner image
 
 # The image each visual regression run's Job runs: packages/visual-regression-runner, with the ui-baseline engine and
-# the scenario runner's steps it reads, on the Playwright base image. The orchestrator names it in each Job it applies;
-# Flux image automation follows the prod-<sha7>-<UTC timestamp> tag, as for the virtual-agent image.
+# the scenario runner's steps it reads, on the Playwright base image. The orchestrator names it in each Job it applies,
+# from VISUAL_REGRESSION_RUNNER_IMAGE, which cnp-flux-config pins by digest and its image automation moves on the
+# prod-<sha7>-<UTC timestamp> tag, as for the virtual-agent image.
 on:
   push:
     branches: [master]

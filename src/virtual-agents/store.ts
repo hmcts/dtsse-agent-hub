@@ -639,7 +639,7 @@ interface LeaseRow {
  * transaction, so claims are made one at a time and only by the holder. `undefined` when `cluster` holds it now;
  * otherwise the other cluster's fresh lease.
  */
-async function takeLease(db: Database, cluster: string, now: Date, leaseSeconds: number): Promise<LeaseRow | undefined> {
+export async function takeLease(db: Database, cluster: string, now: Date, leaseSeconds: number): Promise<LeaseRow | undefined> {
   const stale = new Date(now.getTime() - leaseSeconds * 1000);
   const [previous] = await db.$queryRaw<LeaseRow[]>`SELECT cluster, renewed_at FROM orchestrator_lease WHERE id = 1 FOR UPDATE`;
   if (previous !== undefined && previous.cluster !== cluster && previous.renewed_at > stale) {

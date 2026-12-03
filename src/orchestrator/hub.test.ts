@@ -180,3 +180,52 @@ describe("createHub's defaults", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("createHub's visual regression runs", () => {
+  const RUN = "0f8a6a1e-1234-4000-8000-000000000001";
+
+  it("should claim runs for the cluster and give back the new and the running ones", async () => {
+    const runs = [{ id: RUN, kind: "check", token: "ahr_x", limit_seconds: 10_800 }];
+    const running = [{ id: RUN, job_name: null, started_at: "2026-12-03T10:00:00.000Z", cancel_requested_at: null }];
+    const { hub, calls } = hubWith([json(200, { active: true, runs, running })]);
+
+    expect(await hub.claimRuns("cft-preview-00")).toEqual({ active: true, runs, running });
+    expect(calls[0]!.url).toBe("https://agent-hub.example/api/orchestrator/visual-regression-runs/claim");
+    expect(calls[0]!.init.body).toBe(JSON.stringify({ cluster: "cft-preview-00" }));
+  });
+
+  it("should take a claim the hub says is on standby as nothing to do", async () => {
+    const { hub } = hubWith([json(200, { active: false, runs: [], running: [], lease: { cluster: "cft-preview-01", renewed_at: "x" } })]);
+
+    expect(await hub.claimRuns("cft-preview-00")).toEqual({ active: false });
+  });
+
+  it("should refuse an answer that is not a list of runs, quoting none of it", async () => {
+    const broken = hubWith([json(200, { active: true, runs: "ahr_x" })]);
+    const notJson = hubWith([new Response("ahr_x", { status: 200 })]);
+
+    await expect(broken.hub.claimRuns("c")).rejects.toThrow("POST /api/orchestrator/visual-regression-runs/claim: the hub's answer was not a list of runs");
+    await expect(notJson.hub.claimRuns("c")).rejects.toThrow(/was not a list of runs$/);
+  });
+
+  it("should record a run's Job and end a run", async () => {
+    const { hub, calls } = hubWith([new Response(null, { status: 204 }), new Response(null, { status: 204 })]);
+
+    await hub.recordRunJob(RUN, `visual-regression-${RUN}`);
+    await hub.endRun(RUN, { status: "interrupted", error: "the run's Job was lost" });
+
+    expect(calls.map((call) => [call.url.slice("https://agent-hub.example".length), call.init.body])).toEqual([
+      [`/api/orchestrator/visual-regression-runs/${RUN}/job`, JSON.stringify({ job_name: `visual-regression-${RUN}` })],
+      [`/api/orchestrator/visual-regression-runs/${RUN}/end`, JSON.stringify({ status: "interrupted", error: "the run's Job was lost" })]
+    ]);
+  });
+
+  it("should take a run that has ended already as ended, and fail on any other refusal", async () => {
+    const { hub } = hubWith([json(409, { error: "a run that is passed cannot become interrupted" }), json(404, { error: "that run is not there" })]);
+
+    await expect(hub.endRun(RUN, { status: "interrupted", error: "lost" })).resolves.toBeUndefined();
+    await expect(hub.endRun(RUN, { status: "interrupted", error: "lost" })).rejects.toThrow(
+      new HubError("POST /api/orchestrator/visual-regression-runs/0f8a6a1e-1234-4000-8000-000000000001/end: 404 that run is not there", 404)
+    );
+  });
+});

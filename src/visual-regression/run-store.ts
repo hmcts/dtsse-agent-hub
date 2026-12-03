@@ -2,6 +2,8 @@ import { canCancelVisualRegressionRun, canStartVisualRegressionRun } from "../ac
 import { HttpError } from "../agent-api/http.ts";
 import { isUuid } from "../agents/ids.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
+import { orchestratorLeaseSeconds } from "../virtual-agents/settings.ts";
+import { takeLease } from "../virtual-agents/store.ts";
 import { MAX_RUN_LOG, MAX_RUNS_LISTED } from "./limits.ts";
 import { canMove, type EndedStatus, hasEnded, isRunKind, isRunStatus, type RunKind, type RunStatus, runExpiry } from "./run.ts";
 import { buildRunSpec, type RunSpec } from "./run-spec.ts";
@@ -261,12 +263,15 @@ export async function cancelRun(prisma: PrismaClient, viewerOid: string, verific
 
 /**
  * Claims the oldest queued run of each verification that has none running, oldest first and at most `limit`, and
- * marks each running. Only the orchestrator that holds the lease claims, and the unique index on running runs refuses
- * a second turn for a verification should two ever overlap.
+ * marks each running on `cluster`. Only the orchestrator that holds the lease claims, and the unique index on running
+ * runs refuses a second turn for a verification should two ever overlap.
  */
-export async function claimRuns(prisma: PrismaClient, limit: number, now: Date = new Date()): Promise<ClaimedRun[]> {
-  return await prisma.$transaction(async (tx) => {
-    const rows = await tx.$queryRaw<{ id: string; verificationId: string; kind: string }[]>`
+export async function claimRuns(prisma: PrismaClient, limit: number, now: Date = new Date(), cluster: string | null = null): Promise<ClaimedRun[]> {
+  return await prisma.$transaction(async (tx) => await claimQueued(tx, cluster, limit, now));
+}
+
+async function claimQueued(tx: Database, cluster: string | null, limit: number, now: Date): Promise<ClaimedRun[]> {
+  const rows = await tx.$queryRaw<{ id: string; verificationId: string; kind: string }[]>`
       WITH next AS (
         SELECT DISTINCT ON (q.verification_id) q.id, q.created_at
           FROM visual_regression_run q
@@ -279,24 +284,23 @@ export async function claimRuns(prisma: PrismaClient, limit: number, now: Date =
         SELECT id FROM next ORDER BY created_at, id LIMIT ${limit}
       )
       UPDATE visual_regression_run r
-         SET status = 'running', started_at = ${now}, updated_at = ${now}
+         SET status = 'running', started_at = ${now}, updated_at = ${now}, cluster = ${cluster}
         FROM chosen
        WHERE r.id = chosen.id AND r.status = 'queued'
       RETURNING r.id::text AS id, r.verification_id::text AS "verificationId", r.kind`;
-    for (const verificationId of new Set(rows.map((row) => row.verificationId))) {
-      await announceVerification(tx, verificationId);
+  for (const verificationId of new Set(rows.map((row) => row.verificationId))) {
+    await announceVerification(tx, verificationId);
+  }
+  const claimed: ClaimedRun[] = [];
+  for (const row of rows) {
+    if (!isRunKind(row.kind)) {
+      throw new Error(`a run holds a kind this build does not know: ${row.kind}`);
     }
-    const claimed: ClaimedRun[] = [];
-    for (const row of rows) {
-      if (!isRunKind(row.kind)) {
-        throw new Error(`a run holds a kind this build does not know: ${row.kind}`);
-      }
-      const { token, hash } = mintRunToken();
-      await tx.visualRegressionRun.update({ where: { id: row.id }, data: { runTokenHash: hash } });
-      claimed.push({ id: row.id, verificationId: row.verificationId, kind: row.kind, token });
-    }
-    return claimed;
-  });
+    const { token, hash } = mintRunToken();
+    await tx.visualRegressionRun.update({ where: { id: row.id }, data: { runTokenHash: hash } });
+    claimed.push({ id: row.id, verificationId: row.verificationId, kind: row.kind, token });
+  }
+  return claimed;
 }
 
 /** Records the Job the orchestrator applied for a running run. */
@@ -330,45 +334,47 @@ export async function reportRunProgress(
  * every other ended run expires after the verification's retention.
  */
 export async function endRun(prisma: PrismaClient, runId: string, end: RunEnd, now: Date = new Date()): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const [run] = await tx.$queryRaw<{ verificationId: string; kind: string; status: string }[]>`
+  await prisma.$transaction(async (tx) => await endRunIn(tx, runId, end, now));
+}
+
+async function endRunIn(tx: Database, runId: string, end: RunEnd, now: Date): Promise<void> {
+  const [run] = await tx.$queryRaw<{ verificationId: string; kind: string; status: string }[]>`
       SELECT verification_id::text AS "verificationId", kind, status FROM visual_regression_run WHERE id = ${runId}::uuid FOR UPDATE`;
-    if (run === undefined) {
-      throw new HttpError(404, RUN_NOT_FOUND);
-    }
-    if (!isRunStatus(run.status) || !canMove(run.status, end.status)) {
-      throw new HttpError(409, `a run that is ${run.status} cannot become ${end.status}`);
-    }
-    const verification = await tx.visualRegressionVerification.findUniqueOrThrow({
-      where: { id: run.verificationId },
-      select: { retentionDays: true, baselineRunId: true }
-    });
-    const becomesBaseline = run.kind === "baseline" && end.status === "passed";
-    await tx.visualRegressionRun.update({
-      where: { id: runId },
-      data: {
-        status: end.status,
-        endedAt: now,
-        expiresAt: becomesBaseline ? null : runExpiry(now, verification.retentionDays),
-        ...(end.summary === undefined ? {} : { summary: end.summary as Prisma.InputJsonValue }),
-        ...(end.logTail === undefined ? {} : { logTail: end.logTail.slice(-MAX_RUN_LOG) }),
-        error: end.error ?? null,
-        reportPath: end.reportPath ?? null,
-        runTokenHash: null,
-        updatedAt: now
-      }
-    });
-    if (becomesBaseline) {
-      if (verification.baselineRunId !== null) {
-        await tx.visualRegressionRun.update({
-          where: { id: verification.baselineRunId },
-          data: { expiresAt: runExpiry(now, verification.retentionDays), updatedAt: now }
-        });
-      }
-      await tx.visualRegressionVerification.update({ where: { id: run.verificationId }, data: { baselineRunId: runId, updatedAt: now } });
-    }
-    await announceVerification(tx, run.verificationId);
+  if (run === undefined) {
+    throw new HttpError(404, RUN_NOT_FOUND);
+  }
+  if (!isRunStatus(run.status) || !canMove(run.status, end.status)) {
+    throw new HttpError(409, `a run that is ${run.status} cannot become ${end.status}`);
+  }
+  const verification = await tx.visualRegressionVerification.findUniqueOrThrow({
+    where: { id: run.verificationId },
+    select: { retentionDays: true, baselineRunId: true }
   });
+  const becomesBaseline = run.kind === "baseline" && end.status === "passed";
+  await tx.visualRegressionRun.update({
+    where: { id: runId },
+    data: {
+      status: end.status,
+      endedAt: now,
+      expiresAt: becomesBaseline ? null : runExpiry(now, verification.retentionDays),
+      ...(end.summary === undefined ? {} : { summary: end.summary as Prisma.InputJsonValue }),
+      ...(end.logTail === undefined ? {} : { logTail: end.logTail.slice(-MAX_RUN_LOG) }),
+      error: end.error ?? null,
+      reportPath: end.reportPath ?? null,
+      runTokenHash: null,
+      updatedAt: now
+    }
+  });
+  if (becomesBaseline) {
+    if (verification.baselineRunId !== null) {
+      await tx.visualRegressionRun.update({
+        where: { id: verification.baselineRunId },
+        data: { expiresAt: runExpiry(now, verification.retentionDays), updatedAt: now }
+      });
+    }
+    await tx.visualRegressionVerification.update({ where: { id: run.verificationId }, data: { baselineRunId: runId, updatedAt: now } });
+  }
+  await announceVerification(tx, run.verificationId);
 }
 
 const NOT_THIS_RUN = "send this run's own token while it is running";
@@ -427,4 +433,76 @@ export async function runSpec(db: Database, runId: string, sessionSecret: string
 export async function runBaseline(db: Database, runId: string): Promise<{ verificationId: string; baselineRunId: string } | null> {
   const run = await db.visualRegressionRun.findUniqueOrThrow({ where: { id: runId }, select: { verificationId: true, baselineRunId: true } });
   return run.baselineRunId === null ? null : { verificationId: run.verificationId, baselineRunId: run.baselineRunId };
+}
+
+/** A running run on the claiming cluster, for its orchestrator to judge against its Job. */
+export interface RunningRun {
+  id: string;
+  jobName: string | null;
+  startedAt: Date;
+  cancelRequestedAt: Date | null;
+}
+
+export type OrchestratorRunClaim = { active: true; runs: ClaimedRun[]; running: RunningRun[] } | { active: false; lease: { cluster: string; renewedAt: Date } };
+
+export interface OrchestratorRunClaimOptions {
+  limit?: number;
+  now?: Date;
+  leaseSeconds?: number;
+  /** How long a running run may go without a word from its runner before it is taken to be lost. */
+  silentMs?: number;
+}
+
+/** A run's Job may wait for a node and pull the runner's image before the runner first reports. */
+export const RUNNER_SILENCE_MS = 15 * 60_000;
+const RUNS_CLAIMED = 5;
+
+/**
+ * The orchestrator's turn at runs, for the cluster that holds the lease: runs whose runner has gone silent are ended
+ * as interrupted, wherever they are; then queued runs are claimed onto `cluster`; and the runs running there are
+ * listed, the new ones with them, so the orchestrator can match each with its Job.
+ */
+export async function claimRunsForOrchestrator(
+  prisma: PrismaClient,
+  cluster: string,
+  options: OrchestratorRunClaimOptions = {}
+): Promise<OrchestratorRunClaim> {
+  const { limit = RUNS_CLAIMED, now = new Date(), leaseSeconds = orchestratorLeaseSeconds(), silentMs = RUNNER_SILENCE_MS } = options;
+  return await prisma.$transaction(async (tx) => {
+    const holder = await takeLease(tx, cluster, now, leaseSeconds);
+    if (holder !== undefined) {
+      return { active: false, lease: { cluster: holder.cluster, renewedAt: holder.renewed_at } };
+    }
+    const silent = await tx.visualRegressionRun.findMany({
+      where: { status: "running", updatedAt: { lt: new Date(now.getTime() - silentMs) } },
+      select: { id: true }
+    });
+    for (const run of silent) {
+      await endRunIn(tx, run.id, { status: "interrupted", error: `the runner had not reported for ${Math.round(silentMs / 60_000)} minutes` }, now);
+    }
+    const runs = await claimQueued(tx, cluster, limit, now);
+    const running = await tx.visualRegressionRun.findMany({
+      where: { status: "running", cluster },
+      select: { id: true, jobName: true, startedAt: true, cancelRequestedAt: true },
+      orderBy: [{ startedAt: "asc" }, { id: "asc" }]
+    });
+    return {
+      active: true,
+      runs,
+      running: running.map((run) => ({ id: run.id, jobName: run.jobName, startedAt: run.startedAt ?? now, cancelRequestedAt: run.cancelRequestedAt }))
+    };
+  });
+}
+
+/** How the orchestrator ends a run whose runner could not: its Job was lost, failed, or ran out of time. */
+export async function endRunForOrchestrator(
+  prisma: PrismaClient,
+  runId: string,
+  end: { status: "interrupted" | "timed-out" | "cancelled"; error: string },
+  now: Date = new Date()
+): Promise<void> {
+  if (!isUuid(runId)) {
+    throw new HttpError(404, RUN_NOT_FOUND);
+  }
+  await endRun(prisma, runId, end, now);
 }

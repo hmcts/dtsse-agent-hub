@@ -172,3 +172,14 @@ export const runUploadsBody = z
     })
   })
   .transform((body) => ({ paths: body.paths }));
+
+/** How the orchestrator ends a run its runner could not end: the runner alone says a run passed or failed. */
+export const orchestratorRunEndBody = z.strictObject({
+  status: z.enum(["interrupted", "timed-out", "cancelled"]),
+  error: z.string().trim().min(1).max(MAX_RUN_ERROR)
+});
+
+/** The Job the orchestrator applied for a run: a Kubernetes object name. */
+export const runJobBody = z.strictObject({
+  job_name: z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/, "must be a Kubernetes object name of at most 63 characters")
+});
