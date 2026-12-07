@@ -66,11 +66,12 @@ export function isSignInOrigin(value: string): boolean {
   return url.pathname === "/" && url.search === "" && url.hash === "";
 }
 
-function hostOf(url: string): string {
+/** A service's address as its host alone, as lists show it: "cath.aat.platform.hmcts.net". */
+export function serviceHost(url: string): string {
   return URL.canParse(url) ? new URL(url).host : url;
 }
 
 /** The two services as one phrase, the new one first: "cath.aat.platform.hmcts.net against pip-frontend.test…". */
 export function comparesText(referenceUrl: string, targetUrl: string): string {
-  return `${hostOf(targetUrl)} against ${hostOf(referenceUrl)}`;
+  return `${serviceHost(targetUrl)} against ${serviceHost(referenceUrl)}`;
 }

@@ -8,7 +8,7 @@ import { call, SaveMessage } from "@/components/feedback/dev/parts";
 import { ScrollPane } from "@/components/Markup";
 import { durationText, RUN_KIND_LABELS, RUN_STATUS_LABELS, RUN_STATUS_MEANINGS, RUN_STATUSES } from "@/visual-regression/run";
 import type { RunSummary, RunView } from "@/visual-regression/run-store";
-import { SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeText, scopeValueProblem } from "@/visual-regression/verification";
+import { SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeText, scopeValueProblem, serviceHost } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
 import { reportPath, runBadge, runPath } from "./look";
 
@@ -164,10 +164,13 @@ export function RunsTab({
                 Status
               </th>
               <th scope="col" className="py-2 pr-3 font-normal">
-                Started by
+                Service
               </th>
               <th scope="col" className="py-2 pr-3 font-normal">
-                Queued
+                Compared with
+              </th>
+              <th scope="col" className="py-2 pr-3 font-normal">
+                Started
               </th>
               <th scope="col" className="py-2 pr-3 font-normal">
                 Took
@@ -192,9 +195,17 @@ export function RunsTab({
                 <td className="py-2 pr-3">
                   <StatusBadge run={run} />
                 </td>
-                <td className="py-2 pr-3">{run.startedBy.name}</td>
+                <td className="break-all py-2 pr-3">
+                  <span title={captured(run)}>{serviceHost(captured(run))}</span>
+                </td>
                 <td className="py-2 pr-3">
-                  <time dateTime={run.createdAt}>{when(run.createdAt)}</time>
+                  <ComparedWith verificationId={verificationId} run={run} runs={runs} />
+                </td>
+                <td className="py-2 pr-3">
+                  {run.startedBy.name}
+                  <div className="text-asst-faint">
+                    <time dateTime={run.createdAt}>{when(run.createdAt)}</time>
+                  </div>
                 </td>
                 <td className="py-2 pr-3">{duration(run)}</td>
                 <td className="py-2">
@@ -219,6 +230,34 @@ export function RunsTab({
         </table>
       )}
     </section>
+  );
+}
+
+/** The service a run captured: the reference for a baseline, the new service for a check. */
+function captured(run: RunSummary): string {
+  return run.kind === "baseline" ? run.referenceUrl : run.targetUrl;
+}
+
+/**
+ * The baseline a check compared with, by when it was queued, or what became of it; a baseline compares with nothing.
+ * One the list no longer shows, since it lists the newest runs alone, is still linked.
+ */
+function ComparedWith({ verificationId, run, runs }: Readonly<{ verificationId: string; run: RunSummary; runs: readonly RunSummary[] }>) {
+  if (run.kind === "baseline") {
+    return (
+      <span className="text-asst-faint" title="A baseline records the reference service and compares with nothing">
+        –
+      </span>
+    );
+  }
+  if (run.baselineRunId === null) {
+    return <span className="text-asst-faint">Its baseline is gone</span>;
+  }
+  const baseline = runs.find((other) => other.id === run.baselineRunId);
+  return (
+    <Link href={runPath(verificationId, run.baselineRunId)} className={LINK}>
+      {baseline === undefined ? "An earlier baseline" : `Baseline of ${when(baseline.createdAt)}`}
+    </Link>
   );
 }
 

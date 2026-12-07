@@ -254,7 +254,37 @@ describe("the Runs tab", () => {
     expect(actions.cancelRun).toHaveBeenCalledWith({ verificationId: V, runId: "r1" });
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("alert").textContent).toBe("that run has ended");
-    expect(screen.getByText("–")).toBeTruthy();
+    const [row] = screen.getAllByRole("row").slice(1);
+    expect(within(row as HTMLElement).getAllByRole("cell")[5]?.textContent).toBe("–");
+  });
+
+  it("should show the service each run captured and the baseline each check compared with", () => {
+    // Act
+    render_([
+      run({ id: "c3", kind: "check", baselineRunId: null }),
+      run({ id: "c2", kind: "check", baselineRunId: "old" }),
+      run({ id: "c1", kind: "check", baselineRunId: "r1" }),
+      run({ currentBaseline: true })
+    ]);
+
+    // Assert
+    const cells = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole("cell")
+          .slice(2, 4)
+          .map((cell) => cell.textContent)
+      );
+    expect(cells).toEqual([
+      ["cath.aat.platform.hmcts.net", "Its baseline is gone"],
+      ["cath.aat.platform.hmcts.net", "An earlier baseline"],
+      ["cath.aat.platform.hmcts.net", expect.stringMatching(/^Baseline of 3 Dec/)],
+      ["pip-frontend.test.platform.hmcts.net", "–"]
+    ]);
+    expect(screen.getByRole("link", { name: /^Baseline of 3 Dec/ }).getAttribute("href")).toBe("/assistant/visual-regression/v1/runs/r1");
+    expect(screen.getByRole("link", { name: "An earlier baseline" }).getAttribute("href")).toBe("/assistant/visual-regression/v1/runs/old");
   });
 
   it("should offer no runs on an archived verification", () => {
