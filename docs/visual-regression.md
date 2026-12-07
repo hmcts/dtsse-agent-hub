@@ -45,6 +45,113 @@ the vault to grant the hub's identity Get (below).
 | Sign-in services | Up to 5 https origins a sign-in may pass through on its way back to either service, such as `https://idam-web-public.aat.platform.hmcts.net`, which CaTH AAT and pip test both send people to from `/cft-login` |
 | Retention | 1–365 days a run's report is kept, 30 by default as ui-baseline's hosted runs are |
 
+## Setting up a verification
+
+1. **Start it.** The sidebar's plus, or "Start a new verification" on the tool's page, opens the wizard. Name it, give
+   the reference service (the one that is right, such as pip test) and the new service (such as CaTH AAT), and say what
+   runs check: everything, or one ticket, list type, page or journey. If the services sign people in through an
+   identity provider on another host, as CaTH and pip do through IDAM, list it under sign-in services. Add the team, and
+   how long runs' reports are kept.
+2. **Give it its secrets.** On the Set-up tab, under Secrets, add each value a sign-in needs: a test account's user name
+   and password. Paste a value, or choose a Key Vault secret the hub offers, such as a team's AAT test account (Secrets
+   from a Key Vault, below).
+3. **Draft the set-up.** "Ask the Assistant to draft it", with notes on what matters most and which accounts to sign
+   in as, starts a conversation in which the owner's Assistant reads both services' code and saves a set-up as a draft.
+   Or write it by hand in the editor.
+4. **Review the draft.** The draft is offered above the editor, to the owner alone. "Review the draft" puts it in the
+   editor; correct what the Assistant got wrong and save it, which makes it the set-up's next version. Nothing runs a
+   draft.
+5. **Record a baseline.** On the Runs tab, "Record a baseline" captures the reference service. Once it passes, it is the
+   verification's current baseline.
+6. **Run a check.** "Run a check" captures the new service and compares it with the current baseline, or with a
+   narrower part of it ("Check something narrower"). Its report opens from the run, for the team alone.
+
+## The set-up
+
+A set-up is one JSON document, saved as numbered versions. Every part is optional, and each says what to do on the
+reference and on the target separately, since the two are different applications. The `visual-regression-setup` skill
+(`packages/agent-hub/plugins/visual-regression/skills/visual-regression-setup/SKILL.md`) describes it in full, with a
+worked example a test checks against the schema; `verificationSetup` in `src/visual-regression/setup.ts` is the schema.
+
+| Part | What it is |
+| --- | --- |
+| `vars` | Names for values the rest uses as `{{name}}` |
+| `sign_ins` | Each a `name` and the browser actions that sign a fresh browser in on each side; a page, journey or file `view_as` that name is captured with the cookies it left |
+| `set_up`, `clean_up` | HTTP and browser steps each side plays before anything is captured, to seed data, and after the run however it ended, to remove it. A step may capture a value for later steps |
+| `pages` | Pairs of a reference path and the target path that does its job, with `view_as`, `locales` (`en`, `cy`), `viewports` (`desktop`, `mobile`), and the `tickets` and `list_type` a narrowed run selects them by |
+| `journeys` | Browser actions on each side, with named `checkpoint`s where the page is compared; the two sides' checkpoints are matched by name |
+| `files` | A PDF or Excel download on each side, compared by content, with the `page` whose sign-in it is downloaded as |
+
+Any string may use `{{name}}`: a var, a value an earlier step on that side captured, `{{uuid}}`, `{{now}}`, `{{target}}`
+(the address of the side's own service), and `{{secret:<name>}}`. A name nothing defines is refused when the set-up is
+saved.
+
+## Baselines
+
+A baseline is a run that captured the reference service: every page, journey checkpoint and file the set-up names,
+across the verification's whole scope, since a baseline is refused a narrower one. The latest baseline that passed is
+the verification's current baseline, which each new check is queued against and keeps, so a later baseline does not
+change a check already queued. The current baseline has no expiry; once a newer one replaces it, it expires with the
+verification's retention like any other run. Its captures sit beside its report in the hub's storage, under
+`verifications/<id>/runs/<run id>/capture/`, which a check downloads to compare with.
+
+The hub's baselines are its own: they have no link to the ones cath-service's ui-baseline records in `cathsaaat`.
+
+## A run, from Start to report
+
+```mermaid
+sequenceDiagram
+  actor Team as Team member
+  participant Hub
+  participant Orch as Orchestrator
+  participant Job as Runner Job
+  participant Blob as Blob Storage
+  participant Svc as Service under test
+  Team->>Hub: Record a baseline or Run a check (startRun)
+  Note over Hub: visual_regression_run, queued: the addresses, scope, set-up version and baseline as they are now
+  Orch->>Hub: claim (one running per verification)
+  Hub-->>Orch: the run, its token
+  Orch->>Job: apply the Job, with the token
+  Job->>Hub: GET spec
+  Note over Hub: checks its vault secrets may be used, reads them
+  Hub-->>Job: the set-up for its scope, secrets, baseline
+  Job->>Svc: set-up steps, sign-ins
+  Job->>Svc: capture pages, journeys, files
+  opt a check
+    Job->>Hub: GET baseline
+    Hub-->>Job: signed links to the baseline's captures
+    Job->>Blob: download them, then compare
+  end
+  Job->>Hub: POST uploads
+  Hub-->>Job: signed links
+  Job->>Blob: the report, and a baseline's captures
+  Job->>Hub: POST end (passed, differs, failed, cancelled or timed-out)
+  Job->>Svc: clean-up steps, however it ended
+  Orch->>Hub: end a run whose Job was lost, failed or ran out of time
+  Team->>Hub: open the report (a ticket for the viewer's host)
+```
+
+1. **Queued.** Starting a run (`startRun` in `src/visual-regression/run-store.ts`) writes the run with the
+   verification's addresses, scope and set-up version as they are then, and, for a check, the current baseline. A run
+   that would send a vault secret where its vault does not allow is refused here, with every reason.
+2. **Claimed.** The orchestrator claims queued runs (`POST /api/orchestrator/visual-regression-runs/claim`) one at a time
+   per verification, because a verification's runs share test accounts and seeded data, and is handed each run's own
+   token, which the hub keeps only the hash of.
+3. **Started.** It applies a Job per run (`src/orchestrator/runs.ts`) from `VISUAL_REGRESSION_RUNNER_IMAGE`, with no
+   retries, `activeDeadlineSeconds` set to the run's limit of three hours, five minutes to stop and clean up when told to,
+   and kept for a day after it finishes for `kubectl logs`.
+4. **Run.** The runner (`packages/visual-regression-runner`) reads its spec (`GET /api/visual-regression-runs/{id}/spec`),
+   then plays its phases: set-up, sign-in, pages, journeys, files, and, for a check, fetching the baseline and comparing.
+   It reports its phase and the end of its log every 30 seconds (`progress`), which is also how it hears of a cancel, and
+   stops at the next phase when cancelled or within ten minutes of its limit, so its clean-up still has time.
+5. **Reported.** It writes the report, uploads it through signed links (`uploads`), and a baseline's captures beside it,
+   then ends the run (`end`) with its status, summary and error. Clean-up plays whatever happened.
+6. **Watched.** Each pass, the orchestrator ends a running run whose runner could not: `interrupted` when its Job is lost,
+   failed or finished without ending it, `timed-out` when the Job reached its deadline, and `cancelled` when a cancelled
+   run's Job is gone. A cancelled run whose runner has not stopped within ten minutes has its Job deleted.
+7. **Read.** The team opens the report from the run's page, through a ticket for the viewer's host. The sweep deletes a
+   run's files and row once it expires.
+
 ## Set-up and runs
 
 The Set-up tab shows the current set-up, which is versioned: each save is a new version and a run records the one it
@@ -98,8 +205,8 @@ the hosts a run using one may reach.
 ]
 ```
 
-A verification may use a vault secret only when it is one the hub offers, both services and every sign-in service are
-among that vault's hosts, and nothing but a sign-in uses it, since sign-ins are the browser contexts the runner holds to
+A verification may use a vault secret only when it is one the hub offers, the service of each side whose sign-ins use it
+and every sign-in service are among that vault's hosts, and nothing but a sign-in uses it, since sign-ins are the browser contexts the runner holds to
 their hosts and they capture nothing for the report (`vaultSecretProblems` in `src/visual-regression/vault-secrets.ts`).
 It is checked when a run is started, which is refused with every reason, and again when the run's spec is built, before
 anything is read, since the configuration or the verification may have changed meanwhile.
