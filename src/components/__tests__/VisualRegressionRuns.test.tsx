@@ -68,7 +68,7 @@ function named(...names: string[]): SecretView[] {
 }
 
 function setupActions(): { [K in keyof SetupActions]: SetupActions[K] & Mock } {
-  return { saveSetup: vi.fn(), setSecret: vi.fn(), setVaultSecret: vi.fn(), clearSecret: vi.fn(), draftSetup: vi.fn() };
+  return { saveSetup: vi.fn(), discardDraft: vi.fn(), setSecret: vi.fn(), setVaultSecret: vi.fn(), clearSecret: vi.fn(), draftSetup: vi.fn() };
 }
 
 afterEach(() => {
@@ -94,7 +94,7 @@ describe("runBadge", () => {
 
 describe("the Runs tab", () => {
   it("should say what each run status means, closed until asked for, above the runs", () => {
-    render(<RunsTab verificationId={V} runs={[]} hasSetup archived={false} actions={runActions()} />);
+    render(<RunsTab verificationId={V} scope="all" scopeValue={null} runs={[]} hasSetup archived={false} actions={runActions()} />);
 
     const summary = screen.getByText("What a run's status means");
     const details = summary.closest("details") as HTMLDetailsElement;
@@ -117,7 +117,7 @@ describe("the Runs tab", () => {
   });
 
   function render_(runs: RunSummary[], actions = runActions(), hasSetup = true) {
-    render(<RunsTab verificationId={V} runs={runs} hasSetup={hasSetup} archived={false} actions={actions} />);
+    render(<RunsTab verificationId={V} scope="all" scopeValue={null} runs={runs} hasSetup={hasSetup} archived={false} actions={actions} />);
     return actions;
   }
 
@@ -164,6 +164,63 @@ describe("the Runs tab", () => {
     expect(push).toHaveBeenCalledWith("/assistant/visual-regression/v1/runs/r9");
   });
 
+  it("should narrow the next check to the scope chosen for it, and record a baseline of the verification's own", async () => {
+    // Arrange
+    const actions = runActions();
+    actions.startRun.mockResolvedValue({ ok: true, run: run({ id: "r9", kind: "check", status: "queued" }) });
+    render(<RunsTab verificationId={V} scope="ticket" scopeValue="743" runs={[run({ currentBaseline: true })]} hasSetup archived={false} actions={actions} />);
+    const choice = within(screen.getByRole("group", { name: "What the next check covers" }));
+    const chosen = (choice.getByLabelText("One ticket's pages") as HTMLInputElement).checked;
+
+    // Act
+    fireEvent.click(choice.getByLabelText("One list type"));
+    fireEvent.change(screen.getByLabelText("List type"), { target: { value: " CIVIL_DAILY_CAUSE_LIST " } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run a check" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a baseline" }));
+    });
+
+    // Assert
+    expect(chosen).toBe(true);
+    expect(screen.getByText(/A check covers what the verification checks, ticket: 743, unless/)).toBeTruthy();
+    expect(actions.startRun.mock.calls.map(([input]) => input)).toEqual([
+      { verificationId: V, run: { kind: "check", scope: "list-type", scope_value: "CIVIL_DAILY_CAUSE_LIST" } },
+      { verificationId: V, run: { kind: "baseline" } }
+    ]);
+  });
+
+  it("should send no scope for a check of the verification's own, and refuse a value in the wrong shape before sending it", async () => {
+    // Arrange
+    const actions = runActions();
+    actions.startRun.mockResolvedValue({ ok: true, run: run({ id: "r9", kind: "check", status: "queued" }) });
+    render(<RunsTab verificationId={V} scope="ticket" scopeValue="743" runs={[run({ currentBaseline: true })]} hasSetup archived={false} actions={actions} />);
+
+    // Act
+    fireEvent.change(screen.getByLabelText("Ticket"), { target: { value: "seven" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run a check" }));
+    });
+    const refused = screen.getByRole("alert").textContent;
+    fireEvent.change(screen.getByLabelText("Ticket"), { target: { value: "743" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run a check" }));
+    });
+
+    // Assert
+    expect(refused).toMatch(/^Ticket is not in the shape a check takes/);
+    expect(actions.startRun.mock.calls.map(([input]) => input)).toEqual([{ verificationId: V, run: { kind: "check" } }]);
+  });
+
+  it("should offer no narrower check before there is a baseline to compare with", () => {
+    // Act
+    render_([]);
+
+    // Assert
+    expect(screen.queryByText("Check something narrower")).toBeNull();
+  });
+
   it("should say why a run could not be started", async () => {
     // Arrange
     const actions = runActions();
@@ -201,7 +258,7 @@ describe("the Runs tab", () => {
   });
 
   it("should offer no runs on an archived verification", () => {
-    render(<RunsTab verificationId={V} runs={[]} hasSetup archived actions={runActions()} />);
+    render(<RunsTab verificationId={V} scope="all" scopeValue={null} runs={[]} hasSetup archived actions={runActions()} />);
 
     expect(screen.queryByRole("button", { name: "Record a baseline" })).toBeNull();
   });
@@ -256,7 +313,7 @@ describe("a run's page", () => {
 
 describe("the Set-up tab", () => {
   it("should tell the owner there is no set-up, and start the editor from a page pair", () => {
-    render(<SetupTab verificationId={V} setup={null} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
+    render(<SetupTab verificationId={V} draft={null} setup={null} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
 
     expect(screen.getByText("There is no set-up yet. Save one before the first run.")).toBeTruthy();
     expect(JSON.parse((screen.getByLabelText("Set-up, as JSON") as HTMLTextAreaElement).value)).toEqual({
@@ -265,7 +322,9 @@ describe("the Set-up tab", () => {
   });
 
   it("should show a member the set-up and its secrets' names, and no way to change them", () => {
-    render(<SetupTab verificationId={V} setup={setupView()} secrets={named("password")} vault={NO_VAULT} owner={false} actions={setupActions()} />);
+    render(
+      <SetupTab verificationId={V} draft={null} setup={setupView()} secrets={named("password")} vault={NO_VAULT} owner={false} actions={setupActions()} />
+    );
 
     expect(screen.getByText(/^Version 3, saved by Olive Owner/).textContent).toContain("1 page pair, 0 journeys, 0 files, 0 sign-ins");
     expect(screen.getByText("password")).toBeTruthy();
@@ -279,7 +338,7 @@ describe("the Set-up tab", () => {
     actions.saveSetup
       .mockResolvedValueOnce({ ok: true, setup: { ...setupView(), version: 4 } })
       .mockResolvedValueOnce({ ok: false, error: "pages.0.id: required\nfiles: bad" });
-    render(<SetupTab verificationId={V} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
+    render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
     const editor = screen.getByLabelText("Set-up, as JSON");
 
     // Act
@@ -297,12 +356,56 @@ describe("the Set-up tab", () => {
     });
 
     // Assert
-    expect(actions.saveSetup).toHaveBeenNthCalledWith(1, { verificationId: V, setup: setupView().setup });
+    expect(actions.saveSetup).toHaveBeenNthCalledWith(1, { verificationId: V, setup: setupView().setup, fromDraft: null });
     expect(saved).toBe("Saved as version 4.");
     expect(refused).toBe("pages.0.id: required\nfiles: bad");
     expect(screen.getByRole("alert").textContent).toMatch(/^The set-up is not JSON: /);
     expect(actions.saveSetup).toHaveBeenCalledTimes(2);
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("should offer the Assistant's draft for review, and save it from the editor as the draft it came from", async () => {
+    // Arrange
+    const actions = setupActions();
+    actions.saveSetup.mockResolvedValue({ ok: true, setup: { ...setupView(), version: 5 } });
+    const draft = { setup: { pages: [{ id: "search", reference: "/search", target: "/search" }] }, savedAt: "2026-12-07T09:05:00.000Z", conversationId: "c-1" };
+    render(<SetupTab verificationId={V} draft={draft} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
+    const panel = within(screen.getByRole("region", { name: "The Assistant's draft" }));
+    const editor = screen.getByLabelText("Set-up, as JSON") as HTMLTextAreaElement;
+    const before = editor.value;
+
+    // Act
+    fireEvent.click(panel.getByRole("button", { name: "Review the draft" }));
+    const reviewing = editor.value;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save set-up" }));
+    });
+
+    // Assert
+    expect(panel.getByText(/1 page pair, 0 journeys, 0 files, 0 sign-ins\. No run uses it until you save it\./)).toBeTruthy();
+    expect(panel.getByRole("link", { name: "Open its conversation" }).getAttribute("href")).toBe("/assistant/c-1");
+    expect(JSON.parse(before)).toEqual(setupView().setup);
+    expect(JSON.parse(reviewing)).toEqual(draft.setup);
+    expect(actions.saveSetup).toHaveBeenCalledWith({ verificationId: V, setup: draft.setup, fromDraft: draft.savedAt });
+  });
+
+  it("should discard the Assistant's draft, and show it to nobody but the owner", async () => {
+    // Arrange
+    const actions = setupActions();
+    actions.discardDraft.mockResolvedValue({ ok: true });
+    const draft = { setup: { pages: [] }, savedAt: "2026-12-07T09:05:00.000Z", conversationId: null };
+    const { rerender } = render(<SetupTab verificationId={V} draft={draft} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
+
+    // Act
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Discard the draft" }));
+    });
+    rerender(<SetupTab verificationId={V} draft={draft} setup={setupView()} secrets={[]} vault={NO_VAULT} owner={false} actions={actions} />);
+
+    // Assert
+    expect(actions.discardDraft).toHaveBeenCalledWith({ verificationId: V, savedAt: draft.savedAt });
+    expect(refresh).toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "The Assistant's draft" })).toBeNull();
   });
 
   it("should save a secret and clear its fields, remove one, and say when either is refused", async () => {
@@ -312,7 +415,7 @@ describe("the Set-up tab", () => {
       .mockResolvedValueOnce({ ok: true, secrets: named("password", "token") })
       .mockResolvedValueOnce({ ok: false, error: "name: letters only" });
     actions.clearSecret.mockResolvedValue({ ok: true, secrets: [] });
-    render(<SetupTab verificationId={V} setup={setupView()} secrets={named("token")} vault={NO_VAULT} owner actions={actions} />);
+    render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={named("token")} vault={NO_VAULT} owner actions={actions} />);
     const name = screen.getByLabelText("Name") as HTMLInputElement;
     const value = screen.getByLabelText("Value") as HTMLInputElement;
 
@@ -347,7 +450,7 @@ describe("the Set-up tab", () => {
     // Arrange
     const actions = setupActions();
     actions.draftSetup.mockResolvedValueOnce({ ok: false, error: "the CFT Workspace is off" }).mockResolvedValueOnce({ ok: true, id: "c9" });
-    render(<SetupTab verificationId={V} setup={null} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
+    render(<SetupTab verificationId={V} draft={null} setup={null} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
     fireEvent.click(screen.getByText("Ask the Assistant to draft it"));
     fireEvent.change(screen.getByLabelText("Notes for the Assistant (optional)"), { target: { value: "The civil lists" } });
 
@@ -367,22 +470,22 @@ describe("the Set-up tab", () => {
   });
 
   it("should offer to improve a set-up there is, and offer a member no drafting", () => {
-    render(<SetupTab verificationId={V} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
+    render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
     expect(screen.getByText("Ask the Assistant to improve it")).toBeTruthy();
     cleanup();
 
-    render(<SetupTab verificationId={V} setup={setupView()} secrets={[]} vault={NO_VAULT} owner={false} actions={setupActions()} />);
+    render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={[]} vault={NO_VAULT} owner={false} actions={setupActions()} />);
     expect(screen.queryByText(/Ask the Assistant/)).toBeNull();
   });
 
   it("should replace the text being edited when a new version arrives, as one the Assistant saved does", () => {
     // Arrange
-    const { rerender } = render(<SetupTab verificationId={V} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
+    const { rerender } = render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
     fireEvent.change(screen.getByLabelText("Set-up, as JSON"), { target: { value: "{}" } });
     const next = { ...setupView(), version: 4, setup: { pages: [{ id: "lists", reference: "/a", target: "/b" }] } as never };
 
     // Act
-    rerender(<SetupTab verificationId={V} setup={next} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
+    rerender(<SetupTab verificationId={V} draft={null} setup={next} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
 
     // Assert
     expect(JSON.parse((screen.getByLabelText("Set-up, as JSON") as HTMLTextAreaElement).value)).toEqual({
@@ -396,7 +499,7 @@ describe("the Set-up tab", () => {
     const ref = { vault: "cath-bootstrap-aat", secret: "cft-valid-test-account-password" };
     actions.setVaultSecret.mockResolvedValue({ ok: true, secrets: [{ name: "cft_password", source: ref }, ...named("token")] });
     const offered: VaultChoice = { ok: true, offered: [{ vault: "cath-bootstrap-aat", secret: "cft-valid-test-account" }, ref] };
-    render(<SetupTab verificationId={V} setup={setupView()} secrets={named("token")} vault={offered} owner actions={actions} />);
+    render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={named("token")} vault={offered} owner actions={actions} />);
 
     // Act
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "cft_password" } });
@@ -419,12 +522,13 @@ describe("the Set-up tab", () => {
 
   it("should offer no Key Vault secrets when the hub has none, and say so when it cannot read its list", () => {
     // Act
-    const { rerender } = render(<SetupTab verificationId={V} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
+    const { rerender } = render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={setupActions()} />);
     const offered = screen.queryByLabelText("A Key Vault secret this hub reads when a run starts");
     rerender(
       <SetupTab
         verificationId={V}
         setup={setupView()}
+        draft={null}
         secrets={[]}
         vault={{ ok: false, error: "VISUAL_REGRESSION_VAULT_SECRETS is not JSON" }}
         owner
@@ -441,14 +545,14 @@ describe("the Set-up tab", () => {
     // Arrange
     const actions = setupActions();
     actions.setSecret.mockResolvedValue({ ok: true, secrets: named("password") });
-    const { rerender } = render(<SetupTab verificationId={V} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
+    const { rerender } = render(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={[]} vault={NO_VAULT} owner actions={actions} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "password" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Save secret" }));
     });
 
     // Act
-    rerender(<SetupTab verificationId={V} setup={setupView()} secrets={named("password", "token")} vault={NO_VAULT} owner actions={actions} />);
+    rerender(<SetupTab verificationId={V} draft={null} setup={setupView()} secrets={named("password", "token")} vault={NO_VAULT} owner actions={actions} />);
 
     // Assert
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["passwordRemove", "tokenRemove"]);

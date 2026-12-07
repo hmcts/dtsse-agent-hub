@@ -564,32 +564,33 @@ model AssistantConversation {
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner                      User                         @relation(fields: [ownerOid], references: [oid])
-  virtualAgent               VirtualAgent?                @relation(fields: [virtualAgentId], references: [id], onDelete: Cascade)
-  agent                      Agent?                       @relation("assistantConversationCurrent", fields: [agentId], references: [id], onDelete: SetNull)
-  sessions                   Agent[]                      @relation("assistantConversationSessions")
-  uploads                    AssistantUpload[]
-  shares                     AssistantConversationShare[]
-  forks                      AssistantConversationFork[]
-  forkedFrom                 AssistantConversation?       @relation("forkedFrom", fields: [forkedFromId], references: [id], onDelete: SetNull)
-  copies                     AssistantConversation[]      @relation("forkedFrom")
-  folder                     AssistantFolder?             @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  decks                      AssistantDeck[]
-  docmosisItems              AssistantDocmosis[]
-  notifyItems                AssistantNotify[]
-  deckVersions               AssistantDeckVersion[]
-  deckAssets                 AssistantDeckAsset[]
-  deckBuilds                 AssistantDeckBuild[]
-  podJobs                    AssistantPodJob[]
-  docmosisVersions           AssistantDocmosisVersion[]
-  docmosisAssets             AssistantDocmosisAsset[]
-  notifyVersions             AssistantNotifyVersion[]
-  videos                     AssistantVideo[]
-  documents                  AssistantDocument[]
-  feedbackRefinement         FeedbackRefinement?
-  feedbackScenarioGeneration FeedbackScenarioGeneration?
-  visualRegressionDrafting   VisualRegressionDrafting?
-  scheduledRuns              AssistantScheduledRun[]
+  owner                       User                           @relation(fields: [ownerOid], references: [oid])
+  virtualAgent                VirtualAgent?                  @relation(fields: [virtualAgentId], references: [id], onDelete: Cascade)
+  agent                       Agent?                         @relation("assistantConversationCurrent", fields: [agentId], references: [id], onDelete: SetNull)
+  sessions                    Agent[]                        @relation("assistantConversationSessions")
+  uploads                     AssistantUpload[]
+  shares                      AssistantConversationShare[]
+  forks                       AssistantConversationFork[]
+  forkedFrom                  AssistantConversation?         @relation("forkedFrom", fields: [forkedFromId], references: [id], onDelete: SetNull)
+  copies                      AssistantConversation[]        @relation("forkedFrom")
+  folder                      AssistantFolder?               @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  decks                       AssistantDeck[]
+  docmosisItems               AssistantDocmosis[]
+  notifyItems                 AssistantNotify[]
+  deckVersions                AssistantDeckVersion[]
+  deckAssets                  AssistantDeckAsset[]
+  deckBuilds                  AssistantDeckBuild[]
+  podJobs                     AssistantPodJob[]
+  docmosisVersions            AssistantDocmosisVersion[]
+  docmosisAssets              AssistantDocmosisAsset[]
+  notifyVersions              AssistantNotifyVersion[]
+  videos                      AssistantVideo[]
+  documents                   AssistantDocument[]
+  feedbackRefinement          FeedbackRefinement?
+  feedbackScenarioGeneration  FeedbackScenarioGeneration?
+  visualRegressionDrafting    VisualRegressionDrafting?
+  visualRegressionSetupDrafts VisualRegressionVerification[] @relation("visualRegressionSetupDraft")
+  scheduledRuns               AssistantScheduledRun[]
 
   @@index([ownerOid, lastActiveAt(sort: Desc)], map: "assistant_conversation_owner_active_idx")
   @@map("assistant_conversation")
@@ -1625,40 +1626,45 @@ model BulkScanSpecVersion {
 
 /// A visual regression verification: a named check of a new service against the one it replaces. See src/visual-regression/.
 model VisualRegressionVerification {
-  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ownerOid      String    @map("owner_oid")
-  name          String
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerOid                 String    @map("owner_oid")
+  name                     String
   /// The service that is right, which a baseline is recorded from; https only.
-  referenceUrl  String    @map("reference_url")
+  referenceUrl             String    @map("reference_url")
   /// The new service each run checks; https only.
-  targetUrl     String    @map("target_url")
+  targetUrl                String    @map("target_url")
   /// all, ticket, list-type, route or journey; `scopeValue` names which unless it is all.
-  scope         String    @default("all")
-  scopeValue    String?   @map("scope_value")
+  scope                    String    @default("all")
+  scopeValue               String?   @map("scope_value")
   /// 1–365 days a run's report is kept.
-  retentionDays Int       @default(30) @map("retention_days")
+  retentionDays            Int       @default(30) @map("retention_days")
   /// The set-up a new run uses; null until the owner first saves one.
-  setupVersion  Int?      @map("setup_version")
+  setupVersion             Int?      @map("setup_version")
   /// The baseline run new checks compare with.
-  baselineRunId String?   @map("baseline_run_id") @db.Uuid
+  baselineRunId            String?   @map("baseline_run_id") @db.Uuid
   /// The set-up's named secrets, sealed; see src/feedback/scenario-secrets.ts.
-  secrets       String?
+  secrets                  String?
   /// The identity providers a sign-in may pass through, as https origins; at most 5.
-  signInOrigins String[]  @default([]) @map("sign_in_origins")
+  signInOrigins            String[]  @default([]) @map("sign_in_origins")
   /// Secrets read from a Key Vault when a run starts: {name: {vault, secret}}. See src/visual-regression/vault-secrets.ts.
-  vaultSecrets  Json      @default("{}") @map("vault_secrets")
-  archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  vaultSecrets             Json      @default("{}") @map("vault_secrets")
+  /// The set-up the owner's Assistant last drafted, which no run uses until the owner saves it as a version.
+  setupDraft               Json?     @map("setup_draft")
+  setupDraftSavedAt        DateTime? @map("setup_draft_saved_at") @db.Timestamptz(6)
+  setupDraftConversationId String?   @map("setup_draft_conversation_id") @db.Uuid
+  archivedAt               DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner     User                       @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
-  members   VisualRegressionMember[]
-  people    VisualRegressionPerson[]
-  setups    VisualRegressionSetup[]    @relation("visualRegressionSetups")
-  setup     VisualRegressionSetup?     @relation("visualRegressionCurrentSetup", fields: [id, setupVersion], references: [verificationId, version], onDelete: NoAction, onUpdate: NoAction)
-  runs      VisualRegressionRun[]      @relation("visualRegressionRuns")
-  baseline  VisualRegressionRun?       @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
-  draftings VisualRegressionDrafting[]
+  owner                  User                       @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
+  members                VisualRegressionMember[]
+  people                 VisualRegressionPerson[]
+  setups                 VisualRegressionSetup[]    @relation("visualRegressionSetups")
+  setup                  VisualRegressionSetup?     @relation("visualRegressionCurrentSetup", fields: [id, setupVersion], references: [verificationId, version], onDelete: NoAction, onUpdate: NoAction)
+  runs                   VisualRegressionRun[]      @relation("visualRegressionRuns")
+  baseline               VisualRegressionRun?       @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
+  draftings              VisualRegressionDrafting[]
+  setupDraftConversation AssistantConversation?     @relation("visualRegressionSetupDraft", fields: [setupDraftConversationId], references: [id], onDelete: SetNull)
 
   @@index([ownerOid, createdAt], map: "visual_regression_verification_owner_idx")
   @@map("visual_regression_verification")

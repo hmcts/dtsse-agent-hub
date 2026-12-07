@@ -128,11 +128,17 @@ describe("startRunBody", () => {
     expect(parse(startRunBody, { kind: "check" })).toEqual({ kind: "check", scope: null });
   });
 
-  it("should narrow a run to the scope it is given", () => {
-    expect(parse(startRunBody, { kind: "baseline", scope: "ticket", scope_value: "743" })).toEqual({
-      kind: "baseline",
+  it("should narrow a check to the scope it is given", () => {
+    expect(parse(startRunBody, { kind: "check", scope: "ticket", scope_value: "743" })).toEqual({
+      kind: "check",
       scope: { scope: "ticket", scopeValue: "743" }
     });
+  });
+
+  it("should refuse to narrow a baseline, which every check compares with", () => {
+    expect(() => parse(startRunBody, { kind: "baseline", scope: "ticket", scope_value: "743" })).toThrow(
+      /^scope: a baseline records the verification's own scope/
+    );
   });
 
   it("should refuse a scope value with no scope for it to narrow", () => {

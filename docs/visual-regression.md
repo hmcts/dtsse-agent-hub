@@ -49,8 +49,11 @@ the vault to grant the hub's identity Get (below).
 
 The Set-up tab shows the current set-up, which is versioned: each save is a new version and a run records the one it
 ran. The owner edits it as JSON, and keeps its secrets (passwords for its sign-ins) beside it; the team sees the secrets'
-names and never their values. Rather than write the set-up by hand, the owner can ask their Assistant to draft it, with notes of their own: the Assistant reads both services' code, writes the set-up and saves it as the next version, for the owner to check and edit here (see Visual regression set-ups from a pod in [`agent-api.md`](agent-api.md)). A check is offered once there is a current baseline, the last baseline that passed, and
-compares with it. The owner, or whoever started a run, can cancel it while it is queued or running.
+names and never their values. Rather than write the set-up by hand, the owner can ask their Assistant to draft it, with notes of their own: the Assistant reads both services' code, writes the set-up and saves it here as a draft, which no run uses until the owner reviews it in the editor and saves it as the next version, or discards it (see Visual regression set-ups from a pod in [`agent-api.md`](agent-api.md)). A check is offered once there is a current baseline, the last baseline that passed, and
+compares with it. A check covers what the verification checks unless the team narrows it, for that check alone, to one
+ticket, list type, page or journey ("Check something narrower" on the Runs tab). A baseline always records the whole of
+the verification's scope, and is refused one narrower, since it becomes what every later check compares with. The owner,
+or whoever started a run, can cancel it while it is queued or running.
 
 A run ends in one of these statuses, which the Runs tab explains to the team (`RUN_STATUS_MEANINGS` in
 `src/visual-regression/run.ts`):

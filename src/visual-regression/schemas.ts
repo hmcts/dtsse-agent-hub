@@ -118,7 +118,11 @@ export type VerificationSettingsInput = z.output<typeof verificationSettingsBody
 
 export const verificationMembersBody = z.strictObject({ member_oids: memberOids }).transform((body) => ({ memberOids: body.member_oids }));
 
-/** A run to start: a baseline or a check, of the verification's own scope unless another is given. */
+/**
+ * A run to start: a baseline or a check, of the verification's own scope unless a check is given another. A baseline
+ * always records the verification's own scope, since it becomes what every later check compares with, and one
+ * recorded narrower would leave those checks nothing to compare the rest of their pages with.
+ */
 export const startRunBody = z
   .strictObject({
     kind: z.enum(RUN_KINDS),
@@ -126,7 +130,9 @@ export const startRunBody = z
     scope_value: scopeValue.nullable().optional()
   })
   .superRefine((body, context) => {
-    if (body.scope !== undefined) {
+    if (body.kind === "baseline" && (body.scope !== undefined || body.scope_value != null)) {
+      context.addIssue({ code: "custom", path: ["scope"], message: "a baseline records the verification's own scope, which every check compares with" });
+    } else if (body.scope !== undefined) {
       scoped(body, context);
     } else if (body.scope_value != null) {
       context.addIssue({ code: "custom", path: ["scope_value"], message: "give the scope it narrows" });

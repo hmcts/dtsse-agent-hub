@@ -32,6 +32,8 @@ export type MockVerification = {
   conversation?: string;
   verification: Record<string, unknown>;
   setup: { version: number; saved_at: string; content: unknown } | null;
+  /** What a put saved, which the owner has not reviewed. */
+  draft?: { saved_at: string; content: unknown } | null;
   secret_names: string[];
   /** Left out by a hub that predates Key Vault secrets. */
   vault_secret_names?: string[];
@@ -716,6 +718,7 @@ export function createMockHub({
       return send(res, 200, {
         verification: entry.verification,
         setup: entry.setup,
+        draft: entry.draft ?? null,
         secret_names: entry.secret_names,
         ...(entry.vault_secret_names === undefined ? {} : { vault_secret_names: entry.vault_secret_names })
       });
@@ -727,9 +730,8 @@ export function createMockHub({
       if (!Array.isArray(body.pages)) {
         return send(res, 400, { error: "pages: expected array\npages: required" });
       }
-      const version = (entry.setup?.version ?? 0) + 1;
-      entry.setup = { version, saved_at: "2026-12-03T09:00:00.000Z", content: body };
-      return send(res, 200, { version });
+      entry.draft = { saved_at: "2026-12-03T09:00:00.000Z", content: body };
+      return send(res, 200, { draft: { saved_at: entry.draft.saved_at } });
     }
     return send(res, 404, { error: "not found" });
   }

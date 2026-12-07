@@ -364,7 +364,7 @@ describe("visual regression runs", () => {
 
   it("should queue a run for anyone on the team, with the verification's addresses, scope and set-up as they are now", async () => {
     // Act
-    const run = await startRun(prisma, BOB.oid, verificationId, { kind: "baseline", scope: { scope: "ticket", scopeValue: "743" } }, T0);
+    const run = await startRun(prisma, BOB.oid, verificationId, { kind: "baseline", scope: null }, T0);
 
     // Assert
     expect(run).toMatchObject({
@@ -373,8 +373,8 @@ describe("visual regression runs", () => {
       startedBy: { oid: BOB.oid },
       referenceUrl: PIP,
       targetUrl: CATH,
-      scope: "ticket",
-      scopeValue: "743",
+      scope: "all",
+      scopeValue: null,
       setupVersion: 1,
       baselineRunId: null,
       cancellable: true

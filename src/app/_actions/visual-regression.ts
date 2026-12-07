@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { parse } from "@/agent-api/http";
+import { HttpError, parse } from "@/agent-api/http";
 import { startConversation } from "@/app/_actions/assistant";
 import { parseLines } from "@/feedback/scenario-actions";
 import { requiredSessionSecret } from "@/feedback/scenario-run-store";
@@ -19,7 +19,17 @@ import {
   verificationSettingsBody,
   verificationSetupBody
 } from "@/visual-regression/schemas";
-import { clearSecret, currentSetup, type SecretView, type SetupView, saveSetup, secretList, setSecret, setVaultSecret } from "@/visual-regression/setup-store";
+import {
+  clearSecret,
+  currentSetup,
+  discardSetupDraft,
+  type SecretView,
+  type SetupView,
+  saveSetup,
+  secretList,
+  setSecret,
+  setVaultSecret
+} from "@/visual-regression/setup-store";
 import {
   archiveVerification,
   createVerification,
@@ -105,14 +115,47 @@ export async function pinVisualRegressionVerification(input: { verificationId: u
   });
 }
 
-/** Saves the set-up as its next version: what new runs play and capture. Every problem is said, one to a line. */
-export async function saveVisualRegressionSetup(input: { verificationId: unknown; setup: unknown }): Promise<ActionResult<{ setup: SetupView }>> {
+/** When a draft was saved, as the page sent it back, or null when the set-up did not come from one. */
+function draftTime(value: unknown): Date | null {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+  const at = new Date(text(value));
+  if (Number.isNaN(at.getTime())) {
+    throw new HttpError(400, "that is not when a draft was saved");
+  }
+  return at;
+}
+
+/**
+ * Saves the set-up as its next version: what new runs play and capture. Every problem is said, one to a line. With
+ * `fromDraft`, when the Assistant's draft the owner reviewed was saved, that draft is settled and cleared.
+ */
+export async function saveVisualRegressionSetup(input: {
+  verificationId: unknown;
+  setup: unknown;
+  fromDraft?: unknown;
+}): Promise<ActionResult<{ setup: SetupView }>> {
   return await runAction<{ setup: SetupView }>("save visual regression set-up", async () => {
     const viewer = await requireViewer();
     const setup = parseLines(verificationSetupBody, input.setup);
-    const saved = await saveSetup(prisma, viewer.oid, text(input.verificationId), setup);
+    const saved = await saveSetup(prisma, viewer.oid, text(input.verificationId), setup, new Date(), draftTime(input.fromDraft));
     revalidatePath("/assistant", "layout");
     return { ok: true, setup: saved };
+  });
+}
+
+/** Discards the Assistant's draft without saving it; one it has saved since is kept. */
+export async function discardVisualRegressionSetupDraft(input: { verificationId: unknown; savedAt: unknown }): Promise<ActionResult<object>> {
+  return await runAction<object>("discard visual regression set-up draft", async () => {
+    const viewer = await requireViewer();
+    const savedAt = draftTime(input.savedAt);
+    if (savedAt === null) {
+      throw new HttpError(400, "say which draft to discard");
+    }
+    await discardSetupDraft(prisma, viewer.oid, text(input.verificationId), savedAt);
+    revalidatePath("/assistant", "layout");
+    return { ok: true };
   });
 }
 

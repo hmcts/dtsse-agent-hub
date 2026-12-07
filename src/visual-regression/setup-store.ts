@@ -1,5 +1,6 @@
 import { HttpError } from "../agent-api/http.ts";
 import { MAX_SECRETS_PER_PROJECT, openScenarioSecrets, sealScenarioSecrets } from "../feedback/scenario-secrets.ts";
+import { clientPrisma } from "../store/client-namespace.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
 import { byCodePoint } from "../topics/slug.ts";
 import { type VerificationSetup, verificationSetup } from "./setup.ts";
@@ -9,6 +10,9 @@ import { type Environment, offering, storedVaultSecrets, type VaultSecretInput, 
 /**
  * A verification's set-up, saved as numbered versions, and the secrets it names. The team reads the set-up and the
  * secrets' names; only the owner saves either, and nobody reads a secret's value back.
+ *
+ * The owner's Assistant saves a draft rather than a version: one at a time, which no run uses until the owner reviews
+ * it on the Set-up tab and saves it, or discards it.
  *
  * A secret is either a value the owner pasted, sealed, or a reference to a Key Vault secret the hub reads when a run
  * starts (`vault-secrets.ts`). The two share one set of names, so saving either kind under a name replaces the other.
@@ -25,6 +29,13 @@ export interface SetupView {
   setup: VerificationSetup;
   savedBy: VerificationPerson;
   savedAt: string;
+}
+
+/** The set-up the owner's Assistant last drafted, with when it saved it and the conversation it was saved from. */
+export interface SetupDraftView {
+  setup: VerificationSetup;
+  savedAt: string;
+  conversationId: string | null;
 }
 
 const PERSON = { select: { oid: true, name: true, email: true } } as const;
@@ -64,13 +75,18 @@ export async function setupVersion(db: Database, viewerOid: string, verification
   return { version: row.version, setup: storedSetup(row.content), savedBy: row.savedBy, savedAt: row.createdAt.toISOString() };
 }
 
-/** Saves `setup` as the next version and makes it the one new runs use. Runs already started keep the version they started with. */
+/**
+ * Saves `setup` as the next version and makes it the one new runs use. Runs already started keep the version they
+ * started with. `fromDraft` is when the draft the owner reviewed was saved, which this save settles: that draft is
+ * cleared, and one the Assistant saved since is kept for the owner to see.
+ */
 export async function saveSetup(
   prisma: PrismaClient,
   viewerOid: string,
   verificationId: string,
   setup: VerificationSetup,
-  now: Date = new Date()
+  now: Date = new Date(),
+  fromDraft: Date | null = null
 ): Promise<SetupView> {
   await ownedVerification(prisma, viewerOid, verificationId);
   await prisma.$transaction(async (tx) => {
@@ -82,6 +98,12 @@ export async function saveSetup(
       data: { verificationId, version, content: setup as Prisma.InputJsonValue, savedByOid: viewerOid, createdAt: now }
     });
     await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { setupVersion: version, updatedAt: now } });
+    if (fromDraft !== null) {
+      await tx.visualRegressionVerification.updateMany({
+        where: { id: verificationId, setupDraftSavedAt: fromDraft },
+        data: { setupDraft: clientPrisma().DbNull, setupDraftSavedAt: null, setupDraftConversationId: null }
+      });
+    }
     await announceVerification(tx, verificationId);
   });
   const saved = await currentSetup(prisma, viewerOid, verificationId);
@@ -89,6 +111,64 @@ export async function saveSetup(
     throw new Error("the set-up just saved is not there");
   }
   return saved;
+}
+
+/** The set-up the Assistant last drafted, for its owner alone, or null when there is none to review. */
+export async function setupDraft(db: Database, viewerOid: string, verificationId: string): Promise<SetupDraftView | null> {
+  await ownedVerification(db, viewerOid, verificationId);
+  return await draftOf(db, verificationId);
+}
+
+async function draftOf(db: Database, verificationId: string): Promise<SetupDraftView | null> {
+  const row = await db.visualRegressionVerification.findUniqueOrThrow({
+    where: { id: verificationId },
+    select: { setupDraft: true, setupDraftSavedAt: true, setupDraftConversationId: true }
+  });
+  if (row.setupDraft === null || row.setupDraftSavedAt === null) {
+    return null;
+  }
+  return { setup: storedSetup(row.setupDraft), savedAt: row.setupDraftSavedAt.toISOString(), conversationId: row.setupDraftConversationId };
+}
+
+/**
+ * Saves `setup` as the verification's draft, replacing any before it, from the conversation the owner started to draft
+ * it. Nothing a run uses changes: the owner reviews the draft and saves it as a version.
+ */
+export async function saveSetupDraft(
+  prisma: PrismaClient,
+  ownerOid: string,
+  verificationId: string,
+  setup: VerificationSetup,
+  conversationId: string,
+  now: Date = new Date()
+): Promise<SetupDraftView> {
+  await ownedVerification(prisma, ownerOid, verificationId);
+  await prisma.$transaction(async (tx) => {
+    await tx.visualRegressionVerification.update({
+      where: { id: verificationId },
+      data: { setupDraft: setup as Prisma.InputJsonValue, setupDraftSavedAt: now, setupDraftConversationId: conversationId, updatedAt: now }
+    });
+    await announceVerification(tx, verificationId);
+  });
+  const saved = await draftOf(prisma, verificationId);
+  if (saved === null) {
+    throw new Error("the draft just saved is not there");
+  }
+  return saved;
+}
+
+/** Discards the draft saved at `savedAt`; a newer one the Assistant has saved since is kept. */
+export async function discardSetupDraft(prisma: PrismaClient, viewerOid: string, verificationId: string, savedAt: Date, now: Date = new Date()): Promise<void> {
+  await ownedVerification(prisma, viewerOid, verificationId);
+  await prisma.$transaction(async (tx) => {
+    const cleared = await tx.visualRegressionVerification.updateMany({
+      where: { id: verificationId, setupDraftSavedAt: savedAt },
+      data: { setupDraft: clientPrisma().DbNull, setupDraftSavedAt: null, setupDraftConversationId: null, updatedAt: now }
+    });
+    if (cleared.count > 0) {
+      await announceVerification(tx, verificationId);
+    }
+  });
 }
 
 /** The verification's secrets, in code-point order of name, as its team may see them. */

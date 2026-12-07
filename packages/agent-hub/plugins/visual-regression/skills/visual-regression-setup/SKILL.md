@@ -20,19 +20,21 @@ write one into the set-up.
 ## The commands
 
 ```bash
-agent-hub visual-regression setup get <verificationId>               # the verification, its current set-up and its secrets' names
-agent-hub visual-regression setup put <verificationId> setup.json    # save the file as the set-up's next version
+agent-hub visual-regression setup get <verificationId>               # the verification, its set-up, your draft and its secrets' names
+agent-hub visual-regression setup put <verificationId> setup.json    # save the file as the set-up's draft, for the owner to review
 ```
 
-`get` prints `{verification, version, secret_names, vault_secret_names, setup}`: the verification's two addresses
-(`reference_url`, `target_url`), what it checks (`scope`, `scope_value`), the identity providers its sign-ins may pass
-through (`sign_in_origins`), the current set-up's version and content (`null` before the first), the names of the
-secrets it holds, and which of those the hub reads from a Key Vault. `setup` is the file `put` takes.
+`get` prints `{verification, version, secret_names, vault_secret_names, setup, draft, draft_saved_at}`: the
+verification's two addresses (`reference_url`, `target_url`), what it checks (`scope`, `scope_value`), the identity
+providers its sign-ins may pass through (`sign_in_origins`), the current set-up's version and content (`null` before
+the first), the names of the secrets it holds, which of those the hub reads from a Key Vault, and the draft you last
+saved that the owner has not yet reviewed (`null` when there is none). `setup` and `draft` are both the file `put`
+takes; start from `draft` when there is one, since it is your own latest work.
 
-`put` saves the whole file as a new version, replacing the set-up rather than merging into it: to change part of it,
-`get`, edit and `put` the lot. A refusal lists every problem, one to a line, with its path
-(`pages.2.target`, `sign_ins.0.reference.1.fill`), and saves nothing. A file is at most 256 KiB. The owner reviews
-each version on the verification's Set-up tab; nothing runs until they record a baseline.
+`put` saves the whole file as the set-up's draft, replacing your last draft rather than merging into it: to change
+part of it, `get`, edit and `put` the lot. A refusal lists every problem, one to a line, with its path
+(`pages.2.target`, `sign_ins.0.reference.1.fill`), and saves nothing. A file is at most 256 KiB. No run uses a draft:
+the owner reviews it on the verification's Set-up tab and saves it as the next version, or discards it.
 
 ## The file
 
@@ -186,7 +188,8 @@ paths and fields here only show the shape; take the real ones from the services'
 
 ## Finishing
 
-Save with `put`, and `put` again until it is accepted. Then report, in plain language:
+Save with `put`, and `put` again until it is accepted. Then tell the owner the draft is waiting on the Set-up tab,
+and report, in plain language:
 - what the set-up covers: how many page pairs, journeys and files, and for which part of the services;
 - what you could not cover, and why: a page the new service does not have yet, data you could not seed, a sign-in
   through a host `sign_in_origins` does not name, a secret the verification does not hold;
