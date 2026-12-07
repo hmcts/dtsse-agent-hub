@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
-import { scenarioSecretBody } from "../feedback/scenario-secrets.ts";
 import { isRunFile } from "./blob.ts";
 import {
   DEFAULT_RETENTION_DAYS,
@@ -15,7 +14,6 @@ import {
   MIN_RETENTION_DAYS
 } from "./limits.ts";
 import { RUN_KINDS } from "./run.ts";
-import { verificationSetup } from "./setup.ts";
 import { isServiceUrl, isSignInOrigin, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
@@ -139,10 +137,10 @@ export const startRunBody = z
 export type StartRunInput = z.output<typeof startRunBody>;
 
 /** One secret a set-up names as `{{secret:<name>}}`, and its value, which is never read back. */
-export const verificationSecretBody = scenarioSecretBody;
+export { scenarioSecretBody as verificationSecretBody } from "../feedback/scenario-secrets.ts";
 
 /** The set-up as the owner saves it. */
-export const verificationSetupBody = verificationSetup;
+export { verificationSetup as verificationSetupBody } from "./setup.ts";
 
 /** How far the runner has got, and the end of its log, which the hub trims to `MAX_RUN_LOG`. */
 export const runProgressBody = z

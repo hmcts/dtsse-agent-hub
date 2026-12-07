@@ -166,10 +166,22 @@ function sideTemplateProblems(body: SetupBody, side: Side): SetupProblem[] {
 
 /** What is wrong with a set-up that its shape alone does not catch: repeated ids, names nothing defines, and references to a sign-in or page that is not there. */
 export function setupProblems(body: SetupBody): SetupProblem[] {
-  const problems: SetupProblem[] = [];
   const signIns = (body.sign_ins ?? []).map((entry) => entry.name);
   const pages = (body.pages ?? []).map((page) => page.id);
-  const lists: [string, string, string[]][] = [
+  const problems: SetupProblem[] = [...repeatedIds(body, signIns, pages), ...missingReferences(body, signIns, pages)];
+  for (const use of checkRecipeTemplates({ vars: body.vars ?? {}, steps: [], start: "/" })) {
+    problems.push({ path: use.path.split("."), message: `{{${use.name}}} is not defined` });
+  }
+  for (const side of SIDES) {
+    problems.push(...sideTemplateProblems(body, side));
+  }
+  return problems;
+}
+
+/** A sign-in name or an id used more than once in its part. */
+function repeatedIds(body: SetupBody, signIns: readonly string[], pages: readonly string[]): SetupProblem[] {
+  const problems: SetupProblem[] = [];
+  const lists: [string, string, readonly string[]][] = [
     ["sign_ins", "name", signIns],
     ["pages", "id", pages],
     ["journeys", "id", (body.journeys ?? []).map((entry) => entry.id)],
@@ -183,6 +195,12 @@ export function setupProblems(body: SetupBody): SetupProblem[] {
       }
     }
   }
+  return problems;
+}
+
+/** A `view_as` naming no sign-in, and a file's `page` naming no page. */
+function missingReferences(body: SetupBody, signIns: readonly string[], pages: readonly string[]): SetupProblem[] {
+  const problems: SetupProblem[] = [];
   const viewers: [string, { view_as?: string }[]][] = [
     ["pages", body.pages ?? []],
     ["journeys", body.journeys ?? []]
@@ -198,12 +216,6 @@ export function setupProblems(body: SetupBody): SetupProblem[] {
     if (file.page !== undefined && !pages.includes(file.page)) {
       problems.push({ path: ["files", index, "page"], message: `there is no page called ${file.page}` });
     }
-  }
-  for (const use of checkRecipeTemplates({ vars: body.vars ?? {}, steps: [], start: "/" })) {
-    problems.push({ path: use.path.split("."), message: `{{${use.name}}} is not defined` });
-  }
-  for (const side of SIDES) {
-    problems.push(...sideTemplateProblems(body, side));
   }
   return problems;
 }

@@ -126,7 +126,8 @@ export function judgeRun(run: RunningRun, job: Job | undefined, now: number): Ve
       return { act: "end", status: "timed-out", error: `the run's Job reached its limit before the runner ended the run; ${NO_CLEAN_UP}` };
     }
     const why = [failed.reason, failed.message].filter((part) => part !== undefined && part !== "").join(": ");
-    return { act: "end", status: "interrupted", error: `the run's Job failed${why === "" ? "" : ` (${why})`}; ${NO_CLEAN_UP}` };
+    const failure = why === "" ? "the run's Job failed" : `the run's Job failed (${why})`;
+    return { act: "end", status: "interrupted", error: `${failure}; ${NO_CLEAN_UP}` };
   }
   if (condition(job, "Complete") !== undefined) {
     return { act: "end", status: "interrupted", error: "the runner stopped without saying how the run ended" };
@@ -177,8 +178,8 @@ async function startRun({ kube, hub, runner, log }: RunsDeps, run: ClaimedRun): 
   } catch (error) {
     const text = errorText(error, run.token);
     log("error", "could not start a visual regression run", { run: run.id, error: text });
-    await hub.endRun(run.id, { status: "interrupted", error: `its Job could not be started: ${text}` }).catch((ended: unknown) => {
-      log("error", "could not end a visual regression run", { run: run.id, error: describeError(ended) });
+    await hub.endRun(run.id, { status: "interrupted", error: `its Job could not be started: ${text}` }).catch((error_: unknown) => {
+      log("error", "could not end a visual regression run", { run: run.id, error: describeError(error_) });
     });
     return false;
   }
@@ -219,7 +220,14 @@ export async function reconcileRuns(deps: RunsDeps): Promise<RunsResult> {
       notStarted.add(run.id);
     }
   }
+  const jobs = await runnerJobs(deps);
+  await settleRunning(deps, claim.running, jobs, notStarted, result);
+  await deleteOrphans(deps, claim.running, jobs, result);
+  return result;
+}
 
+/** The runner Jobs this orchestrator made, by the id of the run each runs. */
+async function runnerJobs(deps: RunsDeps): Promise<Map<string, Job>> {
   const jobs = new Map<string, Job>();
   for (const job of await deps.kube.list("jobs", RUNNER_SELECTOR)) {
     const runId = job.metadata.labels?.[RUN_ID_LABEL];
@@ -227,8 +235,18 @@ export async function reconcileRuns(deps: RunsDeps): Promise<RunsResult> {
       jobs.set(runId, job);
     }
   }
+  return jobs;
+}
 
-  for (const run of claim.running) {
+/** Ends each running run its Job says is over, but for those this pass could not start. */
+async function settleRunning(
+  deps: RunsDeps,
+  running: readonly RunningRun[],
+  jobs: ReadonlyMap<string, Job>,
+  notStarted: ReadonlySet<string>,
+  result: RunsResult
+): Promise<void> {
+  for (const run of running) {
     if (notStarted.has(run.id)) {
       continue;
     }
@@ -242,8 +260,11 @@ export async function reconcileRuns(deps: RunsDeps): Promise<RunsResult> {
       deps.log("error", "could not settle a visual regression run", { run: run.id, error: describeError(error) });
     }
   }
+}
 
-  const running = new Set(claim.running.map((run) => run.id));
+/** Deletes the Jobs of runs the hub no longer has running here, which it has ended for want of a word from their runner. */
+async function deleteOrphans(deps: RunsDeps, runningRuns: readonly RunningRun[], jobs: ReadonlyMap<string, Job>, result: RunsResult): Promise<void> {
+  const running = new Set(runningRuns.map((run) => run.id));
   for (const [runId, job] of jobs) {
     if (running.has(runId) || finished(job) || job.metadata.deletionTimestamp !== undefined) {
       continue;
@@ -257,5 +278,4 @@ export async function reconcileRuns(deps: RunsDeps): Promise<RunsResult> {
       deps.log("error", "could not delete an orphaned visual regression Job", { run: runId, error: describeError(error) });
     }
   }
-  return result;
 }

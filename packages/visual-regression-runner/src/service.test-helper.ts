@@ -34,56 +34,80 @@ function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><title>${title}</title></head><body><main><h1>${title}</h1>${body}</main></body></html>`;
 }
 
+/** What the fake service answers one request with. */
+interface Reply {
+  status: number;
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+}
+
+const HTML = { "content-type": "text/html; charset=utf-8" };
+const SIGNED_IN = { location: "/account", "set-cookie": "session=ok; Path=/; HttpOnly" };
+
+function html(status: number, content: string, headers: Record<string, string> = {}): Reply {
+  return { status, headers: { ...HTML, ...headers }, body: content };
+}
+
+/** The sign-in routes: the service's own form, and `/cft-login` and `/callback` through an identity provider. */
+async function signInRoute(request: IncomingMessage, url: URL): Promise<Reply | undefined> {
+  if (url.pathname === "/sign-in" && request.method === "GET") {
+    return html(
+      200,
+      page("Sign in", '<form method="post" action="/sign-in"><input id="password" name="password"><button id="continue">Continue</button></form>')
+    );
+  }
+  if (url.pathname === "/sign-in" && request.method === "POST") {
+    const password = new URLSearchParams(await bodyOf(request)).get("password");
+    return password === "hunter2" ? html(302, "", SIGNED_IN) : html(200, page("Sign in", "<p>Wrong password</p>"));
+  }
+  if (url.pathname === "/cft-login") {
+    const back = encodeURIComponent(`http://${request.headers.host}/callback`);
+    return html(302, "", { location: `${url.searchParams.get("idp")}/login?return=${back}` });
+  }
+  if (url.pathname === "/callback") {
+    return html(302, "", SIGNED_IN);
+  }
+  if (url.pathname === "/account") {
+    return html(200, page(signedIn(request) ? "Your account" : "Signed out", ""));
+  }
+  return undefined;
+}
+
+/** Everything else: the seeding API, the list pages, the file only a signed-in browser gets, and the start page. */
+function dataRoute(request: IncomingMessage, url: URL, seeded: Set<string>, nextId: () => string): Reply {
+  if (url.pathname === "/api/publication" && request.method === "POST") {
+    const id = nextId();
+    seeded.add(id);
+    return { status: 201, headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) };
+  }
+  if (url.pathname.startsWith("/api/publication/") && request.method === "DELETE") {
+    seeded.delete(url.pathname.slice("/api/publication/".length));
+    return { status: 204 };
+  }
+  if (url.pathname.startsWith("/list/")) {
+    return html(200, page("Hearing list", "<p>A hearing</p>"));
+  }
+  if (url.pathname === "/files/list.pdf") {
+    return signedIn(request) ? { status: 200, headers: { "content-type": "application/pdf" }, body: PDF } : html(403, page("Forbidden", ""));
+  }
+  if (url.pathname === "/") {
+    return html(200, page("Home", '<a id="go" href="/account">Account</a>'));
+  }
+  return html(404, page("Not found", ""));
+}
+
 export async function startFakeService(): Promise<FakeService> {
   const requests: string[] = [];
   const seeded = new Set<string>();
   let next = 1;
+  const nextId = () => `pub-${next++}`;
   const server: Server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? "/", "http://service.test");
       requests.push(`${request.method} ${url.pathname}`);
-      const html = (status: number, content: string, headers: Record<string, string> = {}) => {
-        response.writeHead(status, { "content-type": "text/html; charset=utf-8", ...headers });
-        response.end(content);
-      };
-      if (url.pathname === "/sign-in" && request.method === "GET") {
-        html(200, page("Sign in", '<form method="post" action="/sign-in"><input id="password" name="password"><button id="continue">Continue</button></form>'));
-      } else if (url.pathname === "/sign-in" && request.method === "POST") {
-        const password = new URLSearchParams(await bodyOf(request)).get("password");
-        if (password === "hunter2") {
-          html(302, "", { location: "/account", "set-cookie": "session=ok; Path=/; HttpOnly" });
-        } else {
-          html(200, page("Sign in", "<p>Wrong password</p>"));
-        }
-      } else if (url.pathname === "/cft-login") {
-        html(302, "", { location: `${url.searchParams.get("idp")}/login?return=${encodeURIComponent(`http://${request.headers.host}/callback`)}` });
-      } else if (url.pathname === "/callback") {
-        html(302, "", { location: "/account", "set-cookie": "session=ok; Path=/; HttpOnly" });
-      } else if (url.pathname === "/account") {
-        html(200, page(signedIn(request) ? "Your account" : "Signed out", ""));
-      } else if (url.pathname === "/api/publication" && request.method === "POST") {
-        const id = `pub-${next++}`;
-        seeded.add(id);
-        response.writeHead(201, { "content-type": "application/json" });
-        response.end(JSON.stringify({ id }));
-      } else if (url.pathname.startsWith("/api/publication/") && request.method === "DELETE") {
-        seeded.delete(url.pathname.slice("/api/publication/".length));
-        response.writeHead(204);
-        response.end();
-      } else if (url.pathname.startsWith("/list/")) {
-        html(200, page("Hearing list", "<p>A hearing</p>"));
-      } else if (url.pathname === "/files/list.pdf") {
-        if (signedIn(request)) {
-          response.writeHead(200, { "content-type": "application/pdf" });
-          response.end(PDF);
-        } else {
-          html(403, page("Forbidden", ""));
-        }
-      } else if (url.pathname === "/") {
-        html(200, page("Home", '<a id="go" href="/account">Account</a>'));
-      } else {
-        html(404, page("Not found", ""));
-      }
+      const reply = (await signInRoute(request, url)) ?? dataRoute(request, url, seeded, nextId);
+      response.writeHead(reply.status, reply.headers ?? {});
+      response.end(reply.body);
     })();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -253,7 +253,7 @@ export function createHub({
         return { active: false };
       }
       if (!Array.isArray(answer.runs) || !Array.isArray(answer.running)) {
-        throw new Error("POST /api/orchestrator/visual-regression-runs/claim: the hub's answer was not a list of runs");
+        throw new TypeError("POST /api/orchestrator/visual-regression-runs/claim: the hub's answer was not a list of runs");
       }
       return { active: true, runs: answer.runs as ClaimedRun[], running: answer.running as RunningRun[] };
     },

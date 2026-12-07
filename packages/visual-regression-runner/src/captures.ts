@@ -5,12 +5,12 @@ import { resolveWithin } from "@hmcts-cft/scenario-runner/src/origins.ts";
 import type { BatchEntry, Journey, JourneySuite } from "@hmcts-cft/ui-baseline/src/index.ts";
 import type { Browser } from "playwright";
 import { type Cookie, cookiesFor } from "./side.ts";
-import type { RunSpec, Side, SpecJourney } from "./spec.ts";
+import { type RunSpec, type Side, type SpecJourney, withoutTrailingSlashes } from "./spec.ts";
 import type { SideRuntime } from "./steps.ts";
 
 /** A side's service with no trailing slash, as the engine joins paths onto it. */
 function serviceRoot(runtime: SideRuntime): string {
-  return runtime.baseUrl.replace(/\/+$/, "");
+  return withoutTrailingSlashes(runtime.baseUrl);
 }
 
 /** A page's path on `side`, its `{{name}}`s filled in, as an address on that side's service and nowhere else. */

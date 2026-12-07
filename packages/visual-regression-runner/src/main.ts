@@ -31,7 +31,8 @@ try {
   console.info(`the run ended ${outcome.status}`);
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(`the run could not go on: ${message}`);
+  // The message can carry the hub's answer, so it is kept to one line: a line break in it cannot forge a log line.
+  console.error(`the run could not go on: ${message.replaceAll(/[\r\n]+/g, " ")}`);
   await hub.end({ status: "failed", error: message.slice(0, 2_000) }).catch(() => undefined);
   process.exitCode = 1;
 }

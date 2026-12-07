@@ -156,27 +156,32 @@ function reachedBy(name: string, use: VaultUse): string[] {
  * the identity providers, however the other side signs in.
  */
 export function vaultSecretProblems(use: VaultUse, entries: readonly VaultEntry[]): string[] {
-  const problems: string[] = [];
-  const names = Object.keys(use.refs);
-  for (const name of names) {
-    const ref = use.refs[name] as VaultSecretRef;
-    const entry = offering(entries, ref);
-    if (entry === undefined) {
-      problems.push(`the secret ${name} reads ${ref.vault}/${ref.secret}, which this hub is not set up to read`);
-      continue;
-    }
-    for (const host of reachedBy(name, use).filter((host) => !entry.hosts.includes(host))) {
-      problems.push(`the secret ${name} reads ${ref.vault}, whose secrets may not be sent to ${host}`);
-    }
+  return [...Object.keys(use.refs).flatMap((name) => offerProblems(name, use, entries)), ...outsideSignIns(use)];
+}
+
+/** Why one vault secret may not be read for this verification: the hub does not offer it, or it could reach a host its vault does not allow. */
+function offerProblems(name: string, use: VaultUse, entries: readonly VaultEntry[]): string[] {
+  const ref = use.refs[name] as VaultSecretRef;
+  const entry = offering(entries, ref);
+  if (entry === undefined) {
+    return [`the secret ${name} reads ${ref.vault}/${ref.secret}, which this hub is not set up to read`];
   }
-  if (use.setup !== null && names.length > 0) {
-    const { sign_ins: _signIns, ...rest } = use.setup;
-    for (const [path, text] of stringsIn(rest, [])) {
-      for (const referenced of referencedNames(text)) {
-        const name = referenced.startsWith("secret:") ? referenced.slice("secret:".length) : null;
-        if (name !== null && names.includes(name)) {
-          problems.push(`the secret ${name} is read from a Key Vault, so only a sign-in may use it, not ${path.join(".")}`);
-        }
+  return reachedBy(name, use)
+    .filter((host) => !entry.hosts.includes(host))
+    .map((host) => `the secret ${name} reads ${ref.vault}, whose secrets may not be sent to ${host}`);
+}
+
+/** Every use of a vault secret anywhere in the set-up but its sign-ins, with where it is. */
+function outsideSignIns(use: VaultUse): string[] {
+  if (use.setup === null) {
+    return [];
+  }
+  const { sign_ins: _signIns, ...rest } = use.setup;
+  const problems: string[] = [];
+  for (const [path, text] of stringsIn(rest, [])) {
+    for (const name of secretsIn(text)) {
+      if (Object.hasOwn(use.refs, name)) {
+        problems.push(`the secret ${name} is read from a Key Vault, so only a sign-in may use it, not ${path.join(".")}`);
       }
     }
   }

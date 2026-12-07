@@ -9,6 +9,9 @@ import type { VaultSecretRef } from "./vault-secrets.ts";
  */
 export type ReadVaultSecret = (ref: VaultSecretRef) => Promise<string>;
 
+/** Why a vault refused, by its status; anything else is the vault not being read at all. */
+const REFUSALS: Readonly<Record<number, string>> = { 403: "the hub may not read it", 404: "it is not there" };
+
 export function createVaultReader(credential: TokenCredential = new DefaultAzureCredential()): ReadVaultSecret {
   const clients = new Map<string, SecretClient>();
   return async ({ vault, secret }) => {
@@ -22,7 +25,7 @@ export function createVaultReader(credential: TokenCredential = new DefaultAzure
       value = (await client.getSecret(secret)).value;
     } catch (error) {
       const status = (error as { statusCode?: unknown }).statusCode;
-      const why = status === 403 ? "the hub may not read it" : status === 404 ? "it is not there" : "the vault could not be read";
+      const why = (typeof status === "number" ? REFUSALS[status] : undefined) ?? "the vault could not be read";
       throw new Error(`could not read ${vault}/${secret}: ${why}`);
     }
     if (value === undefined || value === "") {

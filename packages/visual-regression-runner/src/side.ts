@@ -29,7 +29,7 @@ export function sideRuntime(spec: RunSpec, side: Side, addresses: AddressGuardOp
  * own service, since a sign-in passes through one on its way back. Nothing else the side plays may reach them.
  */
 export function signInRuntime(spec: RunSpec, runtime: SideRuntime): SideRuntime {
-  const origins = [runtime.baseUrl, ...spec.sign_in_origins].map(originOf);
+  const origins = [runtime.baseUrl, ...spec.sign_in_origins].map((url) => originOf(url));
   if (origins.includes(undefined)) {
     throw new Error("a sign-in service's address is not an http or https URL");
   }

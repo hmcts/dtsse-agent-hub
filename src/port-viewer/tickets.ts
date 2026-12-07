@@ -141,7 +141,7 @@ export async function openSignInGrant(value: string | undefined, secret: string)
 }
 
 function reportGrantOf(payload: Record<string, unknown> | undefined, purpose: Purpose): ReportGrant | undefined {
-  if (payload === undefined || payload.purpose !== purpose) {
+  if (payload?.purpose !== purpose) {
     return undefined;
   }
   const { oid, runId } = payload;

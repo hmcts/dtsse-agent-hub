@@ -5204,7 +5204,7 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     expect([notJson.code, missing.code, none.code]).toEqual([2, 2, 2]);
     expect(notJson.errors.join("\n")).toMatch(/text.json is not valid JSON/);
     expect(missing.errors.join("\n")).toMatch(/cannot read absent.json/);
-    expect(hub.calls.length).toBe(calls);
+    expect(hub.calls).toHaveLength(calls);
   });
 
   it("should refuse a file larger than the hub takes, before sending it", async () => {

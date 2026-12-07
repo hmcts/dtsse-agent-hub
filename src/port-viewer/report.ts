@@ -62,7 +62,8 @@ export function reportFile(rest: string): string | undefined {
   } catch {
     return undefined;
   }
-  const relative = `report${decoded.endsWith("/") ? `${decoded}index.html` : decoded}`;
+  const file = decoded.endsWith("/") ? `${decoded}index.html` : decoded;
+  const relative = `report${file}`;
   return isRunFile(relative) ? relative : undefined;
 }
 
@@ -76,11 +77,12 @@ export async function serveReport(
 ): Promise<Response> {
   const { runId, rest, search } = target;
   const grant = await openReportCookie(cookie, settings.secret);
-  if (grant === undefined || grant.runId !== runId) {
+  if (grant?.runId !== runId) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text(401, "Open this report from its run in the visual regression tool first.");
     }
-    return new Response(null, { status: 303, headers: { ...NO_STORE, location: `${settings.hubOrigin}${reportTicketPath(runId, `${rest}${search}`)}` } });
+    const ticket = reportTicketPath(runId, rest + search);
+    return new Response(null, { status: 303, headers: { ...NO_STORE, location: `${settings.hubOrigin}${ticket}` } });
   }
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("A report is only read.\n", { status: 405, headers: { ...NO_STORE, allow: "GET, HEAD" } });

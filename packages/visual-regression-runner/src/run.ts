@@ -147,7 +147,7 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
   const phase = async (name: string, total = 0) => {
     stopIfAsked();
     progress = { phase: name, done: 0, total };
-    log.line(`${name}${total > 0 ? ` (${total})` : ""}`);
+    log.line(total > 0 ? `${name} (${total})` : name);
     await report();
     stopIfAsked();
   };
@@ -157,9 +157,8 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
   const heartbeat = setInterval(() => void report(), options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
   heartbeat.unref();
 
-  log.line(
-    `${spec.kind} of ${sideUrl(spec, side)} with set-up version ${spec.setup_version}, scope ${spec.scope}${spec.scope_value ? ` ${spec.scope_value}` : ""}`
-  );
+  const scope = spec.scope_value ? `${spec.scope} ${spec.scope_value}` : spec.scope;
+  log.line(`${spec.kind} of ${sideUrl(spec, side)} with set-up version ${spec.setup_version}, scope ${scope}`);
   let browser: Browser | undefined;
   let outcome: RunEndReport;
   try {

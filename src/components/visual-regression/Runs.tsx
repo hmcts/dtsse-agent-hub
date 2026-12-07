@@ -107,13 +107,7 @@ export function RunsTab({
               Run a check
             </button>
           </div>
-          <p className="text-[13px] text-asst-muted">
-            {hasSetup
-              ? hasBaseline
-                ? "A check compares the new service with the current baseline."
-                : "Record a baseline of the reference service before the first check."
-              : "Save a set-up before the first run."}
-          </p>
+          <p className="text-[13px] text-asst-muted">{startHint(hasSetup, hasBaseline)}</p>
           <SaveMessage message={message} />
         </div>
       )}
@@ -188,6 +182,14 @@ export function RunsTab({
       )}
     </section>
   );
+}
+
+/** What the team has to do before the next kind of run can start. */
+function startHint(hasSetup: boolean, hasBaseline: boolean): string {
+  if (!hasSetup) {
+    return "Save a set-up before the first run.";
+  }
+  return hasBaseline ? "A check compares the new service with the current baseline." : "Record a baseline of the reference service before the first check.";
 }
 
 /**

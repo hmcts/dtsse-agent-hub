@@ -48,6 +48,22 @@ export function portOf(value: string): number | undefined {
   return port >= MIN_EXPOSED_PORT && port <= MAX_EXPOSED_PORT ? port : undefined;
 }
 
+/** `/f/<token>…`: a feedback link's prototype. */
+function feedbackPath(token: string, rest: string | undefined, search: string): ViewerPath {
+  if (!isFeedbackToken(token)) {
+    return { kind: "none" };
+  }
+  return rest === undefined ? { kind: "bare-feedback", token, search } : { kind: "feedback", token, rest, search };
+}
+
+/** `/vr/<run id>…`: a visual regression run's report. Lower case only, for the same reason as an agent's id below. */
+function reportViewerPath(runId: string, rest: string | undefined, search: string): ViewerPath {
+  if (!isUuid(runId) || runId !== runId.toLowerCase()) {
+    return { kind: "none" };
+  }
+  return rest === undefined ? { kind: "bare-report", runId, search } : { kind: "report", runId, rest, search };
+}
+
 /**
  * What a viewer request asks for, from the path and query the browser sent. `bare-port` is `/<id>/<port>` with no
  * slash after it, which the port's cookie, scoped to `/<id>/<port>/`, is never sent to; `bare-feedback` is the same
@@ -66,21 +82,10 @@ export function parseViewerPath(pathAndQuery: string): ViewerPath {
   }
   const match = /^\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
   if (match?.[1] === FEEDBACK_SEGMENT) {
-    const token = match[2]!;
-    const rest = match[3];
-    if (!isFeedbackToken(token)) {
-      return { kind: "none" };
-    }
-    return rest === undefined ? { kind: "bare-feedback", token, search } : { kind: "feedback", token, rest, search };
+    return feedbackPath(match[2]!, match[3], search);
   }
   if (match?.[1] === REPORT_SEGMENT) {
-    const runId = match[2]!;
-    const rest = match[3];
-    // Lower case only, for the same reason as an agent's id below.
-    if (!isUuid(runId) || runId !== runId.toLowerCase()) {
-      return { kind: "none" };
-    }
-    return rest === undefined ? { kind: "bare-report", runId, search } : { kind: "report", runId, rest, search };
+    return reportViewerPath(match[2]!, match[3], search);
   }
   const port = match === null ? undefined : portOf(match[2]!);
   const virtualAgentId = match?.[1];

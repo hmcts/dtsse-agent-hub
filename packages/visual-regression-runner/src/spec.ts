@@ -69,6 +69,15 @@ export const runSpecSchema = z.strictObject({
 });
 
 export type RunSpec = z.output<typeof runSpecSchema>;
+
+/** `url` without the slashes it ends in, as paths are joined onto a service's or the hub's address. */
+export function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") {
+    end -= 1;
+  }
+  return url.slice(0, end);
+}
 export type SpecPage = RunSpec["pages"][number];
 export type SpecJourney = RunSpec["journeys"][number];
 export type SpecFile = RunSpec["files"][number];

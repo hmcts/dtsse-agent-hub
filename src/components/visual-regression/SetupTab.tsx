@@ -56,10 +56,8 @@ export function SetupTab({
         {owner ? (
           // Keyed by version, so a version saved elsewhere, as the Assistant saves one, replaces the text being edited.
           <SetupEditor key={setup?.version ?? 0} verificationId={verificationId} setup={setup} actions={actions} />
-        ) : setup === null ? null : (
-          <pre className="max-h-[480px] overflow-auto rounded-lg border border-asst-line bg-asst-field p-3 text-[12px]">
-            {JSON.stringify(setup.setup, null, 2)}
-          </pre>
+        ) : (
+          <SetupText setup={setup} />
         )}
       </section>
       <Secrets verificationId={verificationId} secrets={secrets} vault={vault} owner={owner} actions={actions} />
@@ -198,6 +196,16 @@ function SetupEditor({ verificationId, setup, actions }: Readonly<{ verification
   );
 }
 
+/** The set-up as its team reads it, or nothing before the first is saved. */
+function SetupText({ setup }: Readonly<{ setup: SetupView | null }>) {
+  if (setup === null) {
+    return null;
+  }
+  return (
+    <pre className="max-h-[480px] overflow-auto rounded-lg border border-asst-line bg-asst-field p-3 text-[12px]">{JSON.stringify(setup.setup, null, 2)}</pre>
+  );
+}
+
 function sourceText(source: SecretView["source"]): string | null {
   return source === null ? null : `from Key Vault ${source.vault}/${source.secret}`;
 }
@@ -229,7 +237,7 @@ function Secrets({
   const [answered, setAnswered] = useState<{ secrets: SecretView[]; over: SecretView[] } | null>(null);
   const shown = answered !== null && answered.over === secrets ? answered.secrets : secrets;
 
-  async function done(result: ActionResult<{ secrets: SecretView[] }>, text: string): Promise<void> {
+  function done(result: ActionResult<{ secrets: SecretView[] }>, text: string): void {
     setBusy(false);
     setMessage(result.ok ? { ok: true, text } : { ok: false, text: result.error });
     if (result.ok) {
@@ -255,7 +263,7 @@ function Secrets({
       setValue("");
       setChosen("");
     }
-    await done(result, `Secret ${name.trim()} saved.`);
+    done(result, `Secret ${name.trim()} saved.`);
   }
 
   return (

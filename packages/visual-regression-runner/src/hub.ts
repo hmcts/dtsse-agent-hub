@@ -1,4 +1,4 @@
-import { type RunSpec, runSpecSchema } from "./spec.ts";
+import { type RunSpec, runSpecSchema, withoutTrailingSlashes } from "./spec.ts";
 
 /**
  * The runner's calls to the hub, each with the run's own token: `/api/visual-regression-runs/{runId}/…`. A run lasts
@@ -57,22 +57,25 @@ export class HubRefused extends Error {
 
 const RETRY_MS = 2_000;
 
+/** The hub's refusal of a call, with the reason it gave, or its status when it gave none. */
+async function refusal(response: Response, route: string): Promise<HubRefused> {
+  const answer = (await response.json().catch(() => ({}))) as { error?: unknown };
+  return new HubRefused(response.status, `the hub refused ${route}: ${typeof answer.error === "string" ? answer.error : response.status}`);
+}
+
 export function createHubClient(options: HubClientOptions): HubClient {
   const send = options.fetch ?? fetch;
   const attempts = options.attempts ?? 5;
   const pause = options.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const base = `${options.hubUrl.replace(/\/+$/, "")}/api/visual-regression-runs/${encodeURIComponent(options.runId)}`;
+  const base = `${withoutTrailingSlashes(options.hubUrl)}/api/visual-regression-runs/${encodeURIComponent(options.runId)}`;
+  const headers = (body: unknown) => ({ authorization: `Bearer ${options.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) });
 
   async function call(method: "GET" | "POST", route: string, body?: unknown): Promise<unknown> {
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       let response: Response;
       try {
-        response = await send(`${base}/${route}`, {
-          method,
-          headers: { authorization: `Bearer ${options.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-          body: body === undefined ? undefined : JSON.stringify(body)
-        });
+        response = await send(`${base}/${route}`, { method, headers: headers(body), body: body === undefined ? undefined : JSON.stringify(body) });
       } catch (error) {
         lastError = error;
         await pause(RETRY_MS * attempt);
@@ -84,8 +87,7 @@ export function createHubClient(options: HubClientOptions): HubClient {
         continue;
       }
       if (!response.ok) {
-        const answer = (await response.json().catch(() => ({}))) as { error?: unknown };
-        throw new HubRefused(response.status, `the hub refused ${route}: ${typeof answer.error === "string" ? answer.error : response.status}`);
+        throw await refusal(response, route);
       }
       return response.status === 204 ? undefined : await response.json();
     }

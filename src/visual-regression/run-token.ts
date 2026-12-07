@@ -20,7 +20,7 @@ export function mintRunToken(random: (size: number) => Buffer = randomBytes): Mi
 
 /** Whether `token` is the one `stored` is the hash of, compared in constant time. */
 export function runTokenMatches(token: string, stored: Uint8Array | null): boolean {
-  if (stored === null || stored.length !== 32 || !RUN_TOKEN.test(token)) {
+  if (stored?.length !== 32 || !RUN_TOKEN.test(token)) {
     return false;
   }
   return timingSafeEqual(hashLaunchToken(token), stored);
