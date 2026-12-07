@@ -68,13 +68,15 @@ export interface PodVerification {
   target_url: string;
   scope: Scope;
   scope_value: string | null;
+  /** The identity providers its sign-ins may pass through. */
+  sign_in_origins: string[];
   archived: boolean;
 }
 
 export async function podVerification(db: Database, verificationId: string): Promise<PodVerification> {
   const row = await db.visualRegressionVerification.findUniqueOrThrow({
     where: { id: verificationId },
-    select: { id: true, name: true, referenceUrl: true, targetUrl: true, scope: true, scopeValue: true, archivedAt: true }
+    select: { id: true, name: true, referenceUrl: true, targetUrl: true, scope: true, scopeValue: true, signInOrigins: true, archivedAt: true }
   });
   return {
     id: row.id,
@@ -83,6 +85,7 @@ export async function podVerification(db: Database, verificationId: string): Pro
     target_url: row.targetUrl,
     scope: row.scope as Scope,
     scope_value: row.scopeValue,
+    sign_in_origins: row.signInOrigins,
     archived: row.archivedAt !== null
   };
 }

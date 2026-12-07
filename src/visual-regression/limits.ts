@@ -8,6 +8,9 @@ export const MAX_RETENTION_DAYS = 365;
 /** ui-baseline keeps a hosted run for 30 days, and a verification keeps its runs as long by default. */
 export const DEFAULT_RETENTION_DAYS = 30;
 
+/** Identity providers one verification's sign-ins may pass through; the migration checks the same. */
+export const MAX_SIGN_IN_ORIGINS = 5;
+
 /** People on one verification's team besides its owner. */
 export const MAX_MEMBERS = 50;
 

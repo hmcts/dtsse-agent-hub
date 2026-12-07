@@ -35,6 +35,8 @@ export interface VerificationView {
   targetUrl: string;
   scope: Scope;
   scopeValue: string | null;
+  /** The identity providers its sign-ins may pass through. */
+  signInOrigins: string[];
   retentionDays: number;
   archivedAt: string | null;
   createdAt: string;
@@ -140,6 +142,7 @@ export async function createVerification(
         targetUrl: input.targetUrl,
         scope: input.scope,
         scopeValue: input.scopeValue,
+        signInOrigins: input.signInOrigins,
         retentionDays: input.retentionDays,
         createdAt: now,
         updatedAt: now,
@@ -219,6 +222,7 @@ export async function getVerification(db: Database, viewerOid: string, verificat
       targetUrl: true,
       scope: true,
       scopeValue: true,
+      signInOrigins: true,
       retentionDays: true,
       archivedAt: true,
       createdAt: true,
@@ -236,6 +240,7 @@ export async function getVerification(db: Database, viewerOid: string, verificat
     targetUrl: row.targetUrl,
     scope: storedScope(row.scope),
     scopeValue: row.scopeValue,
+    signInOrigins: row.signInOrigins,
     retentionDays: row.retentionDays,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -289,6 +294,7 @@ export async function updateVerificationSettings(
         targetUrl: input.targetUrl,
         scope: input.scope,
         scopeValue: input.scopeValue,
+        signInOrigins: input.signInOrigins,
         retentionDays: input.retentionDays,
         updatedAt: now
       }

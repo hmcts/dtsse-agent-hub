@@ -10,10 +10,12 @@ const INPUT: DraftRequestInput = {
     referenceUrl: "https://pip-frontend.test.platform.hmcts.net",
     targetUrl: "https://cath.aat.platform.hmcts.net",
     scope: "ticket",
-    scopeValue: "743"
+    scopeValue: "743",
+    signInOrigins: []
   },
   setupVersion: null,
   secretNames: ["password"],
+  vaultSecretNames: [],
   notes: "",
   now: new Date("2026-12-03T09:00:00Z")
 };

@@ -54,6 +54,18 @@ export function isServiceUrl(value: string): boolean {
   return url.hostname !== "" && url.username === "" && url.password === "";
 }
 
+/**
+ * Whether `value` is an identity provider a verification's sign-ins may pass through, such as AAT IDAM: a service
+ * address, as `isServiceUrl` has it, with no path, query or fragment.
+ */
+export function isSignInOrigin(value: string): boolean {
+  if (!isServiceUrl(value)) {
+    return false;
+  }
+  const url = new URL(value);
+  return url.pathname === "/" && url.search === "" && url.hash === "";
+}
+
 function hostOf(url: string): string {
   return URL.canParse(url) ? new URL(url).host : url;
 }

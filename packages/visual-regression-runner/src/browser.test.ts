@@ -5,8 +5,9 @@ import { launchChromium } from "@hmcts-cft/ui-baseline/src/index.ts";
 import type { Browser } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { downloadFiles, journeySuite, pageTargets, pageUrl } from "./captures.ts";
-import { type FakeService, specFor, startFakeService } from "./service.test-helper.ts";
+import { type FakeIdentityProvider, type FakeService, specFor, startFakeIdentityProvider, startFakeService } from "./service.test-helper.ts";
 import { cookiesFor, sideRuntime, signInAll } from "./side.ts";
+import type { RunSpec } from "./spec.ts";
 import { playSteps, StepFailed } from "./steps.ts";
 
 /**
@@ -18,21 +19,36 @@ const PRIVATE = { env: { SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS: "true" } };
 
 let browser: Browser;
 let service: FakeService;
+let idp: FakeIdentityProvider;
 
 beforeAll(async () => {
   browser = await launchChromium();
   service = await startFakeService();
+  idp = await startFakeIdentityProvider();
 });
 
 afterAll(async () => {
   await browser.close();
   await service.close();
+  await idp.close();
 });
 
 beforeEach(() => {
   service.requests.length = 0;
   service.seeded.clear();
+  idp.requests.length = 0;
 });
+
+/** A sign-in that leaves for the identity provider and comes back signed in, as a CaTH sign-in goes through AAT IDAM. */
+function throughIdp(): RunSpec["sign_ins"] {
+  const actions = [
+    { goto: `/cft-login?idp=${encodeURIComponent(idp.url)}` },
+    { fill: "#password", value: "{{secret:password}}" },
+    { click: "#continue" },
+    { expect: "h1", text: "Your account" }
+  ];
+  return [{ name: "verified", reference: actions, target: actions }];
+}
 
 describe("playSteps", () => {
   it("should play HTTP steps in order, each able to use what an earlier one captured", async () => {
@@ -85,6 +101,22 @@ describe("playSteps", () => {
     expect(service.requests).toEqual([]);
   });
 
+  it("should not let a browser step follow a redirect to another service, even a sign-in service", async () => {
+    // Arrange
+    const step = { label: "Sign in by the back door", browser: [{ goto: `/cft-login?idp=${encodeURIComponent(idp.url)}` }] };
+    const spec = specFor(service.url, { sign_in_origins: [idp.url], set_up: { reference: [step], target: [] } });
+    const runtime = sideRuntime(spec, "reference", PRIVATE, 2_000);
+    const context = await browser.newContext();
+
+    // Act
+    const work = playSteps(context, spec.set_up.reference, runtime);
+
+    // Assert
+    await expect(work).rejects.toThrow(StepFailed);
+    await context.close();
+    expect(idp.requests).toEqual([]);
+  });
+
   it("should refuse a service on a private address unless private addresses are allowed", async () => {
     // Arrange
     const runtime = sideRuntime(specFor(service.url), "reference", { env: {} }, 2_000);
@@ -113,6 +145,32 @@ describe("signInAll and cookiesFor", () => {
     expect(cookiesFor(signIns, "verified").map((cookie) => `${cookie.name}=${cookie.value}`)).toEqual(["session=ok"]);
     expect(cookiesFor(signIns, undefined)).toEqual([]);
     expect(() => cookiesFor(signIns, "admin")).toThrow(/there is no sign-in called admin/);
+  });
+
+  it("should sign in through a sign-in service the spec names, on its way back to the side's service", async () => {
+    // Arrange
+    const spec = specFor(service.url, { sign_in_origins: [idp.url], sign_ins: throughIdp() });
+    const runtime = sideRuntime(spec, "reference", PRIVATE, 5_000);
+
+    // Act
+    const signIns = await signInAll(browser, spec, "reference", runtime);
+
+    // Assert
+    expect(cookiesFor(signIns, "verified").map((cookie) => `${cookie.name}=${cookie.value}`)).toEqual(["session=ok"]);
+    expect(idp.requests).toEqual(["GET /login", "POST /login"]);
+  });
+
+  it("should not let a sign-in follow a redirect to a service the spec does not name", async () => {
+    // Arrange
+    const spec = specFor(service.url, { sign_ins: throughIdp() });
+    const runtime = sideRuntime(spec, "reference", PRIVATE, 2_000);
+
+    // Act
+    const work = signInAll(browser, spec, "reference", runtime);
+
+    // Assert
+    await expect(work).rejects.toThrow(/^signing in as verified on the reference service failed: /);
+    expect(idp.requests).toEqual([]);
   });
 
   it("should fail when a sign-in cannot be played", async () => {

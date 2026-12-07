@@ -27,6 +27,7 @@ async function setUp() {
     targetUrl: "https://cath.aat.platform.hmcts.net",
     scope: "all",
     scopeValue: null,
+    signInOrigins: [],
     memberOids: [BOB.oid],
     retentionDays: 30
   });
@@ -155,10 +156,12 @@ describe("the pod's set-up route", () => {
         target_url: "https://cath.aat.platform.hmcts.net",
         scope: "all",
         scope_value: null,
+        sign_in_origins: [],
         archived: false
       },
       setup: null,
-      secret_names: ["password"]
+      secret_names: ["password"],
+      vault_secret_names: []
     });
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({ version: 1 });

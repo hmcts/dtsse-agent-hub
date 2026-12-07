@@ -98,6 +98,7 @@ async function get(cli: Cli, argv: string[]): Promise<number> {
           verification: answer.verification,
           version: answer.setup?.version ?? null,
           secret_names: answer.secret_names,
+          vault_secret_names: answer.vault_secret_names ?? [],
           setup: answer.setup?.content ?? null
         },
         null,

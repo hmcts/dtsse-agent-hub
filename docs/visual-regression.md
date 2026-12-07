@@ -22,6 +22,9 @@ need more, and until they have it a run stays queued:
   `visual-regression` by default), which holds each run's captures and report;
 - `AGENT_HUB_VIEWER_HOST`, which serves the reports.
 
+A verification that reads a test account from a Key Vault also needs `VISUAL_REGRESSION_VAULT_SECRETS` to offer it, and
+the vault to grant the hub's identity Get (below).
+
 ## Pages
 
 | Address | What it is |
@@ -39,6 +42,7 @@ need more, and until they have it a run stays queued:
 | Reference service | The https address of the service that is right, such as the one being replaced, which baselines are recorded from: `https://pip-frontend.test.platform.hmcts.net` to check CaTH against pip |
 | New service | The https address runs check, such as its AAT address or a pull request's preview. The owner can change either address |
 | Scope | What a run checks unless asked otherwise: everything, or one ticket, list type, page or journey. Each value must have the shape ui-baseline's command line takes (`cli-input.ts`): a ticket is the cath-service GitHub issue number |
+| Sign-in services | Up to 5 https origins a sign-in may pass through on its way back to either service, such as `https://idam-web-public.aat.platform.hmcts.net`, which CaTH AAT and pip test both send people to from `/cft-login` |
 | Retention | 1–365 days a run's report is kept, 30 by default as ui-baseline's hosted runs are |
 
 ## Set-up and runs
@@ -62,6 +66,45 @@ A run ends in one of these statuses, which the Runs tab explains to the team (`R
 
 Keeping `differs` apart from `failed` matters because they call for different things: differences are for the team
 to judge in the report, and a failure is a run to fix and start again.
+
+Each side's runner reaches that side's service and nothing else, but for its sign-ins, which may also reach the
+verification's sign-in services. The runner holds every request a sign-in's browser makes to those, redirects and form
+posts included (`confine` and `openPage` from the scenario runner), and holds set-up and clean-up browser steps to the
+service alone. Page and journey captures run in the engine's own browser contexts, which check only the addresses the
+runner gives them.
+
+## Secrets from a Key Vault
+
+A secret either holds a value the owner pastes, sealed as feedback's scenario secrets are, or names a Key Vault secret
+the hub reads when a run starts, such as a team's AAT test account. The second kind keeps no value at all: the
+verification stores `{vault, secret}` in `vault_secrets`, and the hub reads it with its own identity when it builds the
+run's spec (`src/visual-regression/vault-reader.ts`), its workload identity in a pod and the developer's `az login`
+locally. Both kinds are `{{secret:<name>}}` in the set-up, and share one set of names.
+
+The hub runs set-ups any owner writes, and an owner can point a verification at any address, so which vault secrets it
+reads is hub configuration, `VISUAL_REGRESSION_VAULT_SECRETS`: a JSON list of vaults, each with the secrets it offers and
+the hosts a run using one may reach.
+
+```json
+[
+  {
+    "vault": "cath-bootstrap-aat",
+    "secrets": ["cft-valid-test-account", "cft-valid-test-account-password"],
+    "hosts": ["cath.aat.platform.hmcts.net", "pip-frontend.test.platform.hmcts.net", "idam-web-public.aat.platform.hmcts.net", "hmcts-access.aat.platform.hmcts.net"]
+  }
+]
+```
+
+A verification may use a vault secret only when it is one the hub offers, both services and every sign-in service are
+among that vault's hosts, and nothing but a sign-in uses it, since sign-ins are the browser contexts the runner holds to
+their hosts and they capture nothing for the report (`vaultSecretProblems` in `src/visual-regression/vault-secrets.ts`).
+It is checked when a run is started, which is refused with every reason, and again when the run's spec is built, before
+anything is read, since the configuration or the verification may have changed meanwhile.
+
+The vault grants the hub's identity Get on its own terms, as it does the CFT Jenkins identity and a team's GitHub
+Actions app: an `azurerm_key_vault_access_policy` for `dtsse-agent-hub-aat-mi` (object id
+`7295773f-900f-4309-bb10-9319a18cc426`) in the team's Terraform. A vault that has not granted it is reported as `could not
+read <vault>/<secret>: the hub may not read it`.
 
 A run's report is the engine's HTML, with inline scripts, so it is served on the viewer's host rather than the hub's, and
 read again against the run's team on every request.

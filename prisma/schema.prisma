@@ -1643,6 +1643,10 @@ model VisualRegressionVerification {
   baselineRunId String?   @map("baseline_run_id") @db.Uuid
   /// The set-up's named secrets, sealed; see src/feedback/scenario-secrets.ts.
   secrets       String?
+  /// The identity providers a sign-in may pass through, as https origins; at most 5.
+  signInOrigins String[]  @default([]) @map("sign_in_origins")
+  /// Secrets read from a Key Vault when a run starts: {name: {vault, secret}}. See src/visual-regression/vault-secrets.ts.
+  vaultSecrets  Json      @default("{}") @map("vault_secrets")
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)

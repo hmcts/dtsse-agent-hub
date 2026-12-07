@@ -19,7 +19,7 @@ import {
   verificationSettingsBody,
   verificationSetupBody
 } from "@/visual-regression/schemas";
-import { clearSecret, currentSetup, type SetupView, saveSetup, secretNames, setSecret } from "@/visual-regression/setup-store";
+import { clearSecret, currentSetup, type SecretView, type SetupView, saveSetup, secretList, setSecret, setVaultSecret } from "@/visual-regression/setup-store";
 import {
   archiveVerification,
   createVerification,
@@ -31,6 +31,7 @@ import {
   type VerificationPerson,
   type VerificationView
 } from "@/visual-regression/store";
+import { vaultSecretBody } from "@/visual-regression/vault-secrets";
 import { type ActionResult, runAction, text } from "@/web/action";
 
 /**
@@ -126,10 +127,10 @@ export async function draftVisualRegressionSetup(input: { verificationId: unknow
     const verificationId = text(input.verificationId);
     const { notes } = parseLines(draftSetupBody, { notes: input.notes ?? "" });
     await ownedVerification(prisma, viewer.oid, verificationId);
-    const [verification, setup, names] = await Promise.all([
+    const [verification, setup, secrets] = await Promise.all([
       podVerification(prisma, verificationId),
       currentSetup(prisma, viewer.oid, verificationId),
-      secretNames(prisma, viewer.oid, verificationId, requiredSessionSecret())
+      secretList(prisma, viewer.oid, verificationId, requiredSessionSecret())
     ]);
     const request = draftRequest({
       verification: {
@@ -138,10 +139,12 @@ export async function draftVisualRegressionSetup(input: { verificationId: unknow
         referenceUrl: verification.reference_url,
         targetUrl: verification.target_url,
         scope: verification.scope,
-        scopeValue: verification.scope_value
+        scopeValue: verification.scope_value,
+        signInOrigins: verification.sign_in_origins
       },
       setupVersion: setup?.version ?? null,
-      secretNames: names,
+      secretNames: secrets.map((secret) => secret.name),
+      vaultSecretNames: secrets.filter((secret) => secret.source !== null).map((secret) => secret.name),
       notes,
       now: new Date()
     });
@@ -159,23 +162,43 @@ export async function draftVisualRegressionSetup(input: { verificationId: unknow
 }
 
 /** Stores a named secret the set-up reads as `{{secret:<name>}}`; its value is never shown again. */
-export async function setVisualRegressionSecret(input: { verificationId: unknown; name: unknown; value: unknown }): Promise<ActionResult<{ names: string[] }>> {
-  return await runAction<{ names: string[] }>("set visual regression secret", async () => {
+export async function setVisualRegressionSecret(input: {
+  verificationId: unknown;
+  name: unknown;
+  value: unknown;
+}): Promise<ActionResult<{ secrets: SecretView[] }>> {
+  return await runAction<{ secrets: SecretView[] }>("set visual regression secret", async () => {
     const viewer = await requireViewer();
     const secret = parseLines(verificationSecretBody, { name: input.name, value: input.value });
-    const names = await setSecret(prisma, viewer.oid, text(input.verificationId), secret, requiredSessionSecret());
+    const secrets = await setSecret(prisma, viewer.oid, text(input.verificationId), secret, requiredSessionSecret());
     revalidatePath("/assistant", "layout");
-    return { ok: true, names };
+    return { ok: true, secrets };
   });
 }
 
-export async function clearVisualRegressionSecret(input: { verificationId: unknown; name: unknown }): Promise<ActionResult<{ names: string[] }>> {
-  return await runAction<{ names: string[] }>("clear visual regression secret", async () => {
+/** Makes a named secret read one of the Key Vault secrets the hub offers, which it reads when a run starts. */
+export async function setVisualRegressionVaultSecret(input: {
+  verificationId: unknown;
+  name: unknown;
+  vault: unknown;
+  secret: unknown;
+}): Promise<ActionResult<{ secrets: SecretView[] }>> {
+  return await runAction<{ secrets: SecretView[] }>("set visual regression vault secret", async () => {
+    const viewer = await requireViewer();
+    const secret = parseLines(vaultSecretBody, { name: input.name, vault: input.vault, secret: input.secret });
+    const secrets = await setVaultSecret(prisma, viewer.oid, text(input.verificationId), secret, requiredSessionSecret());
+    revalidatePath("/assistant", "layout");
+    return { ok: true, secrets };
+  });
+}
+
+export async function clearVisualRegressionSecret(input: { verificationId: unknown; name: unknown }): Promise<ActionResult<{ secrets: SecretView[] }>> {
+  return await runAction<{ secrets: SecretView[] }>("clear visual regression secret", async () => {
     const viewer = await requireViewer();
     const { name } = parseLines(scenarioSecretNameBody, { name: input.name });
-    const names = await clearSecret(prisma, viewer.oid, text(input.verificationId), name, requiredSessionSecret());
+    const secrets = await clearSecret(prisma, viewer.oid, text(input.verificationId), name, requiredSessionSecret());
     revalidatePath("/assistant", "layout");
-    return { ok: true, names };
+    return { ok: true, secrets };
   });
 }
 

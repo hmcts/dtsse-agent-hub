@@ -21,8 +21,18 @@ import {
   startRun
 } from "../../src/visual-regression/run-store.ts";
 import { verificationSetup } from "../../src/visual-regression/setup.ts";
-import { clearSecret, currentSetup, runSecrets, saveSetup, secretNames, setSecret, setupVersion } from "../../src/visual-regression/setup-store.ts";
-import { archiveVerification, createVerification } from "../../src/visual-regression/store.ts";
+import {
+  clearSecret,
+  currentSetup,
+  runSecrets,
+  saveSetup,
+  secretList,
+  secretNames,
+  setSecret,
+  setupVersion,
+  setVaultSecret
+} from "../../src/visual-regression/setup-store.ts";
+import { archiveVerification, createVerification, updateVerificationSettings } from "../../src/visual-regression/store.ts";
 import { sweepVisualRegression } from "../../src/visual-regression/sweep.ts";
 import { connect, insertUser, person, prisma, resetDatabase } from "./database.ts";
 import { orchestrator } from "./virtual-agent-suite.ts";
@@ -43,6 +53,29 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const T0 = new Date("2026-12-03T09:00:00Z");
 
 const SETUP = verificationSetup.parse({ pages: [{ id: "home", reference: "/", target: "/" }] });
+const IDAM = "https://idam-web-public.aat.platform.hmcts.net";
+const CFT_PASSWORD = { vault: "cath-bootstrap-aat", secret: "cft-valid-test-account-password" };
+/** The hub's configuration for the AAT test accounts, as `VISUAL_REGRESSION_VAULT_SECRETS` holds it. */
+const VAULTS = {
+  VISUAL_REGRESSION_VAULT_SECRETS: JSON.stringify([
+    {
+      vault: "cath-bootstrap-aat",
+      secrets: ["cft-valid-test-account", "cft-valid-test-account-password"],
+      hosts: ["cath.aat.platform.hmcts.net", "pip-frontend.test.platform.hmcts.net", "idam-web-public.aat.platform.hmcts.net"]
+    }
+  ])
+};
+/** A set-up whose one sign-in goes through AAT IDAM with a vault secret, as CaTH's and pip's do. */
+const SIGNED_IN = verificationSetup.parse({
+  sign_ins: [
+    {
+      name: "verified",
+      reference: [{ goto: "/cft-login" }, { fill: "#password", value: "{{secret:cft_password}}" }],
+      target: [{ goto: "/cft-login" }, { fill: "#password", value: "{{secret:cft_password}}" }]
+    }
+  ],
+  pages: [{ id: "home", reference: "/", target: "/", view_as: "verified" }]
+});
 
 let verificationId = "";
 
@@ -57,6 +90,7 @@ beforeEach(async () => {
     targetUrl: CATH,
     scope: "all",
     scopeValue: null,
+    signInOrigins: [],
     memberOids: [BOB.oid],
     retentionDays: 30
   });
@@ -154,7 +188,7 @@ describe("visual regression secrets", () => {
 
     // Act
     const names = await secretNames(prisma, BOB.oid, verificationId, SECRET);
-    const values = await runSecrets(prisma, verificationId, SECRET);
+    const { values } = await runSecrets(prisma, verificationId, SECRET);
 
     // Assert
     expect(names).toEqual(["cath_password", "pip_password"]);
@@ -182,6 +216,125 @@ describe("visual regression secrets", () => {
 
     // Assert
     expect(status).toBe(403);
+  });
+
+  it("should keep a vault secret as a reference the team can see, in place of a value pasted under the same name", async () => {
+    // Arrange
+    await setSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", value: "pasted" }, SECRET);
+    await setSecret(prisma, ALICE.oid, verificationId, { name: "token", value: "t" }, SECRET);
+
+    // Act
+    const saved = await setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, VAULTS);
+    const seen = await secretList(prisma, BOB.oid, verificationId, SECRET);
+    const forRun = await runSecrets(prisma, verificationId, SECRET);
+
+    // Assert
+    expect(saved).toEqual(seen);
+    expect(seen).toEqual([
+      { name: "cft_password", source: CFT_PASSWORD },
+      { name: "token", source: null }
+    ]);
+    expect(forRun.values).toEqual({ token: "t" });
+    expect(forRun.vault).toEqual({ cft_password: CFT_PASSWORD });
+  });
+
+  it("should replace a vault secret with a value pasted under its name, and clear either kind", async () => {
+    // Arrange
+    await setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, VAULTS);
+
+    // Act
+    const pasted = await setSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", value: "hunter2" }, SECRET);
+    await setVaultSecret(
+      prisma,
+      ALICE.oid,
+      verificationId,
+      { name: "cft_user", vault: "cath-bootstrap-aat", secret: "cft-valid-test-account" },
+      SECRET,
+      VAULTS
+    );
+    const cleared = await clearSecret(prisma, ALICE.oid, verificationId, "cft_user", SECRET);
+
+    // Assert
+    expect(pasted).toEqual([{ name: "cft_password", source: null }]);
+    expect(cleared).toEqual([{ name: "cft_password", source: null }]);
+    expect((await runSecrets(prisma, verificationId, SECRET)).vault).toEqual({});
+  });
+
+  it("should refuse a vault secret the hub does not offer, and any while its configuration cannot be read", async () => {
+    // Act
+    const unoffered = await refusal(
+      setVaultSecret(prisma, ALICE.oid, verificationId, { name: "sso", vault: "cath-bootstrap-aat", secret: "sso-client-secret" }, SECRET, VAULTS)
+    );
+    const unreadable = await refusal(
+      setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, { VISUAL_REGRESSION_VAULT_SECRETS: "[" })
+    );
+
+    // Assert
+    expect([unoffered, unreadable]).toEqual([400, 503]);
+    expect(await secretNames(prisma, ALICE.oid, verificationId, SECRET)).toEqual([]);
+  });
+});
+
+describe("visual regression runs that read vault secrets", () => {
+  beforeEach(async () => {
+    await saveSetup(prisma, ALICE.oid, verificationId, SIGNED_IN, T0);
+    await setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, VAULTS);
+  });
+
+  async function withSignInServices(origins: string[], targetUrl = CATH): Promise<void> {
+    await updateVerificationSettings(prisma, ALICE.oid, verificationId, {
+      name: "CaTH release 4",
+      referenceUrl: PIP,
+      targetUrl,
+      scope: "all",
+      scopeValue: null,
+      signInOrigins: origins,
+      retentionDays: 30
+    });
+  }
+
+  it("should start a run whose services and sign-in services are all hosts the vault allows, and read the secret into its spec", async () => {
+    // Arrange
+    await withSignInServices([IDAM]);
+    const read = vi.fn(async () => "hunter2");
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0, VAULTS);
+    await claimRuns(prisma, 10, T0);
+
+    // Act
+    const spec = await runSpec(prisma, run.id, SECRET, { read, environment: VAULTS });
+
+    // Assert
+    expect(read).toHaveBeenCalledWith(CFT_PASSWORD);
+    expect(spec.secrets).toEqual({ cft_password: "hunter2" });
+    expect(spec.sign_in_origins).toEqual([IDAM]);
+  });
+
+  it("should refuse to start a run that would send a vault secret to a host its vault does not allow, saying which", async () => {
+    // Arrange
+    await withSignInServices([IDAM, "https://login.example.com"]);
+
+    // Act
+    const work = startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0, VAULTS);
+
+    // Assert
+    await expect(work).rejects.toThrow(
+      new HttpError(409, "the secret cft_password reads cath-bootstrap-aat, whose secrets may not be sent to login.example.com")
+    );
+  });
+
+  it("should refuse a run's spec, and read nothing, once its vault secret is no longer allowed", async () => {
+    // Arrange
+    await withSignInServices([IDAM]);
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0, VAULTS);
+    await claimRuns(prisma, 10, T0);
+    const read = vi.fn(async () => "hunter2");
+
+    // Act
+    const status = await refusal(runSpec(prisma, run.id, SECRET, { read, environment: {} }));
+
+    // Assert
+    expect(status).toBe(409);
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

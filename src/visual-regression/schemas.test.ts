@@ -6,7 +6,7 @@ import { createVerificationBody, startRunBody, verificationMembersBody, verifica
 const PIP = "https://pip-frontend.test.platform.hmcts.net";
 const CATH = "https://cath.aat.platform.hmcts.net";
 const SERVICES = { reference_url: PIP, target_url: CATH };
-const SETTINGS = { name: "Release 4", ...SERVICES, scope: "all", scope_value: null, retention_days: 30 };
+const SETTINGS = { name: "Release 4", ...SERVICES, scope: "all", scope_value: null, sign_in_origins: [], retention_days: 30 };
 
 describe("createVerificationBody", () => {
   it("should default to everything, no team and the default retention", () => {
@@ -16,6 +16,7 @@ describe("createVerificationBody", () => {
       targetUrl: CATH,
       scope: "all",
       scopeValue: null,
+      signInOrigins: [],
       memberOids: [],
       retentionDays: DEFAULT_RETENTION_DAYS
     });
@@ -29,6 +30,7 @@ describe("createVerificationBody", () => {
         target_url: " https://cath-pr-812.preview.platform.hmcts.net ",
         scope: "list-type",
         scope_value: " CIVIL_DAILY_CAUSE_LIST ",
+        sign_in_origins: [` https://idam-web-public.aat.platform.hmcts.net/ `, "https://IDAM-web-public.aat.platform.hmcts.net"],
         member_oids: ["oid-b"],
         retention_days: 7
       })
@@ -38,6 +40,7 @@ describe("createVerificationBody", () => {
       targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
       scope: "list-type",
       scopeValue: "CIVIL_DAILY_CAUSE_LIST",
+      signInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"],
       memberOids: ["oid-b"],
       retentionDays: 7
     });
@@ -94,8 +97,18 @@ describe("verificationSettingsBody", () => {
       targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
       scope: "journey",
       scopeValue: "subscription-basket",
+      signInOrigins: [],
       retentionDays: 30
     });
+  });
+
+  it.each([
+    ["an http address", ["http://idam.example.com"]],
+    ["an address with a path", ["https://idam-web-public.aat.platform.hmcts.net/login"]],
+    ["an address with a query", ["https://idam-web-public.aat.platform.hmcts.net/?x=1"]],
+    ["more than five", ["a", "b", "c", "d", "e", "f"].map((host) => `https://${host}.example.com`)]
+  ])("should refuse sign-in services when one is %s", (_case, origins) => {
+    expect(() => parse(verificationSettingsBody, { ...SETTINGS, sign_in_origins: origins })).toThrow(/^sign_in_origins/);
   });
 
   it("should refuse settings with a part missing", () => {

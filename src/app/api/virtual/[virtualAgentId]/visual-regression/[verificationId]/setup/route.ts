@@ -6,25 +6,26 @@ import { issueLines } from "@/feedback/schemas";
 import { prisma } from "@/store/prisma";
 import { podSetupOwner, podVerification } from "@/visual-regression/drafting-store";
 import { verificationSetupBody } from "@/visual-regression/schemas";
-import { currentSetup, saveSetup, secretNames } from "@/visual-regression/setup-store";
+import { currentSetup, saveSetup, secretList } from "@/visual-regression/setup-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Params = { virtualAgentId: string; verificationId: string };
 
-/** The verification, its current set-up and its secrets' names, for the pod drafting its set-up. */
+/** The verification, its current set-up and its secrets' names, those read from a Key Vault named again, for the pod drafting its set-up. */
 export const GET = virtualRoute<Params>(async ({ virtualAgent, request, params }) => {
   const ownerOid = await podSetupOwner(prisma, virtualAgent, params.verificationId, podConversationId(request));
-  const [verification, setup, names] = await Promise.all([
+  const [verification, setup, secrets] = await Promise.all([
     podVerification(prisma, params.verificationId),
     currentSetup(prisma, ownerOid, params.verificationId),
-    secretNames(prisma, ownerOid, params.verificationId, requiredSessionSecret())
+    secretList(prisma, ownerOid, params.verificationId, requiredSessionSecret())
   ]);
   return json({
     verification,
     setup: setup === null ? null : { version: setup.version, saved_at: setup.savedAt, content: setup.setup },
-    secret_names: names
+    secret_names: secrets.map((secret) => secret.name),
+    vault_secret_names: secrets.filter((secret) => secret.source !== null).map((secret) => secret.name)
   });
 });
 

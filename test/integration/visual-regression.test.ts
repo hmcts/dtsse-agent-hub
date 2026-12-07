@@ -46,6 +46,7 @@ function input(overrides: Partial<CreateVerificationInput> = {}): CreateVerifica
     targetUrl: CATH,
     scope: "all",
     scopeValue: null,
+    signInOrigins: [],
     memberOids: [BOB.oid],
     retentionDays: 30,
     ...overrides
@@ -102,6 +103,7 @@ describe("visual regression verifications", () => {
       targetUrl: CATH,
       scope: "all",
       scopeValue: null,
+      signInOrigins: [],
       retentionDays: 30,
       archivedAt: null,
       owner: { oid: ALICE.oid },
@@ -153,7 +155,7 @@ describe("visual regression verifications", () => {
   it("should let only the owner change the settings, the team or archive it", async () => {
     // Arrange
     const made = await createVerification(prisma, ALICE.oid, input());
-    const settings = { name: "Renamed", referenceUrl: PIP, targetUrl: CATH, scope: "all" as const, scopeValue: null, retentionDays: 30 };
+    const settings = { name: "Renamed", referenceUrl: PIP, targetUrl: CATH, scope: "all" as const, scopeValue: null, signInOrigins: [], retentionDays: 30 };
 
     // Act and assert
     expect(await refusal(updateVerificationSettings(prisma, BOB.oid, made.id, settings))).toBe(403);
@@ -175,6 +177,7 @@ describe("visual regression verifications", () => {
         targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
         scope: "ticket",
         scopeValue: "812",
+        signInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"],
         retentionDays: 7
       });
     });
@@ -185,6 +188,7 @@ describe("visual regression verifications", () => {
       targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
       scope: "ticket",
       scopeValue: "812",
+      signInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"],
       retentionDays: 7
     });
     expect(heard).toEqual([made.id]);

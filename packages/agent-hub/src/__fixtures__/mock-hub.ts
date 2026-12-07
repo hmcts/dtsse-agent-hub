@@ -33,6 +33,8 @@ export type MockVerification = {
   verification: Record<string, unknown>;
   setup: { version: number; saved_at: string; content: unknown } | null;
   secret_names: string[];
+  /** Left out by a hub that predates Key Vault secrets. */
+  vault_secret_names?: string[];
 };
 
 export type MockFeedbackProject = {
@@ -711,7 +713,12 @@ export function createMockHub({
       return send(res, 403, { error: "this conversation was not started to draft that verification's set-up" });
     }
     if (method === "GET") {
-      return send(res, 200, { verification: entry.verification, setup: entry.setup, secret_names: entry.secret_names });
+      return send(res, 200, {
+        verification: entry.verification,
+        setup: entry.setup,
+        secret_names: entry.secret_names,
+        ...(entry.vault_secret_names === undefined ? {} : { vault_secret_names: entry.vault_secret_names })
+      });
     }
     if (method === "PUT") {
       if (entry.verification.archived === true) {

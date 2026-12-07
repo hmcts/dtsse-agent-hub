@@ -2,18 +2,36 @@
 
 import { useId } from "react";
 import { FIELD } from "@/components/feedback/dev/look";
-import { MAX_RETENTION_DAYS, MAX_SCOPE_VALUE, MAX_SERVICE_URL, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
-import { isServiceUrl, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
+import {
+  MAX_RETENTION_DAYS,
+  MAX_SCOPE_VALUE,
+  MAX_SERVICE_URL,
+  MAX_SIGN_IN_ORIGINS,
+  MAX_VERIFICATION_NAME,
+  MIN_RETENTION_DAYS
+} from "@/visual-regression/limits";
+import { isServiceUrl, isSignInOrigin, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
 
-/** The two services a verification compares and how much of them, as the wizard and the settings tab both ask. */
+/**
+ * The two services a verification compares, how much of them, and the identity providers its sign-ins pass through,
+ * as the wizard and the settings tab both ask. The sign-in services are one address to a line.
+ */
 export interface CheckDraft {
   referenceUrl: string;
   targetUrl: string;
   scope: Scope;
   scopeValue: string;
+  signInOrigins: string;
 }
 
-export const EMPTY_CHECK: CheckDraft = { referenceUrl: "", targetUrl: "", scope: "all", scopeValue: "" };
+export const EMPTY_CHECK: CheckDraft = { referenceUrl: "", targetUrl: "", scope: "all", scopeValue: "", signInOrigins: "" };
+
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
 
 function addressProblem(value: string, which: string): string | null {
   const url = value.trim();
@@ -27,6 +45,14 @@ export function checkProblem(draft: CheckDraft): string | null {
   const address = addressProblem(draft.referenceUrl, "reference service") ?? addressProblem(draft.targetUrl, "new service");
   if (address !== null) {
     return address;
+  }
+  const origins = lines(draft.signInOrigins);
+  if (origins.length > MAX_SIGN_IN_ORIGINS) {
+    return `Give at most ${MAX_SIGN_IN_ORIGINS} sign-in services`;
+  }
+  const wrong = origins.find((origin) => origin.length > MAX_SERVICE_URL || !isSignInOrigin(origin));
+  if (wrong !== undefined) {
+    return `Enter each sign-in service as an address starting https:// with no path, not ${wrong}`;
   }
   if (draft.scope === "all") {
     return null;
@@ -42,12 +68,19 @@ export function checkProblem(draft: CheckDraft): string | null {
 }
 
 /** The draft as the actions take it. */
-export function checkInput(draft: CheckDraft): { reference_url: string; target_url: string; scope: Scope; scope_value: string | null } {
+export function checkInput(draft: CheckDraft): {
+  reference_url: string;
+  target_url: string;
+  scope: Scope;
+  scope_value: string | null;
+  sign_in_origins: string[];
+} {
   return {
     reference_url: draft.referenceUrl.trim(),
     target_url: draft.targetUrl.trim(),
     scope: draft.scope,
-    scope_value: draft.scope === "all" ? null : draft.scopeValue.trim()
+    scope_value: draft.scope === "all" ? null : draft.scopeValue.trim(),
+    sign_in_origins: lines(draft.signInOrigins)
   };
 }
 
@@ -133,6 +166,23 @@ export function CheckFields({ draft, onChange, disabled = false }: Readonly<{ dr
           />
         </div>
       )}
+      <div className="flex flex-col gap-1 text-[13px]">
+        <label htmlFor={`${ids}-sign-ins`}>Sign-in services (optional)</label>
+        <p id={`${ids}-sign-ins-hint`} className="text-pretty text-xs text-asst-faint">
+          Identity providers a sign-in passes through on its way back to either service, such as https://idam-web-public.aat.platform.hmcts.net. One to a line,
+          at most {MAX_SIGN_IN_ORIGINS}. Only sign-ins may reach them.
+        </p>
+        <textarea
+          id={`${ids}-sign-ins`}
+          value={draft.signInOrigins}
+          rows={3}
+          spellCheck={false}
+          disabled={disabled}
+          aria-describedby={`${ids}-sign-ins-hint`}
+          onChange={(event) => onChange({ ...draft, signInOrigins: event.target.value })}
+          className={`${FIELD} max-w-md font-mono text-[12px]`}
+        />
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
   saveVisualRegressionSetup,
   setVisualRegressionMembers,
   setVisualRegressionSecret,
+  setVisualRegressionVaultSecret,
   startVisualRegressionRun,
   updateVisualRegressionSettings
 } from "@/app/_actions/visual-regression";
@@ -24,6 +25,7 @@ export const VERIFICATION_ACTIONS: VerificationActions = {
   saveSetup: saveVisualRegressionSetup,
   draftSetup: draftVisualRegressionSetup,
   setSecret: setVisualRegressionSecret,
+  setVaultSecret: setVisualRegressionVaultSecret,
   clearSecret: clearVisualRegressionSecret,
   startRun: startVisualRegressionRun,
   cancelRun: cancelVisualRegressionRun

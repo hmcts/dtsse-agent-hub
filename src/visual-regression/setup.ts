@@ -115,7 +115,8 @@ function duplicates(values: readonly string[]): Set<string> {
   return repeated;
 }
 
-function* stringsIn(value: unknown, path: (string | number)[]): Generator<[(string | number)[], string]> {
+/** Every string inside `value`, whatever the nesting, with its path. */
+export function* stringsIn(value: unknown, path: (string | number)[]): Generator<[(string | number)[], string]> {
   if (typeof value === "string") {
     yield [path, value];
   } else if (Array.isArray(value)) {

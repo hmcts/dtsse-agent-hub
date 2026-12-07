@@ -27,6 +27,7 @@ export const runSpecSchema = z.strictObject({
   scope_value: z.string().nullable(),
   setup_version: z.number().int(),
   vars: z.record(z.string(), z.string()),
+  sign_in_origins: z.array(z.string()).default([]),
   sign_ins: z.array(z.strictObject({ name: z.string().min(1), description: z.string().optional(), ...sided(z.array(browserActionSchema)).shape })),
   set_up: sided(steps),
   clean_up: sided(steps),

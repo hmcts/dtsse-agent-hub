@@ -4,14 +4,16 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { DANGER, FIELD, PRIMARY, plural, SECONDARY, when } from "@/components/feedback/dev/look";
 import { call, SaveMessage } from "@/components/feedback/dev/parts";
-import type { SetupView } from "@/visual-regression/setup-store";
+import type { SecretView, SetupView } from "@/visual-regression/setup-store";
+import type { VaultChoice } from "@/visual-regression/vault-secrets";
 import type { ActionResult } from "@/web/action";
 import { STARTER_SETUP } from "./look";
 
 export interface SetupActions {
   saveSetup: (input: { verificationId: unknown; setup: unknown }) => Promise<ActionResult<{ setup: SetupView }>>;
-  setSecret: (input: { verificationId: unknown; name: unknown; value: unknown }) => Promise<ActionResult<{ names: string[] }>>;
-  clearSecret: (input: { verificationId: unknown; name: unknown }) => Promise<ActionResult<{ names: string[] }>>;
+  setSecret: (input: { verificationId: unknown; name: unknown; value: unknown }) => Promise<ActionResult<{ secrets: SecretView[] }>>;
+  setVaultSecret: (input: { verificationId: unknown; name: unknown; vault: unknown; secret: unknown }) => Promise<ActionResult<{ secrets: SecretView[] }>>;
+  clearSecret: (input: { verificationId: unknown; name: unknown }) => Promise<ActionResult<{ secrets: SecretView[] }>>;
   draftSetup: (input: { verificationId: unknown; notes: unknown }) => Promise<ActionResult<{ id: string }>>;
 }
 
@@ -30,10 +32,11 @@ function counts(setup: SetupView["setup"]): string {
 export function SetupTab({
   verificationId,
   setup,
-  secretNames,
+  secrets,
+  vault,
   owner,
   actions
-}: Readonly<{ verificationId: string; setup: SetupView | null; secretNames: string[]; owner: boolean; actions: SetupActions }>) {
+}: Readonly<{ verificationId: string; setup: SetupView | null; secrets: SecretView[]; vault: VaultChoice; owner: boolean; actions: SetupActions }>) {
   return (
     <div className="flex flex-col gap-8">
       <section aria-labelledby="setup-heading" className="flex flex-col gap-3">
@@ -59,7 +62,7 @@ export function SetupTab({
           </pre>
         )}
       </section>
-      <Secrets verificationId={verificationId} names={secretNames} owner={owner} actions={actions} />
+      <Secrets verificationId={verificationId} secrets={secrets} vault={vault} owner={owner} actions={actions} />
     </div>
   );
 }
@@ -195,32 +198,62 @@ function SetupEditor({ verificationId, setup, actions }: Readonly<{ verification
   );
 }
 
-function Secrets({ verificationId, names, owner, actions }: Readonly<{ verificationId: string; names: string[]; owner: boolean; actions: SetupActions }>) {
+function sourceText(source: SecretView["source"]): string | null {
+  return source === null ? null : `from Key Vault ${source.vault}/${source.secret}`;
+}
+
+type Kind = "value" | "vault";
+
+/**
+ * The secrets the set-up names as `{{secret:<name>}}`. Each holds a value the owner enters, which is never shown again,
+ * or reads one of the Key Vault secrets the hub offers, such as a team's AAT test account, when a run starts: only a
+ * sign-in may use one of those, on the hosts the hub allows it.
+ */
+function Secrets({
+  verificationId,
+  secrets,
+  vault,
+  owner,
+  actions
+}: Readonly<{ verificationId: string; secrets: SecretView[]; vault: VaultChoice; owner: boolean; actions: SetupActions }>) {
   const router = useRouter();
   const id = useId();
+  const offered = vault.ok ? vault.offered : [];
+  const [kind, setKind] = useState<Kind>("value");
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const [chosen, setChosen] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   // The action's answer until the refreshed page's arrives, which is a new array.
-  const [answered, setAnswered] = useState<{ names: string[]; over: string[] } | null>(null);
-  const shown = answered !== null && answered.over === names ? answered.names : names;
+  const [answered, setAnswered] = useState<{ secrets: SecretView[]; over: SecretView[] } | null>(null);
+  const shown = answered !== null && answered.over === secrets ? answered.secrets : secrets;
 
-  async function done(result: ActionResult<{ names: string[] }>, text: string): Promise<void> {
+  async function done(result: ActionResult<{ secrets: SecretView[] }>, text: string): Promise<void> {
     setBusy(false);
     setMessage(result.ok ? { ok: true, text } : { ok: false, text: result.error });
     if (result.ok) {
-      setAnswered({ names: result.names, over: names });
+      setAnswered({ secrets: result.secrets, over: secrets });
       router.refresh();
     }
   }
 
   async function add(): Promise<void> {
     setBusy(true);
-    const result = await call(() => actions.setSecret({ verificationId, name: name.trim(), value }));
+    const ref = offered[Number(chosen)];
+    if (kind === "vault" && ref === undefined) {
+      setBusy(false);
+      setMessage({ ok: false, text: "Choose the Key Vault secret it reads." });
+      return;
+    }
+    const result =
+      kind === "vault" && ref !== undefined
+        ? await call(() => actions.setVaultSecret({ verificationId, name: name.trim(), vault: ref.vault, secret: ref.secret }))
+        : await call(() => actions.setSecret({ verificationId, name: name.trim(), value }));
     if (result.ok) {
       setName("");
       setValue("");
+      setChosen("");
     }
     await done(result, `Secret ${name.trim()} saved.`);
   }
@@ -235,17 +268,20 @@ function Secrets({ verificationId, names, owner, actions }: Readonly<{ verificat
       ) : (
         <ul className="flex flex-col gap-1 text-[13px]">
           {shown.map((secret) => (
-            <li key={secret} className="flex items-center gap-3">
-              <code>{secret}</code>
+            <li key={secret.name} className="flex flex-wrap items-center gap-3">
+              <code>{secret.name}</code>
+              {secret.source === null ? null : <span className="text-asst-muted">{sourceText(secret.source)}</span>}
               {owner ? (
                 <button
                   type="button"
                   className={DANGER}
                   disabled={busy}
-                  aria-label={`Remove ${secret}`}
+                  aria-label={`Remove ${secret.name}`}
                   onClick={() => {
                     setBusy(true);
-                    void call(() => actions.clearSecret({ verificationId, name: secret })).then((result) => done(result, `Secret ${secret} removed.`));
+                    void call(() => actions.clearSecret({ verificationId, name: secret.name })).then((result) =>
+                      done(result, `Secret ${secret.name} removed.`)
+                    );
                   }}
                 >
                   Remove
@@ -269,17 +305,53 @@ function Secrets({ verificationId, names, owner, actions }: Readonly<{ verificat
             <label htmlFor={`${id}-name`}>Name</label>
             <input id={`${id}-name`} value={name} autoComplete="off" onChange={(event) => setName(event.target.value)} className={FIELD} />
           </div>
-          <div className="flex flex-col gap-1 text-[13px]">
-            <label htmlFor={`${id}-value`}>Value</label>
-            <input
-              id={`${id}-value`}
-              type="password"
-              value={value}
-              autoComplete="new-password"
-              onChange={(event) => setValue(event.target.value)}
-              className={FIELD}
-            />
-          </div>
+          {offered.length > 0 ? (
+            <fieldset className="flex flex-col gap-1 text-[13px]">
+              <legend className="mb-1">Where its value comes from</legend>
+              <div className="flex items-center gap-2">
+                <input id={`${id}-kind-value`} type="radio" name={`${id}-kind`} checked={kind === "value"} onChange={() => setKind("value")} />
+                <label htmlFor={`${id}-kind-value`}>A value you enter</label>
+              </div>
+              <div className="flex items-center gap-2">
+                <input id={`${id}-kind-vault`} type="radio" name={`${id}-kind`} checked={kind === "vault"} onChange={() => setKind("vault")} />
+                <label htmlFor={`${id}-kind-vault`}>A Key Vault secret this hub reads when a run starts</label>
+              </div>
+            </fieldset>
+          ) : null}
+          {kind === "vault" && offered.length > 0 ? (
+            <div className="flex flex-col gap-1 text-[13px]">
+              <label htmlFor={`${id}-vault`}>Key Vault secret</label>
+              <p id={`${id}-vault-hint`} className="text-xs text-asst-faint">
+                Only a sign-in may use it, and only when the service it signs in to and the sign-in services are hosts the hub allows it on.
+              </p>
+              <select
+                id={`${id}-vault`}
+                value={chosen}
+                aria-describedby={`${id}-vault-hint`}
+                onChange={(event) => setChosen(event.target.value)}
+                className={FIELD}
+              >
+                <option value="">Choose a secret</option>
+                {offered.map((ref, index) => (
+                  <option key={`${ref.vault}/${ref.secret}`} value={String(index)}>
+                    {ref.vault}/{ref.secret}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1 text-[13px]">
+              <label htmlFor={`${id}-value`}>Value</label>
+              <input
+                id={`${id}-value`}
+                type="password"
+                value={value}
+                autoComplete="new-password"
+                onChange={(event) => setValue(event.target.value)}
+                className={FIELD}
+              />
+            </div>
+          )}
           <div>
             <button type="submit" className={SECONDARY} disabled={busy}>
               Save secret
@@ -287,6 +359,7 @@ function Secrets({ verificationId, names, owner, actions }: Readonly<{ verificat
           </div>
         </form>
       ) : null}
+      {vault.ok ? null : <p className="text-[13px] text-asst-muted">Key Vault secrets are not available: {vault.error}</p>}
       <SaveMessage message={message?.ok === true ? message : null} />
       {message?.ok === false ? (
         <p role="alert" className="text-[13px] text-asst-error">

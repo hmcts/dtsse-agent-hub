@@ -20,6 +20,8 @@ export interface RunSpec {
   scope_value: string | null;
   setup_version: number;
   vars: Record<string, string>;
+  /** The identity providers sign-ins alone may pass through, besides the side's own service. */
+  sign_in_origins: string[];
   sign_ins: NonNullable<VerificationSetup["sign_ins"]>;
   set_up: NonNullable<VerificationSetup["set_up"]>;
   clean_up: NonNullable<VerificationSetup["clean_up"]>;
@@ -41,6 +43,7 @@ export interface RunSpecInput {
   scopeValue: string | null;
   setupVersion: number;
   setup: VerificationSetup;
+  signInOrigins: readonly string[];
   secrets: Record<string, string>;
   baseline: { runId: string; reportPath: string } | null;
 }
@@ -58,6 +61,7 @@ export function buildRunSpec(input: RunSpecInput): RunSpec {
     scope_value: input.scopeValue,
     setup_version: input.setupVersion,
     vars: input.setup.vars ?? {},
+    sign_in_origins: [...input.signInOrigins],
     sign_ins: input.setup.sign_ins ?? [],
     set_up: input.setup.set_up ?? { reference: [], target: [] },
     clean_up: input.setup.clean_up ?? { reference: [], target: [] },

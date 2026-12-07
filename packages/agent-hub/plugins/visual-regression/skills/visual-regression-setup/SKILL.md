@@ -24,9 +24,10 @@ agent-hub visual-regression setup get <verificationId>               # the verif
 agent-hub visual-regression setup put <verificationId> setup.json    # save the file as the set-up's next version
 ```
 
-`get` prints `{verification, version, secret_names, setup}`: the verification's two addresses (`reference_url`,
-`target_url`), what it checks (`scope`, `scope_value`), the current set-up's version and content (`null` before the
-first), and the names of the secrets it holds. `setup` is the file `put` takes.
+`get` prints `{verification, version, secret_names, vault_secret_names, setup}`: the verification's two addresses
+(`reference_url`, `target_url`), what it checks (`scope`, `scope_value`), the identity providers its sign-ins may pass
+through (`sign_in_origins`), the current set-up's version and content (`null` before the first), the names of the
+secrets it holds, and which of those the hub reads from a Key Vault. `setup` is the file `put` takes.
 
 `put` saves the whole file as a new version, replacing the set-up rather than merging into it: to change part of it,
 `get`, edit and `put` the lot. A refusal lists every problem, one to a line, with its path
@@ -91,9 +92,14 @@ lower-case letters, digits and hyphens, unique within its part.
 on the reference side); and `{{secret:<name>}}`, one of the verification's secrets, which `get` names. A name that is
 none of these is refused on `put`.
 
-**Each side reaches its own service and nothing else.** A step or action that leaves it, such as a sign-in through
-an identity provider on another host, cannot be played. Say so in your report, with the sign-in it affects, rather than
-working round it.
+**Each side reaches its own service and nothing else, but for its sign-ins.** A sign-in may also pass through the
+verification's `sign_in_origins`, such as AAT IDAM: start it on the service's own sign-in path (`/cft-login`, say),
+fill the identity provider's form, and wait for the service's page it lands back on. Anything else that leaves the
+service, and a sign-in through a host `sign_in_origins` does not name, cannot be played: say so in your report, with
+the sign-in it affects and the host it needs, rather than working round it.
+
+**A secret in `vault_secret_names` is for sign-ins only.** It is a team's test account the hub reads from a Key Vault,
+and a run that uses it anywhere else, in a page path, a journey or a set-up step, is refused.
 
 ## How to write one that works
 
@@ -107,8 +113,8 @@ working round it.
    publication. Seed it in `set_up` when the pages need data, capture its reference, and use the captured value in both
    sides' paths.
 4. **Sign in once per kind of user.** A sign-in per role (a verified media user, an admin), each viewed as by the
-   pages that need it. Use `{{secret:<name>}}` for the password; tell the owner which secrets you need that `get` does
-   not list.
+   pages that need it. Use `{{secret:<name>}}` for the user name and password; tell the owner which secrets you need
+   that `get` does not list.
 5. **Prefer stable selectors**: `#id`, `[name=field]`, or a button's own text.
 6. **Welsh and mobile** only where the service has them and they matter: each locale and viewport is another capture.
 7. **Clean up** whatever `set_up` created, so a run leaves the services as it found them.
@@ -182,6 +188,6 @@ paths and fields here only show the shape; take the real ones from the services'
 
 Save with `put`, and `put` again until it is accepted. Then report, in plain language:
 - what the set-up covers: how many page pairs, journeys and files, and for which part of the services;
-- what you could not cover, and why: a page the new service does not have yet, data you could not seed, a sign-in that
-  leaves the service, a secret the verification does not hold;
+- what you could not cover, and why: a page the new service does not have yet, data you could not seed, a sign-in
+  through a host `sign_in_origins` does not name, a secret the verification does not hold;
 - anything the owner should check before recording the first baseline, such as a page pair you were unsure of.

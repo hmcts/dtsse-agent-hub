@@ -4,11 +4,21 @@ import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
 import { byCodePoint } from "../topics/slug.ts";
 import { type VerificationSetup, verificationSetup } from "./setup.ts";
 import { announceVerification, ownedVerification, teamVerification, type VerificationPerson } from "./store.ts";
+import { type Environment, offering, storedVaultSecrets, type VaultSecretInput, type VaultSecretRef, vaultOffer } from "./vault-secrets.ts";
 
 /**
  * A verification's set-up, saved as numbered versions, and the secrets it names. The team reads the set-up and the
  * secrets' names; only the owner saves either, and nobody reads a secret's value back.
+ *
+ * A secret is either a value the owner pasted, sealed, or a reference to a Key Vault secret the hub reads when a run
+ * starts (`vault-secrets.ts`). The two share one set of names, so saving either kind under a name replaces the other.
  */
+
+/** One of a verification's secrets as its team sees it: its name, and the vault secret it reads, if it reads one. */
+export interface SecretView {
+  name: string;
+  source: VaultSecretRef | null;
+}
 
 export interface SetupView {
   version: number;
@@ -81,17 +91,37 @@ export async function saveSetup(
   return saved;
 }
 
-/** The names of the verification's secrets, in code-point order, which its team may see. */
-export async function secretNames(db: Database, viewerOid: string, verificationId: string, sessionSecret: string): Promise<string[]> {
+/** The verification's secrets, in code-point order of name, as its team may see them. */
+export async function secretList(db: Database, viewerOid: string, verificationId: string, sessionSecret: string): Promise<SecretView[]> {
   await teamVerification(db, viewerOid, verificationId);
-  const row = await db.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { secrets: true } });
-  return Object.keys(await openScenarioSecrets(row.secrets, sessionSecret)).sort(byCodePoint);
+  const row = await db.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { secrets: true, vaultSecrets: true } });
+  return viewsOf(await openScenarioSecrets(row.secrets, sessionSecret), storedVaultSecrets(row.vaultSecrets));
 }
 
-/** The secrets' values, for the runner the orchestrator starts and nothing the browser reaches. */
-export async function runSecrets(db: Database, verificationId: string, sessionSecret: string): Promise<Record<string, string>> {
-  const row = await db.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { secrets: true } });
-  return await openScenarioSecrets(row.secrets, sessionSecret);
+/** The names of the verification's secrets, in code-point order, which its team may see. */
+export async function secretNames(db: Database, viewerOid: string, verificationId: string, sessionSecret: string): Promise<string[]> {
+  return (await secretList(db, viewerOid, verificationId, sessionSecret)).map((secret) => secret.name);
+}
+
+/**
+ * The pasted secrets' values and the vault secrets' references, for the runner the orchestrator starts and nothing the
+ * browser reaches. The run's spec reads the vault secrets, once it has checked the verification may use them.
+ */
+export async function runSecrets(
+  db: Database,
+  verificationId: string,
+  sessionSecret: string
+): Promise<{ values: Record<string, string>; vault: Record<string, VaultSecretRef>; signInOrigins: string[] }> {
+  const row = await db.visualRegressionVerification.findUniqueOrThrow({
+    where: { id: verificationId },
+    select: { secrets: true, vaultSecrets: true, signInOrigins: true }
+  });
+  return { values: await openScenarioSecrets(row.secrets, sessionSecret), vault: storedVaultSecrets(row.vaultSecrets), signInOrigins: row.signInOrigins };
+}
+
+function viewsOf(values: Readonly<Record<string, string>>, vault: Readonly<Record<string, VaultSecretRef>>): SecretView[] {
+  const names = [...new Set([...Object.keys(values), ...Object.keys(vault)])].sort(byCodePoint);
+  return names.map((name) => ({ name, source: vault[name] ?? null }));
 }
 
 async function changeSecrets(
@@ -99,21 +129,31 @@ async function changeSecrets(
   viewerOid: string,
   verificationId: string,
   sessionSecret: string,
-  change: (secrets: Record<string, string>) => void,
+  change: (values: Record<string, string>, vault: Record<string, VaultSecretRef>) => void,
   now: Date
-): Promise<string[]> {
+): Promise<SecretView[]> {
   await ownedVerification(prisma, viewerOid, verificationId);
   return await prisma.$transaction(async (tx) => {
-    const [row] = await tx.$queryRaw<{ secrets: string | null }[]>`
-      SELECT secrets FROM visual_regression_verification WHERE id = ${verificationId}::uuid FOR UPDATE`;
-    const secrets = await openScenarioSecrets(row?.secrets ?? null, sessionSecret);
-    change(secrets);
-    const names = Object.keys(secrets);
-    const sealed = names.length === 0 ? null : await sealScenarioSecrets(secrets, sessionSecret);
-    await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { secrets: sealed, updatedAt: now } });
+    const [row] = await tx.$queryRaw<{ secrets: string | null; vault_secrets: unknown }[]>`
+      SELECT secrets, vault_secrets FROM visual_regression_verification WHERE id = ${verificationId}::uuid FOR UPDATE`;
+    const values = await openScenarioSecrets(row?.secrets ?? null, sessionSecret);
+    const vault = storedVaultSecrets(row?.vault_secrets);
+    change(values, vault);
+    const sealed = Object.keys(values).length === 0 ? null : await sealScenarioSecrets(values, sessionSecret);
+    await tx.visualRegressionVerification.update({
+      where: { id: verificationId },
+      data: { secrets: sealed, vaultSecrets: vault as Prisma.InputJsonValue, updatedAt: now }
+    });
     await announceVerification(tx, verificationId);
-    return names.sort(byCodePoint);
+    return viewsOf(values, vault);
   });
+}
+
+function checkRoom(values: Readonly<Record<string, string>>, vault: Readonly<Record<string, VaultSecretRef>>, name: string): void {
+  const names = new Set([...Object.keys(values), ...Object.keys(vault)]);
+  if (!names.has(name) && names.size >= MAX_SECRETS_PER_PROJECT) {
+    throw new HttpError(409, `a verification holds at most ${MAX_SECRETS_PER_PROJECT} secrets`);
+  }
 }
 
 /** Sets one secret's value, adding it when it is new. */
@@ -124,17 +164,48 @@ export async function setSecret(
   secret: { name: string; value: string },
   sessionSecret: string,
   now: Date = new Date()
-): Promise<string[]> {
+): Promise<SecretView[]> {
   return await changeSecrets(
     prisma,
     viewerOid,
     verificationId,
     sessionSecret,
-    (secrets) => {
-      if (!Object.hasOwn(secrets, secret.name) && Object.keys(secrets).length >= MAX_SECRETS_PER_PROJECT) {
-        throw new HttpError(409, `a verification holds at most ${MAX_SECRETS_PER_PROJECT} secrets`);
-      }
-      secrets[secret.name] = secret.value;
+    (values, vault) => {
+      checkRoom(values, vault, secret.name);
+      delete vault[secret.name];
+      values[secret.name] = secret.value;
+    },
+    now
+  );
+}
+
+/** Makes one secret read a Key Vault secret, which has to be one `VISUAL_REGRESSION_VAULT_SECRETS` offers, adding it when it is new. */
+export async function setVaultSecret(
+  prisma: PrismaClient,
+  viewerOid: string,
+  verificationId: string,
+  secret: VaultSecretInput,
+  sessionSecret: string,
+  env: Environment = process.env,
+  now: Date = new Date()
+): Promise<SecretView[]> {
+  const offer = vaultOffer(env);
+  if (!offer.ok) {
+    throw new HttpError(503, `this hub cannot read Key Vault secrets for now: ${offer.error}`);
+  }
+  const ref = { vault: secret.vault, secret: secret.secret };
+  if (offering(offer.entries, ref) === undefined) {
+    throw new HttpError(400, `this hub is not set up to read ${ref.vault}/${ref.secret}`);
+  }
+  return await changeSecrets(
+    prisma,
+    viewerOid,
+    verificationId,
+    sessionSecret,
+    (values, vault) => {
+      checkRoom(values, vault, secret.name);
+      delete values[secret.name];
+      vault[secret.name] = ref;
     },
     now
   );
@@ -148,14 +219,15 @@ export async function clearSecret(
   name: string,
   sessionSecret: string,
   now: Date = new Date()
-): Promise<string[]> {
+): Promise<SecretView[]> {
   return await changeSecrets(
     prisma,
     viewerOid,
     verificationId,
     sessionSecret,
-    (secrets) => {
-      delete secrets[name];
+    (values, vault) => {
+      delete values[name];
+      delete vault[name];
     },
     now
   );

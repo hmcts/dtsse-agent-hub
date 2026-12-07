@@ -549,10 +549,14 @@ export type VerificationSetupResponse = {
     target_url: string;
     scope: string;
     scope_value: string | null;
+    /** Missing from a hub that predates sign-in services. */
+    sign_in_origins?: string[];
     archived: boolean;
   };
   setup: { version: number; saved_at: string; content: unknown } | null;
   secret_names: string[];
+  /** The secrets the hub reads from a Key Vault, which only a sign-in may use; missing from a hub that has none. */
+  vault_secret_names?: string[];
 };
 
 export type VerificationSetupPut = { version: number };

@@ -55,6 +55,10 @@ export async function startFakeService(): Promise<FakeService> {
         } else {
           html(200, page("Sign in", "<p>Wrong password</p>"));
         }
+      } else if (url.pathname === "/cft-login") {
+        html(302, "", { location: `${url.searchParams.get("idp")}/login?return=${encodeURIComponent(`http://${request.headers.host}/callback`)}` });
+      } else if (url.pathname === "/callback") {
+        html(302, "", { location: "/account", "set-cookie": "session=ok; Path=/; HttpOnly" });
       } else if (url.pathname === "/account") {
         html(200, page(signedIn(request) ? "Your account" : "Signed out", ""));
       } else if (url.pathname === "/api/publication" && request.method === "POST") {
@@ -92,6 +96,46 @@ export async function startFakeService(): Promise<FakeService> {
   };
 }
 
+/**
+ * An identity provider on an origin of its own, as AAT IDAM is to a service: its sign-in form sends the browser back
+ * to the address it was given, which the fake service's `/cft-login?idp=<origin>` and `/callback` complete.
+ */
+export interface FakeIdentityProvider {
+  url: string;
+  requests: string[];
+  close: () => Promise<void>;
+}
+
+export async function startFakeIdentityProvider(): Promise<FakeIdentityProvider> {
+  const requests: string[] = [];
+  const server: Server = createServer((request, response) => {
+    void (async () => {
+      const url = new URL(request.url ?? "/", "http://idp.test");
+      requests.push(`${request.method} ${url.pathname}`);
+      if (url.pathname === "/login" && request.method === "GET") {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        const back = url.searchParams.get("return") ?? "";
+        response.end(
+          page(
+            "Identity provider",
+            `<form method="post" action="/login?return=${encodeURIComponent(back)}"><input id="password" name="password"><button id="continue">Continue</button></form>`
+          )
+        );
+      } else if (url.pathname === "/login" && request.method === "POST") {
+        const password = new URLSearchParams(await bodyOf(request)).get("password");
+        response.writeHead(password === "hunter2" ? 302 : 200, password === "hunter2" ? { location: url.searchParams.get("return") ?? "/" } : {});
+        response.end(password === "hunter2" ? "" : page("Identity provider", "<p>Wrong password</p>"));
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, requests, close: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
 /** A spec for `url` that seeds a publication, signs in, captures its list page and file, and removes what it seeded. */
 export function specFor(url: string, overrides: Partial<RunSpec> = {}): RunSpec {
   const seed = {
@@ -107,6 +151,7 @@ export function specFor(url: string, overrides: Partial<RunSpec> = {}): RunSpec 
     kind: "baseline",
     reference_url: url,
     target_url: url,
+    sign_in_origins: [],
     scope: "all",
     scope_value: null,
     setup_version: 1,

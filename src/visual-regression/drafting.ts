@@ -23,10 +23,20 @@ export const draftSetupBody = z.strictObject({
 });
 
 export interface DraftRequestInput {
-  verification: { id: string; name: string; referenceUrl: string; targetUrl: string; scope: Scope; scopeValue: string | null };
+  verification: {
+    id: string;
+    name: string;
+    referenceUrl: string;
+    targetUrl: string;
+    scope: Scope;
+    scopeValue: string | null;
+    signInOrigins: readonly string[];
+  };
   /** The current set-up's version, or null before the first. */
   setupVersion: number | null;
   secretNames: readonly string[];
+  /** Those of `secretNames` the hub reads from a Key Vault, which only a sign-in may use. */
+  vaultSecretNames: readonly string[];
   notes: string;
   now: Date;
 }
@@ -49,7 +59,8 @@ const RULES = [
 ].join("\n");
 
 function body(input: DraftRequestInput): string {
-  const { verification, setupVersion, secretNames, notes } = input;
+  const { verification, setupVersion, secretNames, vaultSecretNames, notes } = input;
+  const secrets = secretNames.map((name) => (vaultSecretNames.includes(name) ? `${name} (read from a Key Vault: use it in a sign-in only)` : name));
   const existing =
     setupVersion === null
       ? "It has no set-up yet."
@@ -62,9 +73,10 @@ function body(input: DraftRequestInput): string {
     `The reference service, which is right: ${verification.referenceUrl}`,
     `The new service, which each check compares with it: ${verification.targetUrl}`,
     `What the verification checks: ${scopeText(verification.scope, verification.scopeValue)}.`,
+    `Identity providers its sign-ins may pass through, besides the two services: ${verification.signInOrigins.length === 0 ? "none" : verification.signInOrigins.join(", ")}.`,
     existing,
     "",
-    `Secrets the verification holds, for \`{{secret:<name>}}\` (names only; their values are not shown to anyone):\n${list(secretNames, "(none)")}`,
+    `Secrets the verification holds, for \`{{secret:<name>}}\` (names only; their values are not shown to anyone):\n${list(secrets, "(none)")}`,
     ...(notes === "" ? [] : ["", `My notes:\n\n<notes>\n${notes}\n</notes>`]),
     "",
     RULES

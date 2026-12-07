@@ -21,6 +21,7 @@ const INPUT: RunSpecInput = {
   scopeValue: "743",
   setupVersion: 3,
   setup: SETUP,
+  signInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"],
   secrets: { pip_password: "hunter2" },
   baseline: { runId: "b1", reportPath: "runs/b1/report" }
 };
@@ -33,6 +34,7 @@ describe("buildRunSpec", () => {
     // Assert
     expect(spec.pages.map((page) => page.id)).toEqual(["summary"]);
     expect(spec).toMatchObject({ run_id: "r1", kind: "check", setup_version: 3, vars: { court: "1" }, secrets: { pip_password: "hunter2" } });
+    expect(spec.sign_in_origins).toEqual(["https://idam-web-public.aat.platform.hmcts.net"]);
   });
 
   it("should say where the baseline a check compares with is", () => {

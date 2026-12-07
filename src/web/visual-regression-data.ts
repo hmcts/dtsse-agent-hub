@@ -4,8 +4,9 @@ import { requiredSessionSecret } from "../feedback/scenario-run-store.ts";
 import { prisma } from "../store/prisma.ts";
 import type { Identity } from "../users/identity.ts";
 import { getRun, listRuns, type RunSummary, type RunView } from "../visual-regression/run-store.ts";
-import { currentSetup, type SetupView, secretNames } from "../visual-regression/setup-store.ts";
+import { currentSetup, type SecretView, type SetupView, secretList } from "../visual-regression/setup-store.ts";
 import { getVerification, listVerifications, type VerificationSummary, type VerificationView } from "../visual-regression/store.ts";
+import { type VaultChoice, vaultChoice } from "../visual-regression/vault-secrets.ts";
 
 /**
  * The reads the visual regression pages make, beside `data.ts` and under the same rule: each takes the viewer, and the
@@ -40,10 +41,14 @@ export async function visualRegressionRun(viewer: Identity, verificationId: stri
   return await orMissing(async () => await getRun(prisma, viewer.oid, verificationId, runId));
 }
 
-/** The set-up new runs play, `null` before the owner first saves one, and the names of its secrets. */
-export async function visualRegressionSetup(viewer: Identity, verificationId: string): Promise<{ setup: SetupView | null; secretNames: string[] } | undefined> {
+/** The set-up new runs play, `null` before the owner first saves one, its secrets' names and sources, and the vault secrets the hub offers. */
+export async function visualRegressionSetup(
+  viewer: Identity,
+  verificationId: string
+): Promise<{ setup: SetupView | null; secrets: SecretView[]; vault: VaultChoice } | undefined> {
   return await orMissing(async () => ({
     setup: await currentSetup(prisma, viewer.oid, verificationId),
-    secretNames: await secretNames(prisma, viewer.oid, verificationId, requiredSessionSecret())
+    secrets: await secretList(prisma, viewer.oid, verificationId, requiredSessionSecret()),
+    vault: vaultChoice()
   }));
 }

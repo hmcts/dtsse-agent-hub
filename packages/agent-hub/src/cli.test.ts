@@ -5409,7 +5409,8 @@ describe("visual regression set-ups, from the pod of a conversation drafting one
       drafting: true,
       verification: { id: VERIFICATION, name: "CaTH release 4", reference_url: "https://pip.example", target_url: "https://cath.example", archived: false },
       setup: null,
-      secret_names: ["password"]
+      secret_names: ["password", "cft_password"],
+      vault_secret_names: ["cft_password"]
     });
   });
 
@@ -5441,7 +5442,8 @@ describe("visual regression set-ups, from the pod of a conversation drafting one
     expect(JSON.parse(read.text())).toEqual({
       verification: expect.objectContaining({ id: VERIFICATION, reference_url: "https://pip.example" }),
       version: 1,
-      secret_names: ["password"],
+      secret_names: ["password", "cft_password"],
+      vault_secret_names: ["cft_password"],
       setup: SETUP
     });
   });
@@ -5450,6 +5452,20 @@ describe("visual regression set-ups, from the pod of a conversation drafting one
     const read = await run(["visual-regression", "setup", "get", VERIFICATION]);
 
     expect(JSON.parse(read.text())).toMatchObject({ version: null, setup: null });
+  });
+
+  it("should print no vault secrets from a hub that predates them", async () => {
+    // Arrange
+    const entry = hub.verifications.get(VERIFICATION);
+    if (entry !== undefined) {
+      delete entry.vault_secret_names;
+    }
+
+    // Act
+    const read = await run(["visual-regression", "setup", "get", VERIFICATION]);
+
+    // Assert
+    expect(JSON.parse(read.text())).toMatchObject({ secret_names: ["password", "cft_password"], vault_secret_names: [] });
   });
 
   it("should list what the hub refused, a line each, and save nothing", async () => {

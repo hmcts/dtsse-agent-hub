@@ -10,12 +10,13 @@ import {
   MAX_RUN_LOG,
   MAX_SCOPE_VALUE,
   MAX_SERVICE_URL,
+  MAX_SIGN_IN_ORIGINS,
   MAX_VERIFICATION_NAME,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
 import { RUN_KINDS } from "./run.ts";
 import { verificationSetup } from "./setup.ts";
-import { isServiceUrl, SCOPES, scopeValueProblem } from "./verification.ts";
+import { isServiceUrl, isSignInOrigin, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
  * Request bodies of visual regression verifications, for `parse` from `src/agent-api/http.ts`. In snake_case like the
@@ -28,6 +29,21 @@ const oid = z.string().trim().min(1).max(64);
 
 /** A service's https address, with a host and no user name or password. */
 const serviceUrl = z.string().trim().max(MAX_SERVICE_URL).refine(isServiceUrl, "must be an https address");
+
+/**
+ * The identity providers a sign-in may pass through on its way back to a service, as origins, each once. A sign-in's
+ * browser may reach these as well as the side's own service; nothing else a run plays may.
+ */
+const signInOrigins = boundedArray(
+  z
+    .string()
+    .trim()
+    .max(MAX_SERVICE_URL)
+    .refine(isSignInOrigin, "must be an https address with no path, such as https://idam-web-public.aat.platform.hmcts.net")
+    .transform((value) => new URL(value).origin),
+  MAX_SIGN_IN_ORIGINS,
+  { message: `at most ${MAX_SIGN_IN_ORIGINS} sign-in services` }
+).transform((origins) => [...new Set(origins)]);
 
 const scope = z.enum(SCOPES);
 const scopeValue = z.string().trim().max(MAX_SCOPE_VALUE);
@@ -62,6 +78,7 @@ export const createVerificationBody = z
     target_url: serviceUrl,
     scope: scope.optional(),
     scope_value: scopeValue.nullable().optional(),
+    sign_in_origins: signInOrigins.optional(),
     member_oids: memberOids.optional(),
     retention_days: retentionDays.optional()
   })
@@ -71,6 +88,7 @@ export const createVerificationBody = z
     referenceUrl: body.reference_url,
     targetUrl: body.target_url,
     ...scopeOf(body),
+    signInOrigins: body.sign_in_origins ?? [],
     memberOids: body.member_oids ?? [],
     retentionDays: body.retention_days ?? DEFAULT_RETENTION_DAYS
   }));
@@ -85,6 +103,7 @@ export const verificationSettingsBody = z
     target_url: serviceUrl,
     scope,
     scope_value: scopeValue.nullable(),
+    sign_in_origins: signInOrigins,
     retention_days: retentionDays
   })
   .superRefine(scoped)
@@ -93,6 +112,7 @@ export const verificationSettingsBody = z
     referenceUrl: body.reference_url,
     targetUrl: body.target_url,
     ...scopeOf(body),
+    signInOrigins: body.sign_in_origins,
     retentionDays: body.retention_days
   }));
 

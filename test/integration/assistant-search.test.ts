@@ -572,6 +572,7 @@ describe("visual regression verifications beside the chats", () => {
       targetUrl: "https://cath.aat.platform.hmcts.net",
       scope: "all",
       scopeValue: null,
+      signInOrigins: [],
       memberOids: [BOB.oid],
       retentionDays: 30
     });

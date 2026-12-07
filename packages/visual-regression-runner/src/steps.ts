@@ -1,5 +1,6 @@
 import { describeAction, runBrowserAction } from "@hmcts-cft/scenario-runner/src/actions.ts";
 import { type CaptureSource, readCapture } from "@hmcts-cft/scenario-runner/src/capture.ts";
+import { confine, openPage } from "@hmcts-cft/scenario-runner/src/confine.ts";
 import { runHttpStep } from "@hmcts-cft/scenario-runner/src/http-step.ts";
 import type { OriginAllowlist } from "@hmcts-cft/scenario-runner/src/origins.ts";
 import type { BrowserAction, RecipeStep } from "@hmcts-cft/scenario-runner/src/protocol.ts";
@@ -42,10 +43,13 @@ export async function playActions(page: Page, actions: readonly BrowserAction[],
 /**
  * Plays recipe steps in order in `context`: an HTTP step through the context's own client, so it shares the page's
  * cookies, and a browser step on one page kept open for the lot. What a step captures is set in the scope for the
- * steps after it, and for whatever the side plays afterwards. A failing step stops the rest, with its label and no
- * secret in the message.
+ * steps after it, and for whatever the side plays afterwards. The browser is held to the side's own service, redirects
+ * included. A failing step stops the rest, with its label and no secret in the message.
  */
 export async function playSteps(context: BrowserContext, steps: readonly RecipeStep[], side: SideRuntime): Promise<void> {
+  if (steps.some((step) => step.http === undefined)) {
+    await confine(context, side.allowed, side.guard);
+  }
   let page: Page | undefined;
   for (const step of steps) {
     try {
@@ -54,7 +58,7 @@ export async function playSteps(context: BrowserContext, steps: readonly RecipeS
         const outcome = await runHttpStep(step.http, side.scope, side.baseUrl, side.allowed, side.guard, context.request, side.timeoutMs);
         source = { url: outcome.url, json: outcome.json, timeoutMs: side.timeoutMs };
       } else {
-        page ??= await context.newPage();
+        page ??= await openPage(context, side.allowed, side.guard);
         await playActions(page, step.browser ?? [], side);
         source = { url: page.url(), page, timeoutMs: side.timeoutMs };
       }
