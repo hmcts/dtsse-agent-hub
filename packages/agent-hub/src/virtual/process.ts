@@ -143,9 +143,10 @@ export const REDACTED = "[redacted]";
  * `atlassian` credential's `*-token=` lines, and a JWT, which is what an access token looks like whoever issued
  * it. A twg refresh token written any other way — as JSON, say — is not matched.
  *
- * One kind the hub stores has no shape here and can have none: a `jenkins` token is any printable string. It does
- * not appear in these three commands' output, which is why quoting it is safe today; a fourth caller, or a command
- * that learns to print one, is not covered by anything here.
+ * One kind the hub stores has no shape here and can have none: a `jenkins` token is any printable string. A
+ * `figma` token is matched by the `figd_` prefix Figma gives current tokens, which the hub does not require. Neither
+ * appears in these three commands' output, which is why quoting it is safe today; a fourth caller, or a command that
+ * learns to print one, is not covered by anything here.
  *
  * A shape added to the validator belongs here too wherever it can be written as one.
  */
@@ -154,6 +155,7 @@ const CREDENTIAL_SHAPES: readonly RegExp[] = [
   /github_pat_\w{20,}/g,
   /\b[0-9a-f]{40}\b/g,
   /sk-ant-[A-Za-z0-9_-]{20,}/g,
+  /figd_[A-Za-z0-9_-]{20,}/g,
   // A lookbehind rather than a group, so every shape here replaces whole and the key is left to read. The value
   // class takes `%` as well, because a token under one of these keys is as likely to be percent-encoded in a
   // redirect or a form body as it is to be raw, and stopping at the escape printed the rest of it.

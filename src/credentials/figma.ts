@@ -19,12 +19,11 @@ export async function verifyFigmaToken(token: string): Promise<string | null> {
     throw new HttpError(502, "could not reach Figma to check that token; try again");
   }
   if (response.status === 401 || response.status === 403) {
-    throw new HttpError(
-      400,
-      "Figma refused that token: check it is a current personal access token with the File content (read-only) and current_user:read scopes, since a token without current_user:read is refused"
-    );
+    await response.body?.cancel();
+    throw new HttpError(400, 'Figma refused that token: it may be mistyped, expired or revoked, or lack the "Current user" (current_user:read) scope');
   }
   if (!response.ok) {
+    await response.body?.cancel();
     throw new HttpError(502, `Figma could not check that token (it answered ${response.status}); try again`);
   }
   const me = (await response.json().catch(() => null)) as { email?: unknown; handle?: unknown } | null;
