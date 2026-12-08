@@ -131,8 +131,9 @@ tools, and an agent starts without it. Jenkins also needs Azure connected, becau
 Jenkins keys them on, is read with `az`. Like a GitHub token, only the owner's own virtual agent reads it back.
 
 A Figma personal access token (`figma`) is optional on either route and stands alone: pasted under Connections in the Assistant's settings,
-it is checked with Figma when it is saved, and each start of the agent exports it as `FIGMA_PAT`, which the workspace's Figma scripts read.
-The person gives it the "File content" scope as read-only.
+it is checked with Figma when it is saved, and the agent writes it to `.claude/.figma.env` as `FIGMA_PAT=<token>`. The pod's environment
+names that file in `FIGMA_ENV_FILE`, and the workspace's Figma scripts read it on every run, so a save or a removal is picked up at
+the agent's next start. The person gives the token the `file_content:read` and `current_user:read` scopes.
 
 An Atlassian sign-in (`atlassian`) is optional too: it gives an agent the Atlassian Teamwork Graph CLI, `twg`, for Jira
 and Confluence on hmcts.atlassian.net. It is not pasted: the pod relays a device code to its owner, then saves `twg`'s

@@ -28,24 +28,16 @@ export function isShortLivedGithubToken(raw: unknown): boolean {
 /** `claude setup-token` prints an `sk-ant-oat…` OAuth token; an API key is `sk-ant-api…`, and both fit this. */
 const CLAUDE_TOKEN = /^sk-ant-[A-Za-z0-9_-]{20,}$/;
 
-/** A Jenkins API token from `/me/configure`: opaque, so only its length and printable, space-free ASCII are checked. */
-const JENKINS_TOKEN = /^[\x21-\x7e]{20,200}$/;
+/** An opaque pasted token, which only its length and printable, space-free ASCII can be checked for. */
+const OPAQUE_TOKEN = /^[\x21-\x7e]{20,200}$/;
 
-/** Other tokens pasted by mistake for a Jenkins API token. */
-const NOT_JENKINS: readonly (readonly [RegExp, string])[] = [
-  [/^(gh[a-z]_|github_pat_)/, "that is a GitHub token, not a Jenkins API token"],
-  [/^sk-ant-/, "that is a Claude token, not a Jenkins API token"],
-  [/^(AKIA|ASIA)[A-Z0-9]{16}$/, "that is an AWS access key id, not a Jenkins API token"]
+/** Other credentials pasted by mistake for an opaque token, by the words that name them. */
+const GITHUB_OR_CLAUDE: readonly (readonly [RegExp, string])[] = [
+  [/^(gh[a-z]_|github_pat_)/, "a GitHub token"],
+  [/^sk-ant-/, "a Claude token"]
 ];
 
-/** A Figma personal access token (`figd_…`): checked for shape here and for being live by `verifyFigmaToken`. */
-const FIGMA_TOKEN = /^[\x21-\x7e]{20,200}$/;
-
-/** Other tokens pasted by mistake for a Figma personal access token. */
-const NOT_FIGMA: readonly (readonly [RegExp, string])[] = [
-  [/^(gh[a-z]_|github_pat_)/, "that is a GitHub token, not a Figma personal access token"],
-  [/^sk-ant-/, "that is a Claude token, not a Figma personal access token"]
-];
+const JENKINS_MISTAKES: readonly (readonly [RegExp, string])[] = [...GITHUB_OR_CLAUDE, [/^(AKIA|ASIA)[A-Z0-9]{16}$/, "an AWS access key id"]];
 
 /** Tokens pasted or sent by mistake for a `twg` sign-in. */
 const NOT_ATLASSIAN: readonly (readonly [RegExp, string])[] = [
@@ -219,7 +211,7 @@ export function checkCredential(kind: CredentialKind, raw: unknown): CheckedCred
         ? { ok: true, value, accountLabel: null }
         : { ok: false, error: "that is not a Claude token: expected the sk-ant-… token `claude setup-token` prints" };
     case "jenkins":
-      return checkJenkinsToken(value);
+      return checkOpaqueToken(value, "a Jenkins API token", "your Jenkins user's Configure page", JENKINS_MISTAKES);
     case "azure":
       return checkAzureCache(value);
     case "atlassian":
@@ -227,7 +219,7 @@ export function checkCredential(kind: CredentialKind, raw: unknown): CheckedCred
     case "microsoft":
       return checkMicrosoftSignIn(value);
     case "figma":
-      return checkFigmaToken(value);
+      return checkOpaqueToken(value, "a Figma personal access token", "Settings, Security in Figma", GITHUB_OR_CLAUDE);
   }
 }
 
@@ -295,27 +287,15 @@ function checkAtlassianAuthConf(value: string): CheckedCredential {
   return { ok: true, value, accountLabel: settings.get("user") || null };
 }
 
-function checkJenkinsToken(value: string): CheckedCredential {
-  const mistake = NOT_JENKINS.find(([shape]) => shape.test(value));
+/** `label` is the token in the person's words and `source` where it comes from, both for the refusal. */
+function checkOpaqueToken(value: string, label: string, source: string, mistakes: readonly (readonly [RegExp, string])[]): CheckedCredential {
+  const mistake = mistakes.find(([shape]) => shape.test(value));
   if (mistake !== undefined) {
-    return { ok: false, error: mistake[1] };
+    return { ok: false, error: `that is ${mistake[1]}, not ${label}` };
   }
-  return JENKINS_TOKEN.test(value)
+  return OPAQUE_TOKEN.test(value)
     ? { ok: true, value, accountLabel: null }
-    : { ok: false, error: "that is not a Jenkins API token: expected 20 to 200 printable characters with no spaces, from your Jenkins user's Configure page" };
-}
-
-function checkFigmaToken(value: string): CheckedCredential {
-  const mistake = NOT_FIGMA.find(([shape]) => shape.test(value));
-  if (mistake !== undefined) {
-    return { ok: false, error: mistake[1] };
-  }
-  return FIGMA_TOKEN.test(value)
-    ? { ok: true, value, accountLabel: null }
-    : {
-        ok: false,
-        error: "that is not a Figma personal access token: expected 20 to 200 printable characters with no spaces, from Settings, Security in Figma"
-      };
+    : { ok: false, error: `that is not ${label}: expected 20 to 200 printable characters with no spaces, from ${source}` };
 }
 
 /**

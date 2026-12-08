@@ -56,7 +56,7 @@ describe("verifyFigmaToken", () => {
     const error = await refusal();
 
     expect(error).toBeInstanceOf(HttpError);
-    expect([error.status, error.message]).toEqual([400, expect.stringContaining("Figma refused that token")]);
+    expect([error.status, error.message]).toEqual([400, expect.stringContaining("a token without current_user:read is refused")]);
     expect(error.message).not.toContain(TOKEN);
   });
 

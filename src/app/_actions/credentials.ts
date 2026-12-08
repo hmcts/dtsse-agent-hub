@@ -57,7 +57,10 @@ export async function saveCredential(form: FormData): Promise<ActionResult<{ con
     }
     await putCredential(prisma, backend.store, { actorOid: viewer.oid, ownerOid: viewer.oid, kind, value: form.get("value"), via: "web" });
     revalidate();
-    return { ok: true, confirmation: `Your ${PASTEABLE[kind]} is stored. Your assistant uses it from its next start.` };
+    return {
+      ok: true,
+      confirmation: `Your ${PASTEABLE[kind]} is stored. Your assistant uses it from its next start.`
+    };
   });
 }
 

@@ -17,6 +17,10 @@ set -uo pipefail
 WS="${VIRTUAL_AGENT_WORKSPACE:-/workspace/cft-workspace}"
 STATE="${VIRTUAL_AGENT_STATE:-$(dirname "$WS")/.virtual-agent}"
 ROUTE="${AGENT_HUB_MODEL_ROUTE:-own_licence}"
+# Where figma_env writes the owner's Figma token. Exported here, before any tmux session exists, because a tmux server
+# keeps the environment it started with; the path never changes, so that is no staleness.
+FIGMA_ENV="$WS/.claude/.figma.env"
+export FIGMA_ENV_FILE="$FIGMA_ENV"
 # The agent-hub client every hub call goes through, resolved by agent_hub_client below once node is on PATH.
 AH=""
 EXIT_FATAL=3
@@ -640,16 +644,18 @@ jenkins_env() {
 
 figma_state=""
 
-# Puts the owner's Figma personal access token in the environment as FIGMA_PAT, which the workspace's Figma scripts
-# read, or takes it out when they have none. A hub that cannot be read leaves the environment as it is; that never
-# holds up boot.
+# Writes the owner's Figma personal access token to FIGMA_ENV as the single line FIGMA_PAT=<token>, when they have stored
+# one, and removes the file when they have none; a hub that cannot be read leaves it as it is. The workspace's Figma
+# scripts read it from the path FIGMA_ENV_FILE names on every run. Called where jenkins_env is, before each Claude start,
+# so a change is picked up at the agent's next start. figma_state is what was last logged, so a change is said once. That
+# never holds up boot.
 figma_env() {
-    local token rc
+    local token rc tmp
     token=$("$AH" credentials get figma)
     rc=$?
     if [[ "$rc" -eq "$EXIT_NO_CREDENTIAL" || ("$rc" -eq 0 && -z "$token") ]]; then
-        unset FIGMA_PAT
-        [[ "$figma_state" == absent ]] || log "figma: no personal access token stored; FIGMA_PAT stays unset"
+        rm -f "$FIGMA_ENV"
+        [[ "$figma_state" == absent ]] || log "figma: no personal access token stored; the Figma scripts have none"
         figma_state=absent
         return 0
     fi
@@ -658,13 +664,18 @@ figma_env() {
         return 0
     fi
     if [[ "$token" == *[[:space:]]* ]]; then
-        unset FIGMA_PAT
-        log "figma: the stored personal access token contains whitespace; ignoring it"
-        figma_state=absent
+        rm -f "$FIGMA_ENV"
+        [[ "$figma_state" == invalid ]] || log "figma: the stored personal access token contains whitespace; ignoring it"
+        figma_state=invalid
         return 0
     fi
-    export FIGMA_PAT="$token"
-    [[ "$figma_state" == present ]] || log "figma: personal access token stored; FIGMA_PAT is set"
+    tmp=$(umask 077 && mktemp "$FIGMA_ENV.XXXXXX") || return 0
+    if ! printf 'FIGMA_PAT=%s\n' "$token" >"$tmp" || ! mv -f "$tmp" "$FIGMA_ENV"; then
+        rm -f "$tmp"
+        log "figma: could not write $FIGMA_ENV"
+        return 0
+    fi
+    [[ "$figma_state" == present ]] || log "figma: personal access token stored; the Figma scripts read it from $FIGMA_ENV"
     figma_state=present
 }
 
