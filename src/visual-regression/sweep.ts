@@ -36,10 +36,23 @@ export interface VisualRegressionSweepOptions {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-async function deleteFilesOf(runs: readonly { id: string; verificationId: string }[], deleteRunFiles: RunFilesDeleter): Promise<void> {
+/**
+ * Deletes each run's files, and answers the runs whose files went. One that cannot be deleted is said and left, for its
+ * row to stay until a later sweep manages it, and the others still go.
+ */
+async function deleteFilesOf(runs: readonly { id: string; verificationId: string }[], deleteRunFiles: RunFilesDeleter): Promise<Set<string>> {
+  const deleted = new Set<string>();
   for (const run of runs) {
-    await deleteRunFiles(runPrefix(run.verificationId, run.id));
+    try {
+      await deleteRunFiles(runPrefix(run.verificationId, run.id));
+      deleted.add(run.id);
+    } catch (error) {
+      console.warn(
+        `visual regression sweep: could not delete the files of run ${run.id}, kept for the next sweep: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   }
+  return deleted;
 }
 
 /** What one sweep removes: verifications archived long enough, with their runs, and runs whose report has expired. */
@@ -57,7 +70,8 @@ interface Due {
  * What is due is chosen under the transaction-scoped `pg_try_advisory_xact_lock` the other sweeps use, in a transaction
  * that does nothing else; `undefined` means another pod held the lock. The files go after it, outside any transaction,
  * since a baseline can hold thousands of them and deleting them would outlast a transaction's timeout. Each row goes
- * once its files have: a run whose files cannot be deleted is kept for the next sweep. Both deletes are idempotent, so a
+ * once its files have: a run whose files cannot be deleted is kept for the next sweep, with its verification when it
+ * is archived, and the rest of the batch goes on. Both deletes are idempotent, so a
  * sweep on another pod that chose the same rows does no harm.
  */
 export async function sweepVisualRegression(prisma: PrismaClient, options: VisualRegressionSweepOptions = {}): Promise<number | undefined> {
@@ -89,12 +103,13 @@ export async function sweepVisualRegression(prisma: PrismaClient, options: Visua
   if (due === undefined) {
     return undefined;
   }
-  await deleteFilesOf(due.archivedRuns, deleteRunFiles);
+  const archivedGone = await deleteFilesOf(due.archivedRuns, deleteRunFiles);
+  const kept = new Set(due.archivedRuns.filter((run) => !archivedGone.has(run.id)).map((run) => run.verificationId));
   const deleted = await prisma.visualRegressionVerification.deleteMany({
-    where: { id: { in: due.verifications }, archivedAt: { lt: new Date(now.getTime() - archivedDays * DAY_MS) } }
+    where: { id: { in: due.verifications.filter((id) => !kept.has(id)) }, archivedAt: { lt: new Date(now.getTime() - archivedDays * DAY_MS) } }
   });
-  await deleteFilesOf(due.expiredRuns, deleteRunFiles);
-  await prisma.visualRegressionRun.deleteMany({ where: { id: { in: due.expiredRuns.map((run) => run.id) }, expiresAt: { lt: now } } });
+  const expiredGone = await deleteFilesOf(due.expiredRuns, deleteRunFiles);
+  await prisma.visualRegressionRun.deleteMany({ where: { id: { in: [...expiredGone] }, expiresAt: { lt: now } } });
   return deleted.count;
 }
 

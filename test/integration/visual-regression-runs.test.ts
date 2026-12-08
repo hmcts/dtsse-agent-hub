@@ -620,24 +620,34 @@ describe("sweepVisualRegression with runs", () => {
     expect((await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id)).toEqual([baseline]);
   });
 
-  it("should keep an expired run whose files cannot be deleted", async () => {
+  it("should keep an expired run whose files cannot be deleted, and still delete the rest of the batch", async () => {
     // Arrange
     await recordedBaseline(T0);
-    const check = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
+    const stuck = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
     await claimRuns(prisma, 10, T0);
-    await endRun(prisma, check.id, { status: "passed" }, T0);
+    await endRun(prisma, stuck.id, { status: "passed" }, T0);
+    const other = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
+    await claimRuns(prisma, 10, T0);
+    await endRun(prisma, other.id, { status: "passed" }, new Date(T0.getTime() + 1000));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
     // Act
-    const work = sweepVisualRegression(prisma, {
+    await sweepVisualRegression(prisma, {
       now: new Date(T0.getTime() + 31 * DAY_MS),
-      deleteRunFiles: async () => {
-        throw new Error("Blob Storage is unavailable");
+      deleteRunFiles: async (prefix) => {
+        if (prefix.includes(stuck.id)) {
+          throw new Error("Blob Storage is unavailable");
+        }
       }
     });
+    const warned = warn.mock.calls.map(([message]) => String(message));
+    warn.mockRestore();
 
     // Assert
-    await expect(work).rejects.toThrow(/Blob Storage is unavailable/);
-    expect((await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id)).toContain(check.id);
+    const left = (await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id);
+    expect(left).toContain(stuck.id);
+    expect(left).not.toContain(other.id);
+    expect(warned).toEqual([expect.stringMatching(/could not delete the files of run .*Blob Storage is unavailable/)]);
   });
 
   it("should delete an archived verification's run files before the verification", async () => {

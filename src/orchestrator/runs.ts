@@ -53,15 +53,16 @@ function runLabels(runId: string): Record<string, string> {
  * environment, as a virtual agent's launch token is, so the orchestrator needs no access to Secrets; it works only for
  * this run and only while it runs.
  */
-export function runJob(spec: RunnerSpec, run: ClaimedRun): Job {
+export function runJob(spec: RunnerSpec, run: ClaimedRun, now: number = Date.now()): Job {
   const tagged = runLabels(run.id);
+  const deadlineSeconds = run.limit_seconds + START_ALLOWANCE_SECONDS + TERMINATION_GRACE_SECONDS;
   return {
     apiVersion: "batch/v1",
     kind: "Job",
     metadata: { name: runJobName(run.id), namespace: spec.namespace, labels: tagged },
     spec: {
       backoffLimit: 0,
-      activeDeadlineSeconds: run.limit_seconds + START_ALLOWANCE_SECONDS + TERMINATION_GRACE_SECONDS,
+      activeDeadlineSeconds: deadlineSeconds,
       ttlSecondsAfterFinished: FINISHED_TTL_SECONDS,
       template: {
         metadata: { labels: tagged },
@@ -87,7 +88,10 @@ export function runJob(spec: RunnerSpec, run: ClaimedRun): Job {
                 { name: "RUN_ID", value: run.id },
                 { name: "RUN_TOKEN", value: run.token },
                 { name: "WORK_DIR", value: WORK_DIR },
-                { name: "SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS", value: String(spec.allowPrivateTargets) }
+                { name: "SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS", value: String(spec.allowPrivateTargets) },
+                // When the deadline below stops the pod, counted from now as Kubernetes counts it from the Job being made,
+                // so the runner can stop itself, and clean up, before it does.
+                { name: "RUN_DEADLINE", value: new Date(now + deadlineSeconds * 1000).toISOString() }
               ],
               securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
               resources: {
@@ -172,19 +176,24 @@ export interface RunsResult {
 }
 
 function errorText(error: unknown, token: string): string {
-  const text = withoutSecrets(describeError(error), [token]).trim() || "unknown error";
-  return text.length > MAX_RUN_END_ERROR ? `${text.slice(0, MAX_RUN_END_ERROR - 1)}…` : text;
+  return fitted(withoutSecrets(describeError(error), [token]));
+}
+
+/** An error as the hub takes it: scrubbed, and cut to the length it keeps, since it refuses a longer one. */
+function fitted(text: string): string {
+  const trimmed = withoutSecrets(text, []).trim() || "unknown error";
+  return trimmed.length > MAX_RUN_END_ERROR ? `${trimmed.slice(0, MAX_RUN_END_ERROR - 1)}…` : trimmed;
 }
 
 /** Applies a claimed run's Job and tells the hub its name; a Job that cannot be applied ends the run. */
-async function startRun({ kube, hub, runner, log }: RunsDeps, run: ClaimedRun): Promise<boolean> {
+async function startRun({ kube, hub, runner, log, now }: RunsDeps, run: ClaimedRun): Promise<boolean> {
   const name = runJobName(run.id);
   try {
     const existing = await kube.get("jobs", name);
     if (existing !== null) {
       throw new Error(`a Job called ${name} is there already`);
     }
-    await kube.apply("jobs", runJob(runner, run));
+    await kube.apply("jobs", runJob(runner, run, now()));
     await hub.recordRunJob(run.id, name);
     log("info", "started a visual regression run", { run: run.id, kind: run.kind, job: name });
     return true;
@@ -207,7 +216,8 @@ async function settle({ kube, hub, log }: RunsDeps, run: RunningRun, job: Job | 
   }
   if (verdict.act === "end") {
     // The running list is read before the Jobs, so a runner that ended its run in between looks like one that could not.
-    if (!(await hub.endRun(run.id, { status: verdict.status, error: verdict.error }))) {
+    // A Job's failure message is Kubernetes' and can be long; one the hub refused would be sent again every pass.
+    if (!(await hub.endRun(run.id, { status: verdict.status, error: fitted(verdict.error) }))) {
       return false;
     }
     log("warn", "ended a visual regression run its runner could not", { run: run.id, status: verdict.status, error: verdict.error });
@@ -225,6 +235,8 @@ export async function reconcileRuns(deps: RunsDeps): Promise<RunsResult> {
   const result: RunsResult = { started: 0, ended: 0, errors: 0, orphans: 0 };
   const claim = await deps.hub.claimRuns(deps.cluster);
   if (!claim.active) {
+    // Another cluster watches these Jobs now; a grace this one began would be spent by the time it held the lease again.
+    deps.orphanedSince?.clear();
     return result;
   }
   const notStarted = new Set<string>();

@@ -25,12 +25,15 @@ A baseline captures the reference service. A check captures the target service a
 verification's current baseline. A check that finds a difference ends as `differs` with a summary and no error. A run
 that cannot go on ends as `failed` with the error.
 
-Between phases the runner stops, and still plays clean-up:
+The runner stops, and still plays clean-up, at the next phase, or at once when the process has had `SIGTERM` or
+`SIGINT`, which gives up the step going so that clean-up fits in the pod's grace. It decides why in this order:
 
-- as `cancelled` when the hub's answer to a progress report says the run has been cancelled;
-- as `interrupted` when the process has had `SIGTERM` or `SIGINT` the hub did not ask for, as a node drain, an upgrade
-  or a preempted pod sends. Deleting a cancelled run's Job sends one too, but by then the hub has said so;
-- as `timed-out` once it is within ten minutes of the spec's `limit_seconds`, counted from when it started.
+- as `timed-out` once it is within ten minutes of its deadline: the spec's `limit_seconds` from when it started, or the
+  Job's own deadline in `RUN_DEADLINE`, whichever is sooner. The Job's deadline sends a `SIGTERM` too, by which time the
+  runner is past its own;
+- as `cancelled` when the hub says the run has been cancelled, asked once more on a `SIGTERM`, since deleting a
+  cancelled run's Job sends one and the last heartbeat may be 30 seconds old;
+- as `interrupted` for any other `SIGTERM`, as a node drain, an upgrade or a preempted pod sends.
 
 An error longer than the hub keeps, 2,000 characters, is cut to fit when the run is ended, so the hub takes its
 status, summary and log rather than refusing them.

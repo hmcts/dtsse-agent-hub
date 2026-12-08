@@ -116,7 +116,7 @@ export async function saveSetup(
 
 /**
  * The set-up the Assistant last drafted, for its owner alone, or null when there is none to review. An archived
- * verification has none, since nothing can be saved on it, rather than refusing the read its pages make.
+ * verification has none, since nothing can be saved on it.
  */
 export async function setupDraft(db: Database, viewerOid: string, verificationId: string): Promise<SetupDraftView | null> {
   const { verification, access } = await teamVerification(db, viewerOid, verificationId);

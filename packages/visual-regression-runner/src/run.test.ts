@@ -144,6 +144,104 @@ describe("runVerification ending early", () => {
     expect(service.requests).toEqual([]);
   });
 
+  it("should stop as cancelled when the pod is stopped and the hub has asked for it since the last heartbeat", async () => {
+    // Arrange
+    const fake = fakeHub(specFor(service.url));
+    const stop = new AbortController();
+    const signIn: Engine = {
+      ...NEVER_CAPTURE,
+      captureBatches: async () => {
+        fake.cancel();
+        stop.abort();
+        return [];
+      }
+    };
+
+    // Act
+    const outcome = await runVerification({
+      hub: fake.hub,
+      workDir: await workDir(),
+      engine: signIn,
+      signal: stop.signal,
+      addresses: PRIVATE,
+      fetch: fake.fetch,
+      write: () => undefined
+    });
+
+    // Assert
+    expect(outcome).toMatchObject({ status: "cancelled", error: "the run was cancelled" });
+  });
+
+  it("should stop as timed out when the Job's deadline is what stopped the pod", async () => {
+    // Arrange
+    const fake = fakeHub(specFor(service.url));
+    const stop = new AbortController();
+    stop.abort();
+
+    // Act
+    const outcome = await runVerification({
+      hub: fake.hub,
+      workDir: await workDir(),
+      engine: NEVER_CAPTURE,
+      signal: stop.signal,
+      jobDeadline: Date.now(),
+      addresses: PRIVATE,
+      fetch: fake.fetch,
+      write: () => undefined
+    });
+
+    // Assert
+    expect(outcome.status).toBe("timed-out");
+  });
+
+  it("should give up a long phase as soon as the pod is told to stop, and still clean up what set-up seeded", async () => {
+    // Arrange
+    const fake = fakeHub(specFor(service.url));
+    const stop = new AbortController();
+    const hanging: Engine = {
+      ...NEVER_CAPTURE,
+      captureBatches: () => {
+        setTimeout(() => stop.abort(), 50);
+        return new Promise(() => undefined);
+      }
+    };
+
+    // Act
+    const outcome = await runVerification({
+      hub: fake.hub,
+      workDir: await workDir(),
+      engine: hanging,
+      signal: stop.signal,
+      addresses: PRIVATE,
+      fetch: fake.fetch,
+      write: () => undefined
+    });
+
+    // Assert
+    expect(outcome.status).toBe("interrupted");
+    expect(service.seeded.size).toBe(0);
+  });
+
+  it("should stop itself by the Job's deadline when that comes before its own limit", async () => {
+    // Arrange
+    const fake = fakeHub(specFor(service.url));
+
+    // Act
+    const outcome = await runVerification({
+      hub: fake.hub,
+      workDir: await workDir(),
+      engine: NEVER_CAPTURE,
+      jobDeadline: Date.now() + 60_000,
+      cleanUpMarginMs: 120_000,
+      addresses: PRIVATE,
+      fetch: fake.fetch,
+      write: () => undefined
+    });
+
+    // Assert
+    expect(outcome.status).toBe("timed-out");
+  });
+
   it("should stop as timed out once it is within its clean-up margin of its limit", async () => {
     // Arrange
     const fake = fakeHub(specFor(service.url, { limit_seconds: 60 }));

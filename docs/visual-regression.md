@@ -145,8 +145,9 @@ sequenceDiagram
 4. **Run.** The runner (`packages/visual-regression-runner`) reads its spec (`GET /api/visual-regression-runs/{id}/spec`),
    then plays its phases: set-up, sign-in, pages, journeys, files, and, for a check, fetching the baseline and comparing.
    It reports its phase and the end of its log every 30 seconds (`progress`), which is also how it hears of a cancel, and
-   stops at the next phase when cancelled, when its pod is told to stop by anything else (`interrupted`), or within ten
-   minutes of its limit, so its clean-up still has time. A check compares only the pages, journeys and files its scope
+   stops at the next phase when cancelled or within ten minutes of its deadline, and at once when its pod is told to
+   stop: as `timed-out` past its deadline, which is the earlier of its own limit and the Job's (`RUN_DEADLINE`), as
+   `cancelled` when the hub says so, and as `interrupted` otherwise, as for a node drain. Clean-up plays either way. A check compares only the pages, journeys and files its scope
    selects, so a narrowed check is not told the rest of the baseline is missing.
 5. **Reported.** It writes the report, uploads it through signed links (`uploads`), and a baseline's captures beside it,
    then ends the run (`end`) with its status, summary and error. Clean-up plays whatever happened.

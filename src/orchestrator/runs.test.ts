@@ -75,13 +75,14 @@ describe("runJob", () => {
     expect(runJobName(RUN).length).toBeLessThanOrEqual(63);
   });
 
-  it("should tell the runner its hub, run, token and whether it may reach private addresses", () => {
-    expect(envOf(runJob(RUNNER, claimed()))).toEqual({
+  it("should tell the runner its hub, run, token, whether it may reach private addresses and when its Job stops it", () => {
+    expect(envOf(runJob(RUNNER, claimed(), Date.parse("2026-12-08T09:00:00.000Z")))).toEqual({
       HUB_URL: "https://hub",
       RUN_ID: RUN,
       RUN_TOKEN: "ahr_secret-token",
       WORK_DIR: "/work",
-      SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS: "true"
+      SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS: "true",
+      RUN_DEADLINE: "2026-12-08T12:20:00.000Z"
     });
   });
 
@@ -211,7 +212,7 @@ function setup(claim: RunClaim, jobs: Job[] = []) {
     clock.at += ORPHAN_GRACE_MS;
     return await reconcileRuns(deps);
   };
-  return { store, calls, failing, recorded, ended, refusing, endedAlready, logs, clock, pass: () => reconcileRuns(deps), passAfterGrace };
+  return { store, calls, failing, recorded, ended, refusing, endedAlready, logs, clock, claim, pass: () => reconcileRuns(deps), passAfterGrace };
 }
 
 describe("reconcileRuns", () => {
@@ -354,6 +355,35 @@ describe("reconcileRuns", () => {
 
     // Assert
     expect([first.orphans, second.orphans]).toEqual([0, 0]);
+    expect(t.calls.filter((call) => call.startsWith("delete"))).toEqual([]);
+  });
+
+  it("should cut a Job's long failure message to what the hub keeps, so the hub takes it", async () => {
+    // Arrange
+    const t = setup({ active: true, runs: [], running: [running()] }, [job(RUN, failed("BackoffLimitExceeded", "x".repeat(5_000)))]);
+
+    // Act
+    await t.pass();
+
+    // Assert
+    expect(t.ended[0]?.body.error.length).toBeLessThanOrEqual(2_000);
+    expect(t.ended[0]?.body.status).toBe("interrupted");
+  });
+
+  it("should start an orphaned Job's grace again once this cluster holds the lease again", async () => {
+    // Arrange
+    const t = setup({ active: true, runs: [], running: [] }, [job(OTHER)]);
+    await t.pass();
+    t.claim.active = false;
+    await t.pass();
+    t.claim.active = true;
+    t.clock.at += ORPHAN_GRACE_MS;
+
+    // Act
+    const result = await t.pass();
+
+    // Assert
+    expect(result.orphans).toBe(0);
     expect(t.calls.filter((call) => call.startsWith("delete"))).toEqual([]);
   });
 

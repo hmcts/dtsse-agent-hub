@@ -103,7 +103,6 @@ export interface Hub {
   claim(cluster: string): Promise<Claim>;
   claimRuns(cluster: string): Promise<RunClaim>;
   recordRunJob(id: string, jobName: string): Promise<void>;
-  /** Resolves when the run has ended, whether this ended it or its runner had already. */
   /** Whether this ended the run: false when it had ended already, which is its runner having ended it first. */
   endRun(id: string, body: RunEndBody): Promise<boolean>;
   observed(id: string, body: ObservedBody): Promise<void>;

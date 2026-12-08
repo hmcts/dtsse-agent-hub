@@ -51,6 +51,11 @@ export interface RunOptions {
   engine?: Engine;
   /** Aborted when the process is told to stop: the orchestrator deleting the Job. */
   signal?: AbortSignal;
+  /**
+   * When the Job's own deadline stops the pod, as epoch milliseconds (`RUN_DEADLINE`). The runner stops itself by the
+   * earlier of this and its own limit, less its clean-up margin either way, so a pod that started late still cleans up.
+   */
+  jobDeadline?: number;
   addresses?: AddressGuardOptions;
   /** How long before its limit the run stops itself, so clean-up and the report of how it ended still fit. */
   cleanUpMarginMs?: number;
@@ -66,6 +71,9 @@ export interface RunOptions {
 const CAPTURE_CONCURRENCY = 4;
 const DEFAULT_MARGIN_MS = 10 * 60_000;
 const DEFAULT_HEARTBEAT_MS = 30_000;
+
+/** The pod was told to stop while a step was going: what the stop means is worked out afterwards. */
+class Aborted extends Error {}
 
 class Stopped extends Error {
   readonly status: "cancelled" | "timed-out" | "interrupted";
@@ -118,7 +126,8 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
   const log: RunLog = createRunLog(() => Object.values(spec.secrets).filter((value) => value !== ""), options.write);
   const side: Side = capturedSide(spec);
   const runtime = sideRuntime(spec, side, options.addresses);
-  const deadline = startedAt + spec.limit_seconds * 1000 - (options.cleanUpMarginMs ?? DEFAULT_MARGIN_MS);
+  const margin = options.cleanUpMarginMs ?? DEFAULT_MARGIN_MS;
+  const deadline = Math.min(startedAt + spec.limit_seconds * 1000, options.jobDeadline ?? Number.POSITIVE_INFINITY) - margin;
   const dirs = {
     captured: path.join(options.workDir, side),
     reference: path.join(options.workDir, "reference"),
@@ -136,25 +145,58 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
       log.line(`the hub did not take the run's progress: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const stopIfAsked = () => {
-    if (cancelled) {
-      throw new Stopped("cancelled", "the run was cancelled");
-    }
-    // A SIGTERM the hub did not ask for: a node drained, an upgrade, a pod preempted. Deleting a cancelled run's Job
-    // sends one too, but by then the hub has said so and `cancelled` is set.
-    if (options.signal?.aborted) {
-      throw new Stopped("interrupted", "the runner's pod was stopped before the run finished, such as for a node drain");
-    }
+  /**
+   * Why the run is to stop, or null when it is not. The deadline comes first: the Job's own deadline sends the SIGTERM
+   * that stops it, and by then the runner is past its deadline too. A SIGTERM is a cancel only when the hub says so,
+   * which is asked once more before deciding, since the heartbeat that last asked may be 30 seconds old: deleting a
+   * cancelled run's Job sends one. Any other is the pod stopped under the run, as a node drain does.
+   */
+  const stopReason = async (): Promise<Stopped | null> => {
     if (now() > deadline) {
-      throw new Stopped("timed-out", `the run reached its limit of ${Math.round(spec.limit_seconds / 60)} minutes`);
+      return new Stopped("timed-out", `the run reached its limit of ${Math.round(spec.limit_seconds / 60)} minutes`);
+    }
+    if (options.signal?.aborted && !cancelled) {
+      await report();
+    }
+    if (cancelled) {
+      return new Stopped("cancelled", "the run was cancelled");
+    }
+    if (options.signal?.aborted) {
+      return new Stopped("interrupted", "the runner's pod was stopped before the run finished, such as for a node drain");
+    }
+    return null;
+  };
+  const stopIfAsked = async () => {
+    const reason = await stopReason();
+    if (reason !== null) {
+      throw reason;
     }
   };
+  /**
+   * `work`, given up as soon as the pod is told to stop, so clean-up starts within the pod's grace rather than after a
+   * phase that can outlast it. What `work` was doing goes on until the browser is closed, which ends it.
+   */
+  const unlessStopped = <T>(work: Promise<T>): Promise<T> => {
+    const signal = options.signal;
+    if (signal === undefined) {
+      return work;
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(new Aborted());
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+      work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    });
+  };
   const phase = async (name: string, total = 0) => {
-    stopIfAsked();
+    await stopIfAsked();
     progress = { phase: name, done: 0, total };
     log.line(total > 0 ? `${name} (${total})` : name);
     await report();
-    stopIfAsked();
+    await stopIfAsked();
   };
   const step = (done: number, total: number) => {
     progress = { ...progress, done, total };
@@ -172,26 +214,30 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     await phase("set-up", spec.set_up[side].length);
     const setUpContext = await open.newContext();
     try {
-      await playSteps(setUpContext, spec.set_up[side], runtime);
+      await unlessStopped(playSteps(setUpContext, spec.set_up[side], runtime));
     } finally {
       await setUpContext.close();
     }
 
     await phase("sign-in", spec.sign_ins.length);
-    const signIns = await signInAll(open, spec, side, runtime);
+    const signIns = await unlessStopped(signInAll(open, spec, side, runtime));
 
     const targets = pageTargets(spec, side, runtime, signIns);
     await phase("pages", targets.length);
     await mkdir(dirs.captured, { recursive: true });
     const targetsFile = path.join(options.workDir, `${side}-targets.json`);
     await writeFile(targetsFile, JSON.stringify(targets));
-    await engine.captureBatches([{ targetsFile, settings: { outDir: path.join(dirs.captured, "pages") }, onCaptured: step }], CAPTURE_CONCURRENCY);
+    await unlessStopped(
+      engine.captureBatches([{ targetsFile, settings: { outDir: path.join(dirs.captured, "pages") }, onCaptured: step }], CAPTURE_CONCURRENCY)
+    );
 
     await phase("journeys", spec.journeys.length);
-    await engine.runJourneySuite(journeySuite(spec, side, runtime, signIns), { outDir: path.join(dirs.captured, "journeys"), locales: ["en"], onRun: step });
+    await unlessStopped(
+      engine.runJourneySuite(journeySuite(spec, side, runtime, signIns), { outDir: path.join(dirs.captured, "journeys"), locales: ["en"], onRun: step })
+    );
 
     await phase("files", spec.files.length);
-    const files = await downloadFiles(open, spec, side, runtime, signIns, path.join(dirs.captured, "files"));
+    const files = await unlessStopped(downloadFiles(open, spec, side, runtime, signIns, path.join(dirs.captured, "files")));
     if (files.missing.length > 0) {
       log.line(`not given by the service: ${files.missing.join(", ")}`);
     }
@@ -199,32 +245,38 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     let compare: ReportInput["compare"] = null;
     if (spec.kind === "check") {
       await phase("baseline");
-      const count = await downloadBaseline(options.hub, dirs.reference, options.fetch);
+      const count = await unlessStopped(downloadBaseline(options.hub, dirs.reference, options.fetch));
       log.line(`${count} baseline files`);
       await phase("compare", 3);
       // The baseline holds the verification's whole scope, and a check captures only its own, so each comparison keeps
       // to what this check captured; the rest of the baseline is not missing from it.
-      const pages = await engine.compareRuns({
-        source: path.join(dirs.reference, "pages"),
-        target: path.join(dirs.captured, "pages"),
-        out: path.join(dirs.compare, "pages"),
-        only: spec.pages.map((page) => page.id)
-      });
+      const pages = await unlessStopped(
+        engine.compareRuns({
+          source: path.join(dirs.reference, "pages"),
+          target: path.join(dirs.captured, "pages"),
+          out: path.join(dirs.compare, "pages"),
+          only: spec.pages.map((page) => page.id)
+        })
+      );
       step(1, 3);
-      const journeys = await engine.compareJourneys({
-        source: path.join(dirs.reference, "journeys"),
-        target: path.join(dirs.captured, "journeys"),
-        out: path.join(dirs.compare, "journeys"),
-        only: spec.journeys.map((journey) => journey.id)
-      });
+      const journeys = await unlessStopped(
+        engine.compareJourneys({
+          source: path.join(dirs.reference, "journeys"),
+          target: path.join(dirs.captured, "journeys"),
+          out: path.join(dirs.compare, "journeys"),
+          only: spec.journeys.map((journey) => journey.id)
+        })
+      );
       step(2, 3);
       const filesDir = path.join(dirs.compare, "files");
-      const compared = await engine.compareFileRuns({
-        source: path.join(dirs.reference, "files"),
-        target: path.join(dirs.captured, "files"),
-        out: filesDir,
-        only: spec.files.map((file) => file.id)
-      });
+      const compared = await unlessStopped(
+        engine.compareFileRuns({
+          source: path.join(dirs.reference, "files"),
+          target: path.join(dirs.captured, "files"),
+          out: filesDir,
+          only: spec.files.map((file) => file.id)
+        })
+      );
       compare = { pages, journeys, files: compared, filesDir };
     }
 
@@ -255,7 +307,8 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     const summary = { pages: compare?.pages?.totals ?? null, journeys: compare?.journeys?.totals ?? null, files: compare?.files?.totals ?? null };
     const found = compare !== null && differs(compare);
     outcome = { status: found ? "differs" : "passed", summary, reportPath: "report/index.html" };
-  } catch (error) {
+  } catch (caught) {
+    const error = caught instanceof Aborted ? ((await stopReason()) ?? caught) : caught;
     const message = error instanceof Error ? error.message : String(error);
     log.line(`stopped: ${message}`);
     outcome = error instanceof Stopped ? { status: error.status, error: message } : { status: "failed", error: message };
