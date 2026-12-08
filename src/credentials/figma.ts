@@ -15,7 +15,10 @@ export async function verifyFigmaToken(token: string): Promise<string | null> {
   let response: Response;
   try {
     response = await fetch(FIGMA_ME, { headers: { "X-Figma-Token": token }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-  } catch {
+  } catch (error) {
+    // fetch reports a DNS, TLS or egress failure only in its cause, which is what says why every save is failing.
+    const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+    console.warn(`could not reach Figma to check a token: ${error instanceof Error ? error.message : String(error)}${cause}`);
     throw new HttpError(502, "could not reach Figma to check that token; try again");
   }
   if (response.status === 401 || response.status === 403) {

@@ -915,8 +915,8 @@ describe("the credential kind rebuild migration", () => {
 
     expect(await query(KINDS, `SELECT kind::text FROM "credential"`)).toEqual([{ kind: "github" }]);
     expect(await query(KINDS, `SELECT kind::text FROM "virtual_agent_login"`)).toEqual([{ kind: "github" }]);
-    // At head, as `migrate()` applies every migration from this one on: the rebuilt type, without `bedrock`, and the
-    // `microsoft` that `20261201090000_microsoft_credential` adds after it.
+    // At head, as `migrate()` applies every migration from this one on: the rebuilt type, without `bedrock`, then the
+    // `microsoft` that `20261201090000_microsoft_credential` adds and the `figma` that `20270101090000_figma_credential` adds.
     expect(await enumLabels(KINDS, "credential_kind")).toEqual([
       { type: "credential_kind", labels: "github,azure,claude,jenkins,claude_md,git_identity,atlassian,microsoft,figma" }
     ]);

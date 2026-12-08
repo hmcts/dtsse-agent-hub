@@ -506,7 +506,7 @@ describe("the Assistant's Connections, one row per service", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add your Figma personal access token" }));
 
     const field = screen.getByLabelText("Figma personal access token");
-    expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent).toContain("file_content:read");
+    expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent).toContain("file_versions:read");
   });
 
   it("should send the kind and the new value when a Figma personal access token is pasted", async () => {

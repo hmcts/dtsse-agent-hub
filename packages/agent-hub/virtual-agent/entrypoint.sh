@@ -646,8 +646,8 @@ figma_state=""
 
 # Writes the owner's Figma personal access token to FIGMA_ENV as the single line FIGMA_PAT=<token>, when they have stored
 # one, and removes the file when they have none; a hub that cannot be read leaves it as it is. The workspace's Figma
-# scripts read it from the path FIGMA_ENV_FILE names on every run. Called where jenkins_env is, before each Claude start,
-# so a change is picked up at the agent's next start. figma_state is what was last logged, so a change is said once. That
+# scripts read it from the path FIGMA_ENV_FILE names on every run. Called before each Claude start, beside jenkins_env, so
+# a change is picked up at the agent's next start. figma_state is what was last logged, so a change is said once. That
 # never holds up boot.
 figma_env() {
     local token rc tmp
