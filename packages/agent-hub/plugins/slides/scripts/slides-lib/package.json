@@ -11,7 +11,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "image-size": "2.1.0",
+    "image-size": "2.3.0",
     "jszip": "3.10.2",
     "pptxgenjs": "4.0.1"
   },
