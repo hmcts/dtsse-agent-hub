@@ -200,9 +200,10 @@ describe("runVerification ending early", () => {
     const stop = new AbortController();
     const hanging: Engine = {
       ...NEVER_CAPTURE,
-      captureBatches: () => {
+      // As the engine does once its own browser is closed on the abort: what it was doing fails.
+      captureBatches: (_batches, _concurrency, signal) => {
         setTimeout(() => stop.abort(), 50);
-        return new Promise(() => undefined);
+        return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("Target page, context or browser has been closed"))));
       }
     };
 

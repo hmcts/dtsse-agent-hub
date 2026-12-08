@@ -78,6 +78,11 @@ const STOP_WAIT_MS = 15_000;
 /** How long the one last word with the hub after clean-up may take: the pod's grace is spent by then. */
 const LAST_WORD_MS = 10_000;
 
+/** For a promise whose outcome no longer matters: what it was for has ended or been given up. */
+function ignored(): undefined {
+  return undefined;
+}
+
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
@@ -192,20 +197,19 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     }
     return new Promise<T>((resolve, reject) => {
       const onAbort = () => {
-        void Promise.race([
-          work.then(
-            () => undefined,
-            () => undefined
-          ),
-          pause(options.stopWaitMs ?? STOP_WAIT_MS)
-        ]).then(() => reject(new Aborted()));
+        void Promise.race([work.then(ignored, ignored), pause(options.stopWaitMs ?? STOP_WAIT_MS)]).then(() => reject(new Aborted()));
       };
       if (signal.aborted) {
         onAbort();
         return;
       }
       signal.addEventListener("abort", onAbort, { once: true });
-      work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+      // Once the pod is told to stop, the work given up fails as its browser closes; that is the stop, not the run failing.
+      work.then(
+        (value) => (signal.aborted ? undefined : resolve(value)),
+        (error: unknown) => (signal.aborted ? undefined : reject(error))
+      );
+      work.finally(() => signal.removeEventListener("abort", onAbort)).catch(ignored);
     });
   };
   /**
@@ -343,7 +347,8 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     const found = compare !== null && differs(compare);
     outcome = { status: found ? "differs" : "passed", summary, reportPath: "report/index.html" };
   } catch (caught) {
-    const error = caught instanceof Aborted ? (stopReason() ?? caught) : caught;
+    // After a SIGTERM, whatever failed failed because of it: the stop is the outcome, not the error it caused.
+    const error = caught instanceof Aborted || options.signal?.aborted ? (stopReason() ?? caught) : caught;
     const message = error instanceof Error ? error.message : String(error);
     log.line(`stopped: ${message}`);
     outcome = error instanceof Stopped ? { status: error.status, error: message } : { status: "failed", error: message };
@@ -353,11 +358,11 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
 
   // A stop gives up steps that ran in the run's browser too, so it is closed, ending them, and clean-up has a fresh one.
   if (options.signal?.aborted && browser !== undefined) {
-    await browser.close().catch(() => undefined);
-    browser = await engine.launch().catch(() => undefined);
+    await browser.close().catch(ignored);
+    browser = await engine.launch().catch(ignored);
   }
   await cleanUp(browser, spec, side, runtime, log);
-  await browser?.close().catch(() => undefined);
+  await browser?.close().catch(ignored);
   outcome = await settled(outcome);
   return { ...outcome, error: outcome.error ?? null, logTail: log.tail() };
 }
@@ -376,6 +381,6 @@ async function cleanUp(browser: Browser | undefined, spec: RunSpec, side: Side, 
   } catch (error) {
     log.line(`clean-up failed: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
-    await context?.close().catch(() => undefined);
+    await context?.close().catch(ignored);
   }
 }
