@@ -262,13 +262,16 @@ describe("checkAzureCacheOwner", () => {
   });
 });
 
-describe("checkCredential for jenkins", () => {
+describe.each([
+  ["jenkins", "a Jenkins API token", "the hex token Jenkins makes", "11a2b3c4d5e6f708192a3b4c5d6e7f8091"],
+  ["figma", "a Figma personal access token", "a Figma token", "figd_a2b3c4d5e6f708192a3b4c5d6e7f8091"]
+] as const)("checkCredential for %s", (kind, name, typical, token) => {
   it.each([
-    ["the hex token Jenkins makes", "11a2b3c4d5e6f708192a3b4c5d6e7f8091"],
+    [typical, token],
     ["20 characters", "a".repeat(20)],
     ["200 characters", "Z".repeat(200)]
   ])("should accept %s and trim it", (_label, value) => {
-    expect(checkCredential("jenkins", ` ${value}\n`)).toEqual({ ok: true, value, accountLabel: null });
+    expect(checkCredential(kind, ` ${value}\n`)).toEqual({ ok: true, value, accountLabel: null });
   });
 
   it.each([
@@ -277,9 +280,15 @@ describe("checkCredential for jenkins", () => {
     ["a space inside", `${"a".repeat(12)} ${"b".repeat(12)}`],
     ["a character that is not ASCII", `${"a".repeat(20)}é`]
   ])("should refuse a value with %s", (_label, value) => {
-    expect(checkCredential("jenkins", value)).toEqual({ ok: false, error: expect.stringContaining("20 to 200 printable characters") });
+    expect(checkCredential(kind, value)).toEqual({ ok: false, error: expect.stringContaining("20 to 200 printable characters") });
   });
 
+  it("should ask for a token when none is pasted", () => {
+    expect(checkCredential(kind, "  ")).toEqual({ ok: false, error: `paste ${name}` });
+  });
+});
+
+describe("checkCredential for jenkins", () => {
   it.each([
     ["GitHub token", `ghp_${"A1b2".repeat(9)}`],
     ["Claude token", `sk-ant-oat01-${"Qw_-".repeat(12)}`],
@@ -287,9 +296,14 @@ describe("checkCredential for jenkins", () => {
   ])("should say a %s is not a Jenkins API token", (kind, value) => {
     expect(checkCredential("jenkins", value)).toEqual({ ok: false, error: `that is a${kind.startsWith("AWS") ? "n" : ""} ${kind}, not a Jenkins API token` });
   });
+});
 
-  it("should ask for a token when none is pasted", () => {
-    expect(checkCredential("jenkins", "  ")).toEqual({ ok: false, error: "paste a Jenkins API token" });
+describe("checkCredential for figma", () => {
+  it.each([
+    ["GitHub token", `ghp_${"A1b2".repeat(9)}`],
+    ["Claude token", `sk-ant-oat01-${"Qw_-".repeat(12)}`]
+  ])("should say a %s is not a Figma personal access token", (kind, value) => {
+    expect(checkCredential("figma", value)).toEqual({ ok: false, error: `that is a ${kind}, not a Figma personal access token` });
   });
 });
 
@@ -452,35 +466,5 @@ describe("checkCredential for microsoft", () => {
       ok: false,
       error: "that is not a Microsoft 365 connection: connect from the CFT Workspace's settings instead"
     });
-  });
-});
-
-describe("checkCredential for figma", () => {
-  it.each([
-    ["a Figma token", "figd_a2b3c4d5e6f708192a3b4c5d6e7f8091"],
-    ["20 characters", "a".repeat(20)],
-    ["200 characters", "Z".repeat(200)]
-  ])("should accept %s and trim it", (_label, value) => {
-    expect(checkCredential("figma", ` ${value}\n`)).toEqual({ ok: true, value, accountLabel: null });
-  });
-
-  it.each([
-    ["19 characters", "a".repeat(19)],
-    ["201 characters", "a".repeat(201)],
-    ["a space inside", `${"a".repeat(12)} ${"b".repeat(12)}`],
-    ["a character that is not ASCII", `${"a".repeat(20)}é`]
-  ])("should refuse a value with %s", (_label, value) => {
-    expect(checkCredential("figma", value)).toEqual({ ok: false, error: expect.stringContaining("20 to 200 printable characters") });
-  });
-
-  it.each([
-    ["GitHub token", `ghp_${"A1b2".repeat(9)}`],
-    ["Claude token", `sk-ant-oat01-${"Qw_-".repeat(12)}`]
-  ])("should say a %s is not a Figma personal access token", (kind, value) => {
-    expect(checkCredential("figma", value)).toEqual({ ok: false, error: `that is a ${kind}, not a Figma personal access token` });
-  });
-
-  it("should ask for a token when none is pasted", () => {
-    expect(checkCredential("figma", "  ")).toEqual({ ok: false, error: "paste a Figma personal access token" });
   });
 });
