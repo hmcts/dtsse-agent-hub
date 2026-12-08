@@ -188,6 +188,14 @@ body {
     background: #fff;
   }
 
+  /* Before the rule that hides the rest of the page, which has the higher specificity: the two match different elements,
+     the sheet's descendants and the page's other children of body, and Biome reads a lower one after a higher as a
+     rule that may not apply. */
+  .asst-print-sheet * {
+    color: #000;
+    background: transparent;
+  }
+
   body:has(.asst-print-sheet) > *:not(.asst-print-sheet) {
     display: none;
   }
