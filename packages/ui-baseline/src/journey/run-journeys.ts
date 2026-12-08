@@ -37,15 +37,23 @@ export async function runJourneySuite(suite: JourneySuite, options: RunJourneysO
 
   const browser = await launchChromium();
   const results: JourneyResult[] = [];
+  // Aborting the signal closes the browser, which ends the journey going, and starts no more, so a run that gave up on
+  // the suite is not left with a journey still changing the service's data.
+  const stop = () => void browser.close().catch(() => undefined);
+  options.signal?.addEventListener("abort", stop, { once: true });
   try {
     // Sequential on purpose: journeys change shared app data, so their order is part of the baseline
     for (const journey of selected) {
       for (const locale of options.locales) {
+        if (options.signal?.aborted) {
+          return results;
+        }
         results.push(await runOne(browser, suite, journey, locale, options.outDir));
         options.onRun?.(results.length, selected.length * options.locales.length);
       }
     }
   } finally {
+    options.signal?.removeEventListener("abort", stop);
     await browser.close();
   }
   return results;
@@ -149,6 +157,8 @@ export interface RunJourneysOptions {
   only?: string[];
   // Told after each journey-language run how many of them are done
   onRun?: (done: number, total: number) => void;
+  // Stops the suite: the journey going is ended and no more are started
+  signal?: AbortSignal;
 }
 
 export interface JourneyResult {

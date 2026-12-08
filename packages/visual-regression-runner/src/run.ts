@@ -28,14 +28,14 @@ import { downloadBaseline, uploadDirectory } from "./storage.ts";
 /**
  * One run, from its spec to its report: play the side's set-up, sign in, capture its pages, journeys and files, and
  * for a check compare them with the baseline's; write the report and upload it, and a baseline's captures with it.
- * Clean-up plays however the run ends. The run stops between phases when the hub says it has been cancelled, when the
- * process is told to stop, or when it is close to its limit.
+ * Clean-up plays however the run ends. The run stops at the next phase when the hub says it has been cancelled or it is
+ * close to its deadline, and at once when the process is told to stop, ending the work it was doing first.
  */
 
 /** What the engine does, injected so the run's own logic is tested without a browser. */
 export interface Engine {
   launch: () => Promise<Browser>;
-  captureBatches: (batches: CaptureBatch[], concurrency: number) => Promise<unknown>;
+  captureBatches: (batches: CaptureBatch[], concurrency: number, signal?: AbortSignal) => Promise<unknown>;
   runJourneySuite: typeof runJourneySuite;
   compareRuns: (options: CompareOptions) => Promise<CompareSummary>;
   compareJourneys: typeof compareJourneys;
@@ -56,6 +56,8 @@ export interface RunOptions {
    * earlier of this and its own limit, less its clean-up margin either way, so a pod that started late still cleans up.
    */
   jobDeadline?: number;
+  /** How long work given up when the pod is told to stop is waited for, before clean-up. */
+  stopWaitMs?: number;
   addresses?: AddressGuardOptions;
   /** How long before its limit the run stops itself, so clean-up and the report of how it ended still fit. */
   cleanUpMarginMs?: number;
@@ -71,6 +73,14 @@ export interface RunOptions {
 const CAPTURE_CONCURRENCY = 4;
 const DEFAULT_MARGIN_MS = 10 * 60_000;
 const DEFAULT_HEARTBEAT_MS = 30_000;
+/** How long, once the pod is told to stop, the work given up is waited for before clean-up: its browser is being closed. */
+const STOP_WAIT_MS = 15_000;
+/** How long the one last word with the hub after clean-up may take: the pod's grace is spent by then. */
+const LAST_WORD_MS = 10_000;
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+}
 
 /** The pod was told to stop while a step was going: what the stop means is worked out afterwards. */
 class Aborted extends Error {}
@@ -146,35 +156,34 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     }
   };
   /**
-   * Why the run is to stop, or null when it is not. The deadline comes first: the Job's own deadline sends the SIGTERM
-   * that stops it, and by then the runner is past its deadline too. A SIGTERM is a cancel only when the hub says so,
-   * which is asked once more before deciding, since the heartbeat that last asked may be 30 seconds old: deleting a
-   * cancelled run's Job sends one. Any other is the pod stopped under the run, as a node drain does.
+   * Why the run is to stop, or null when it is not, from what is known now, so deciding never waits on the hub. A cancel
+   * the hub has asked for comes first, then the deadline, which the Job's own deadline is past by the time it sends its
+   * SIGTERM, and then any other SIGTERM, which is the pod stopped under the run, as a node drain does. A cancel the last
+   * heartbeat had not yet heard of is asked for once clean-up has played (`settled`).
    */
-  const stopReason = async (): Promise<Stopped | null> => {
-    if (now() > deadline) {
-      return new Stopped("timed-out", `the run reached its limit of ${Math.round(spec.limit_seconds / 60)} minutes`);
-    }
-    if (options.signal?.aborted && !cancelled) {
-      await report();
-    }
+  const stopReason = (): Stopped | null => {
     if (cancelled) {
       return new Stopped("cancelled", "the run was cancelled");
+    }
+    if (now() > deadline) {
+      return new Stopped("timed-out", `the run reached its limit of ${Math.round(spec.limit_seconds / 60)} minutes`);
     }
     if (options.signal?.aborted) {
       return new Stopped("interrupted", "the runner's pod was stopped before the run finished, such as for a node drain");
     }
     return null;
   };
-  const stopIfAsked = async () => {
-    const reason = await stopReason();
+  const stopIfAsked = () => {
+    const reason = stopReason();
     if (reason !== null) {
       throw reason;
     }
   };
   /**
    * `work`, given up as soon as the pod is told to stop, so clean-up starts within the pod's grace rather than after a
-   * phase that can outlast it. What `work` was doing goes on until the browser is closed, which ends it.
+   * phase that can outlast it. The engine's own browsers close on the same signal, and the run's is closed before
+   * clean-up, which ends what `work` was doing; it is waited for a little while that happens, so nothing it does lands
+   * after clean-up has removed what set-up seeded.
    */
   const unlessStopped = <T>(work: Promise<T>): Promise<T> => {
     const signal = options.signal;
@@ -182,7 +191,15 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
       return work;
     }
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () => reject(new Aborted());
+      const onAbort = () => {
+        void Promise.race([
+          work.then(
+            () => undefined,
+            () => undefined
+          ),
+          pause(options.stopWaitMs ?? STOP_WAIT_MS)
+        ]).then(() => reject(new Aborted()));
+      };
       if (signal.aborted) {
         onAbort();
         return;
@@ -191,12 +208,23 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
       work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
     });
   };
+  /**
+   * The outcome once clean-up has played: a run stopped as interrupted or timed out by a SIGTERM may have been cancelled
+   * since the last heartbeat, as deleting a cancelled run's Job sends one, so the hub is asked once, briefly.
+   */
+  const settled = async (stopped: RunEndReport): Promise<RunEndReport> => {
+    if (!options.signal?.aborted || cancelled || (stopped.status !== "interrupted" && stopped.status !== "timed-out")) {
+      return stopped;
+    }
+    await Promise.race([report(), pause(LAST_WORD_MS)]);
+    return cancelled ? { ...stopped, status: "cancelled", error: "the run was cancelled" } : stopped;
+  };
   const phase = async (name: string, total = 0) => {
-    await stopIfAsked();
+    stopIfAsked();
     progress = { phase: name, done: 0, total };
     log.line(total > 0 ? `${name} (${total})` : name);
     await report();
-    await stopIfAsked();
+    stopIfAsked();
   };
   const step = (done: number, total: number) => {
     progress = { ...progress, done, total };
@@ -228,12 +256,17 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     const targetsFile = path.join(options.workDir, `${side}-targets.json`);
     await writeFile(targetsFile, JSON.stringify(targets));
     await unlessStopped(
-      engine.captureBatches([{ targetsFile, settings: { outDir: path.join(dirs.captured, "pages") }, onCaptured: step }], CAPTURE_CONCURRENCY)
+      engine.captureBatches([{ targetsFile, settings: { outDir: path.join(dirs.captured, "pages") }, onCaptured: step }], CAPTURE_CONCURRENCY, options.signal)
     );
 
     await phase("journeys", spec.journeys.length);
     await unlessStopped(
-      engine.runJourneySuite(journeySuite(spec, side, runtime, signIns), { outDir: path.join(dirs.captured, "journeys"), locales: ["en"], onRun: step })
+      engine.runJourneySuite(journeySuite(spec, side, runtime, signIns), {
+        outDir: path.join(dirs.captured, "journeys"),
+        locales: ["en"],
+        onRun: step,
+        ...(options.signal === undefined ? {} : { signal: options.signal })
+      })
     );
 
     await phase("files", spec.files.length);
@@ -281,34 +314,36 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     }
 
     await phase("report");
-    const written = await engine.writeReport({
-      out: dirs.report,
-      title: `${spec.kind === "baseline" ? "Baseline" : "Check"} of ${new URL(sideUrl(spec, side)).host}`,
-      kind: spec.kind,
-      reference: { url: spec.reference_url, dir: dirs.reference },
-      target: spec.kind === "check" ? { url: spec.target_url, dir: dirs.captured } : null,
-      compare,
-      ...reportOutline(spec),
-      about: {
-        generatedAt: new Date(now()).toISOString(),
-        setupVersion: spec.setup_version,
-        scope: spec.scope_value ? `${spec.scope} ${spec.scope_value}` : spec.scope,
-        baselineRecordedAt: null
-      }
-    });
+    const written = await unlessStopped(
+      engine.writeReport({
+        out: dirs.report,
+        title: `${spec.kind === "baseline" ? "Baseline" : "Check"} of ${new URL(sideUrl(spec, side)).host}`,
+        kind: spec.kind,
+        reference: { url: spec.reference_url, dir: dirs.reference },
+        target: spec.kind === "check" ? { url: spec.target_url, dir: dirs.captured } : null,
+        compare,
+        ...reportOutline(spec),
+        about: {
+          generatedAt: new Date(now()).toISOString(),
+          setupVersion: spec.setup_version,
+          scope: spec.scope_value ? `${spec.scope} ${spec.scope_value}` : spec.scope,
+          baselineRecordedAt: null
+        }
+      })
+    );
 
     await phase("upload");
-    const uploaded = await uploadDirectory(options.hub, dirs.report, "report", options.fetch);
+    const uploaded = await unlessStopped(uploadDirectory(options.hub, dirs.report, "report", options.fetch));
     log.line(`${written.pages} report pages, ${uploaded} files uploaded`);
     if (spec.kind === "baseline") {
-      log.line(`${await uploadDirectory(options.hub, dirs.captured, "capture", options.fetch)} baseline files uploaded`);
+      log.line(`${await unlessStopped(uploadDirectory(options.hub, dirs.captured, "capture", options.fetch))} baseline files uploaded`);
     }
 
     const summary = { pages: compare?.pages?.totals ?? null, journeys: compare?.journeys?.totals ?? null, files: compare?.files?.totals ?? null };
     const found = compare !== null && differs(compare);
     outcome = { status: found ? "differs" : "passed", summary, reportPath: "report/index.html" };
   } catch (caught) {
-    const error = caught instanceof Aborted ? ((await stopReason()) ?? caught) : caught;
+    const error = caught instanceof Aborted ? (stopReason() ?? caught) : caught;
     const message = error instanceof Error ? error.message : String(error);
     log.line(`stopped: ${message}`);
     outcome = error instanceof Stopped ? { status: error.status, error: message } : { status: "failed", error: message };
@@ -316,8 +351,14 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     clearInterval(heartbeat);
   }
 
+  // A stop gives up steps that ran in the run's browser too, so it is closed, ending them, and clean-up has a fresh one.
+  if (options.signal?.aborted && browser !== undefined) {
+    await browser.close().catch(() => undefined);
+    browser = await engine.launch().catch(() => undefined);
+  }
   await cleanUp(browser, spec, side, runtime, log);
   await browser?.close().catch(() => undefined);
+  outcome = await settled(outcome);
   return { ...outcome, error: outcome.error ?? null, logTail: log.tail() };
 }
 

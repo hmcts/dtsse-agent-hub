@@ -212,6 +212,7 @@ describe("runVerification ending early", () => {
       workDir: await workDir(),
       engine: hanging,
       signal: stop.signal,
+      stopWaitMs: 100,
       addresses: PRIVATE,
       fetch: fake.fetch,
       write: () => undefined
@@ -220,6 +221,30 @@ describe("runVerification ending early", () => {
     // Assert
     expect(outcome.status).toBe("interrupted");
     expect(service.seeded.size).toBe(0);
+  });
+
+  it("should stop as cancelled, not timed out, when it is cancelled within its last clean-up margin", async () => {
+    // Arrange
+    const fake = fakeHub(specFor(service.url));
+    fake.cancel();
+    // The start and the first check before any word from the hub are on time; every later moment is past the limit.
+    let calls = 0;
+    const T = Date.now();
+    const now = () => (++calls <= 2 ? T : T + 4 * 60 * 60_000);
+
+    // Act
+    const outcome = await runVerification({
+      hub: fake.hub,
+      workDir: await workDir(),
+      engine: NEVER_CAPTURE,
+      now,
+      addresses: PRIVATE,
+      fetch: fake.fetch,
+      write: () => undefined
+    });
+
+    // Assert
+    expect(outcome.status).toBe("cancelled");
   });
 
   it("should stop itself by the Job's deadline when that comes before its own limit", async () => {

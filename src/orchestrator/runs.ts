@@ -179,9 +179,9 @@ function errorText(error: unknown, token: string): string {
   return fitted(withoutSecrets(describeError(error), [token]));
 }
 
-/** An error as the hub takes it: scrubbed, and cut to the length it keeps, since it refuses a longer one. */
+/** An error cut to the length the hub keeps, since it refuses a longer one. */
 function fitted(text: string): string {
-  const trimmed = withoutSecrets(text, []).trim() || "unknown error";
+  const trimmed = text.trim() || "unknown error";
   return trimmed.length > MAX_RUN_END_ERROR ? `${trimmed.slice(0, MAX_RUN_END_ERROR - 1)}…` : trimmed;
 }
 

@@ -25,7 +25,9 @@ export async function captureBatch(
 // the workers that finish one batch's last pages go straight on to the next batch rather than wait
 // for the slowest page of the first. A batch's onFinished is told its results as soon as all of
 // them are in: when its last capture ends, or after its retries if any failed.
-export async function captureBatches(batches: CaptureBatch[], concurrency: number): Promise<CaptureResult[][]> {
+// With signal, aborting it closes the browser and starts no more captures and no retries, so the run that gave up on
+// it is not left with a browser still loading pages.
+export async function captureBatches(batches: CaptureBatch[], concurrency: number, signal?: AbortSignal): Promise<CaptureResult[][]> {
   const loaded = await Promise.all(
     batches.map(async (batch) => {
       const entries = JSON.parse(await readFile(batch.targetsFile, "utf-8")) as BatchEntry[];
@@ -42,6 +44,9 @@ export async function captureBatches(batches: CaptureBatch[], concurrency: numbe
   let browser = await launchChromium();
   let relaunching: Promise<Browser> | null = null;
   const liveBrowser = async () => {
+    if (signal?.aborted) {
+      throw new Error("the capture was stopped");
+    }
     if (browser.isConnected()) {
       return browser;
     }
@@ -72,6 +77,14 @@ export async function captureBatches(batches: CaptureBatch[], concurrency: numbe
   const failedTargets = (batch: (typeof loaded)[number]) => batch.targets.filter((target) => batch.results.some((r) => !r.ok && belongsTo(target, r)));
 
   const queue = loaded.flatMap((batch) => batch.targets.map((target) => ({ batch, target })));
+  const stop = () => {
+    queue.length = 0;
+    void browser.close().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", stop, { once: true });
+  if (signal?.aborted) {
+    stop();
+  }
   try {
     await Promise.all(
       Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
@@ -90,7 +103,7 @@ export async function captureBatches(batches: CaptureBatch[], concurrency: numbe
     );
     // Failures are usually the machine being busy rather than the page, so each gets one more go,
     // alone, starting from a clean directory. A retry replaces the target's earlier results.
-    for (const batch of loaded) {
+    for (const batch of signal?.aborted ? [] : loaded) {
       const failed = failedTargets(batch);
       if (!failed.length) {
         continue;
@@ -112,6 +125,7 @@ export async function captureBatches(batches: CaptureBatch[], concurrency: numbe
       batch.onFinished?.(batch.results);
     }
   } finally {
+    signal?.removeEventListener("abort", stop);
     await browser.close();
   }
   return loaded.map((batch) => batch.results);

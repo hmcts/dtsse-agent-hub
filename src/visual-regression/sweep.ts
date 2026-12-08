@@ -70,8 +70,8 @@ interface Due {
  * What is due is chosen under the transaction-scoped `pg_try_advisory_xact_lock` the other sweeps use, in a transaction
  * that does nothing else; `undefined` means another pod held the lock. The files go after it, outside any transaction,
  * since a baseline can hold thousands of them and deleting them would outlast a transaction's timeout. Each row goes
- * once its files have: a run whose files cannot be deleted is kept for the next sweep, with its verification when it
- * is archived, and the rest of the batch goes on. Both deletes are idempotent, so a
+ * once its files have: a run whose files cannot be deleted is kept, and its expiry put back a day so it is tried again
+ * without holding a place in every batch, with its verification when it is archived, and the rest of the batch goes on. Both deletes are idempotent, so a
  * sweep on another pod that chose the same rows does no harm.
  */
 export async function sweepVisualRegression(prisma: PrismaClient, options: VisualRegressionSweepOptions = {}): Promise<number | undefined> {
@@ -110,6 +110,12 @@ export async function sweepVisualRegression(prisma: PrismaClient, options: Visua
   });
   const expiredGone = await deleteFilesOf(due.expiredRuns, deleteRunFiles);
   await prisma.visualRegressionRun.deleteMany({ where: { id: { in: [...expiredGone] }, expiresAt: { lt: now } } });
+  // A run whose files would not go is put back a day, so the batch, taken oldest first, is not filled by runs that
+  // fail every time and nothing newer is left unswept.
+  const failed = due.expiredRuns.filter((run) => !expiredGone.has(run.id)).map((run) => run.id);
+  if (failed.length > 0) {
+    await prisma.visualRegressionRun.updateMany({ where: { id: { in: failed } }, data: { expiresAt: new Date(now.getTime() + DAY_MS) } });
+  }
   return deleted.count;
 }
 

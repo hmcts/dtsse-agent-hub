@@ -620,7 +620,7 @@ describe("sweepVisualRegression with runs", () => {
     expect((await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id)).toEqual([baseline]);
   });
 
-  it("should keep an expired run whose files cannot be deleted, and still delete the rest of the batch", async () => {
+  it("should keep an expired run whose files cannot be deleted, put it back a day, and still delete the rest of the batch", async () => {
     // Arrange
     await recordedBaseline(T0);
     const stuck = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
@@ -647,6 +647,8 @@ describe("sweepVisualRegression with runs", () => {
     const left = (await listRuns(prisma, ALICE.oid, verificationId)).map((run) => run.id);
     expect(left).toContain(stuck.id);
     expect(left).not.toContain(other.id);
+    const putBack = await prisma.visualRegressionRun.findUniqueOrThrow({ where: { id: stuck.id }, select: { expiresAt: true } });
+    expect(putBack.expiresAt).toEqual(new Date(T0.getTime() + 32 * DAY_MS));
     expect(warned).toEqual([expect.stringMatching(/could not delete the files of run .*Blob Storage is unavailable/)]);
   });
 

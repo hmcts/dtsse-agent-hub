@@ -7,7 +7,7 @@ import { launchChromium } from "../capture/browser.ts";
 import { capturePage } from "../capture/capture-page.ts";
 import { settle } from "../capture/settle.ts";
 import type { JourneySuite } from "./journey.ts";
-import { runJourneys } from "./run-journeys.ts";
+import { runJourneySuite, runJourneys } from "./run-journeys.ts";
 
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
 
@@ -100,6 +100,23 @@ describe("runJourneys", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(capturePage).mockImplementation(async (page) => ({ url: page.url(), title: `Title of ${page.url()}`, h1: ["Heading"] }) as never);
+  });
+
+  it("should run no journey, and still close its browser, once its signal is aborted", async () => {
+    // Arrange
+    const dir = await mkdtemp(path.join(tmpdir(), "run-journeys-"));
+    const { browser, contexts } = fakeBrowser();
+    vi.mocked(launchChromium).mockResolvedValue(browser as unknown as Browser);
+    const stop = new AbortController();
+    stop.abort();
+
+    // Act
+    const results = await runJourneySuite(suiteOf(), { outDir: path.join(dir, "out"), locales: ["en", "cy"], signal: stop.signal });
+
+    // Assert
+    expect(results).toEqual([]);
+    expect(contexts).toEqual([]);
+    expect(browser.close).toHaveBeenCalled();
   });
 
   it("should run each journey once per locale and record its checkpoints, actions and video when it completes", async () => {

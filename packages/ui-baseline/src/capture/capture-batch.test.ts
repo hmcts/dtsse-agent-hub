@@ -58,6 +58,23 @@ describe("captureBatch", () => {
     expect(console.log).toHaveBeenCalledWith("ok   home en/default");
   });
 
+  it("should start no capture and no retry, and close its browser, once its signal is aborted", async () => {
+    // Arrange
+    const { targetsFile, outDir } = await setUp([{ id: "home", url: "http://localhost/", locales: ["en", "cy"] }]);
+    const browser = fakeBrowser();
+    vi.mocked(launchChromium).mockResolvedValue(browser as unknown as Browser);
+    const stop = new AbortController();
+    stop.abort();
+
+    // Act
+    const [results] = await captureBatches([{ targetsFile, settings: { outDir } }], 2, stop.signal);
+
+    // Assert
+    expect(results).toEqual([]);
+    expect(captureTarget).not.toHaveBeenCalled();
+    expect(browser.close).toHaveBeenCalled();
+  });
+
   it("should run no more captures at once than the concurrency allows", async () => {
     // Arrange
     const { targetsFile, outDir } = await setUp(Array.from({ length: 6 }, (_, i) => ({ id: `p${i}`, url: "http://localhost/" })));

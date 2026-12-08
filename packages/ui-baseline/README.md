@@ -9,7 +9,7 @@ across. CaTH's and pip's adapters stayed behind, because they import CaTH's own 
 services, and a verification now describes its own pair. Baselines recorded here have no link to the ones in
 cath-service.
 
-The copy differs from the source in six ways:
+The copy differs from the source in seven ways:
 
 - relative imports carry `.ts` instead of `.js`, as everywhere else in the hub;
 - `system-command.ts` sits in `src/`, so the review code imports it from `../system-command.ts`;
@@ -17,6 +17,8 @@ The copy differs from the source in six ways:
 - `tsconfig.json` leaves indexed access unchecked, as cath-service does;
 - `cli.ts`, the engine's command line, is left out: the runner calls the engine's functions with paths it makes
   itself, and nothing in the hub runs the engine from a command line;
+- `captureBatches` and `runJourneySuite` take an optional `signal`, whose abort closes the browser each launched and
+  starts nothing more, so a run its pod is told to stop can clean up without captures or journeys still going;
 - `runJourneySuite` runs a suite built in memory, which the runner builds from a verification's set-up, where
   `runJourneys` imports one from a module.
 
