@@ -454,3 +454,33 @@ describe("checkCredential for microsoft", () => {
     });
   });
 });
+
+describe("checkCredential for figma", () => {
+  it.each([
+    ["a Figma token", "figd_a2b3c4d5e6f708192a3b4c5d6e7f8091"],
+    ["20 characters", "a".repeat(20)],
+    ["200 characters", "Z".repeat(200)]
+  ])("should accept %s and trim it", (_label, value) => {
+    expect(checkCredential("figma", ` ${value}\n`)).toEqual({ ok: true, value, accountLabel: null });
+  });
+
+  it.each([
+    ["19 characters", "a".repeat(19)],
+    ["201 characters", "a".repeat(201)],
+    ["a space inside", `${"a".repeat(12)} ${"b".repeat(12)}`],
+    ["a character that is not ASCII", `${"a".repeat(20)}é`]
+  ])("should refuse a value with %s", (_label, value) => {
+    expect(checkCredential("figma", value)).toEqual({ ok: false, error: expect.stringContaining("20 to 200 printable characters") });
+  });
+
+  it.each([
+    ["GitHub token", `ghp_${"A1b2".repeat(9)}`],
+    ["Claude token", `sk-ant-oat01-${"Qw_-".repeat(12)}`]
+  ])("should say a %s is not a Figma personal access token", (kind, value) => {
+    expect(checkCredential("figma", value)).toEqual({ ok: false, error: `that is a ${kind}, not a Figma personal access token` });
+  });
+
+  it("should ask for a token when none is pasted", () => {
+    expect(checkCredential("figma", "  ")).toEqual({ ok: false, error: "paste a Figma personal access token" });
+  });
+});

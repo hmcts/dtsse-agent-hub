@@ -469,7 +469,7 @@ describe("the Assistant's Connections, one row per service", () => {
       "Connections"
     );
 
-    expect(rowNames()).toEqual(["GitHub", "Claude", "Jenkins", "Microsoft 365"]);
+    expect(rowNames()).toEqual(["GitHub", "Claude", "Jenkins", "Figma", "Microsoft 365"]);
     expect(
       within(rowOf("GitHub"))
         .getAllByRole("button")
@@ -483,7 +483,7 @@ describe("the Assistant's Connections, one row per service", () => {
   it("should offer to remove every stored credential, sign-ins among them, and to paste none of the sign-ins, when all are stored", async () => {
     await open({ tokens: tokens([status("github"), status("azure", "alice@hmcts.net"), status("atlassian")], {}, "gateway") }, "Connections");
 
-    expect(rowNames()).toEqual(["GitHub", "Claude", "Jenkins", "Azure", "Atlassian", "Microsoft 365"]);
+    expect(rowNames()).toEqual(["GitHub", "Claude", "Jenkins", "Azure", "Atlassian", "Figma", "Microsoft 365"]);
     for (const kind of ["GitHub token", "Azure sign-in", "Atlassian sign-in"]) {
       expect(screen.getByRole("button", { name: `Remove your ${kind}` })).toBeTruthy();
     }
@@ -498,6 +498,27 @@ describe("the Assistant's Connections, one row per service", () => {
 
     const field = screen.getByLabelText("Jenkins API token");
     expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent).toContain("add a new API token");
+  });
+
+  it("should say where a Figma personal access token comes from, and which scope to give it, under the box it is pasted into", async () => {
+    await open({ tokens: tokens([]) }, "Connections");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add your Figma personal access token" }));
+
+    const field = screen.getByLabelText("Figma personal access token");
+    expect(document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent).toContain('"File content" scope as read-only');
+  });
+
+  it("should send the kind and the new value when a Figma personal access token is pasted", async () => {
+    const save = ok();
+    await open({ tokens: tokens([], { save }) }, "Connections");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add your Figma personal access token" }));
+    fireEvent.change(screen.getByLabelText("Figma personal access token"), { target: { value: "figd_a2b3c4d5e6f708192a3b" } });
+    await submit("Save your Figma personal access token");
+
+    expect([sent(save).get("kind"), sent(save).get("value")]).toEqual(["figma", "figd_a2b3c4d5e6f708192a3b"]);
+    expect(screen.getByRole("status").textContent).toBe("Your Figma personal access token is saved");
   });
 
   it("should send the kind and the new value when a Jenkins API token is pasted, and say so after the form has closed", async () => {
@@ -550,7 +571,7 @@ describe("the Assistant's Connections, one row per service", () => {
       fireEvent.click(within(nav()).getByRole("tab", { name: "Connections" }));
     });
 
-    expect(rowNames()).toEqual(["GitHub", "Claude", "Jenkins"]);
+    expect(rowNames()).toEqual(["GitHub", "Claude", "Jenkins", "Figma"]);
   });
 
   // On the gateway route the model-access row is Claude, so a Claude token still saved from the other route is
@@ -570,7 +591,7 @@ describe("the Assistant's Connections, one row per service", () => {
       "Connections"
     );
 
-    expect(rowNames()).toEqual(["GitHub", "Claude", "Azure", "Jenkins", "Microsoft 365"]);
+    expect(rowNames()).toEqual(["GitHub", "Claude", "Azure", "Jenkins", "Figma", "Microsoft 365"]);
     expect(within(rowOf("Claude")).getByRole("button", { name: "Remove your Claude token" })).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ export const HELD_BY: Partial<Record<CredentialKind, "every" | "own-licence">> =
   azure: "every",
   atlassian: "every",
   jenkins: "every",
+  figma: "every",
   claude: "own-licence"
 };
 

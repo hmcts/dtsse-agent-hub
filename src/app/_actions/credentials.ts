@@ -17,7 +17,7 @@ import { type ActionResult, runAction, text } from "@/web/action";
  * Saving and deleting the signed-in person's own credentials. The owner is the session's identity, never a value
  * from the form. Neither action returns a value, and no action reads one.
  *
- * A GitHub token and a Jenkins API token can be pasted, and a Claude token when any agent of theirs is on their own
+ * A GitHub token, a Jenkins API token and a Figma personal access token can be pasted, and a Claude token when any agent of theirs is on their own
  * licence: the Azure token cache and the Atlassian sign-in come from the virtual agent's own device-code logins, and
  * the gateway route has no model credential to paste at all.
  *
@@ -30,7 +30,7 @@ function revalidate(): void {
   revalidatePath("/assistant", "layout");
 }
 
-const PASTEABLE = { github: "GitHub token", claude: "Claude token", jenkins: "Jenkins API token" } as const;
+const PASTEABLE = { github: "GitHub token", claude: "Claude token", jenkins: "Jenkins API token", figma: "Figma personal access token" } as const;
 
 function isPasteable(kind: string): kind is keyof typeof PASTEABLE {
   return Object.hasOwn(PASTEABLE, kind);
@@ -41,7 +41,7 @@ export async function saveCredential(form: FormData): Promise<ActionResult<{ con
     const viewer = await requireViewer();
     const kind = text(form.get("kind"));
     if (!isPasteable(kind)) {
-      return { ok: false, error: "only a GitHub token, a Claude token or a Jenkins API token can be pasted here" };
+      return { ok: false, error: "only a GitHub token, a Claude token, a Jenkins API token or a Figma personal access token can be pasted here" };
     }
     // Asked of the agents rather than of the viewer: a pod boots on its row's route, so refusing by the route in the
     // session locks out anyone whose `AIGateway.User` app role changed after an agent of theirs was created.

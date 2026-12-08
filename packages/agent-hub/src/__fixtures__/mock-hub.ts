@@ -638,7 +638,7 @@ export function createMockHub({
   }
 
   const PHASES = new Set(["provisioning", "awaiting_credentials", "awaiting_login", "cloning", "running", "failed"]);
-  const KINDS = new Set(["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity"]);
+  const KINDS = new Set(["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity", "figma"]);
   const DEFAULT_CLAUDE_MD = "You are running in a pod in Preview and connected via the agent hub.";
 
   function handleFeedbackScenarios(

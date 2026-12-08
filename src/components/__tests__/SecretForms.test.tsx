@@ -110,15 +110,17 @@ describe("a form carrying a credential", () => {
   });
 
   it("should post every paste form in the Assistant's settings, with the value hidden, when each is opened", () => {
-    const rows = savedCredentials([stored("github"), stored("claude"), missing("jenkins")], "own-licence", true);
+    const rows = savedCredentials([stored("github"), stored("claude"), missing("jenkins"), missing("figma")], "own-licence", true);
     const { container } = render(<Connections view={credentials(rows)} />);
     fireEvent.click(screen.getByRole("button", { name: "Replace your Claude token" }));
     fireEvent.click(screen.getByRole("button", { name: "Add your Jenkins API token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add your Figma personal access token" }));
     fill(container);
 
     expect([...container.querySelectorAll("form")].filter(carriesSecret).map((form) => form.getAttribute("aria-label"))).toEqual([
       "Save your Claude token",
-      "Save your Jenkins API token"
+      "Save your Jenkins API token",
+      "Save your Figma personal access token"
     ]);
     expectEveryFormPosts(container);
     expectSecretInputsHidden(container);

@@ -202,7 +202,7 @@ export function replyRoute(sender: AgentRef, message: MessageRef): ReplyRoute {
  * or the web UI: the one exception to their credentials being write-only for them. Their CLAUDE.md and their git
  * identity, because the page that edits them has to show them. Anyone holding that person's agent-hub token can
  * therefore read both. No model credential is readable: the gateway route stores none at all, and every other kind
- * acts as the person in GitHub, Azure, Claude, Jenkins or Atlassian, so it stays write-only.
+ * acts as the person in GitHub, Azure, Claude, Jenkins, Figma or Atlassian, so it stays write-only.
  */
 export function canOwnerReadCredential(kind: string): boolean {
   // A Microsoft 365 connection is write-only like every sign-in: the person gets access tokens from it, not the token.

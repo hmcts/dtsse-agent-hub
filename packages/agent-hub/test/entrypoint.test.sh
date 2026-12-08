@@ -24,7 +24,7 @@ CASES=(first-boot gateway-route gateway-route-older-template gateway-route-uncon
     hai-installed-off-path hai-install-retries hai-install-keeps-failing hai-install-leaves-no-binary
     continues-a-conversation git-identity-fails sigterm-mid-clone claude-md-stored
     claude-md-missing claude-md-error claude-md-restart atlassian-fails atlassian-not-signed-in atlassian-sigterm
-    atlassian-no-twg azure-restored azure-not-stored azure-requested azure-request-fails azure-wrong-account
+    atlassian-no-twg azure-restored azure-not-stored azure-requested azure-request-fails azure-wrong-account figma-absent figma-whitespace
     azure-sigterm conversations prepare-workspace prepare-workspace-fails prepare-workspace-dies
     prepare-workspace-dies-silently
     no-clone-step client-on-path broken-workspace-shim sdkman-java sdkman-absent)
@@ -140,7 +140,7 @@ echo "$n" >"$FAKE_DIR/claude.count"
 echo "start $n $(grep '^state=' "$VIRTUAL_AGENT_STATE/repos-state" 2>/dev/null)" >>"$FAKE_DIR/claude.log"
 echo "claude $n" >>"$FAKE_DIR/order.log"
 pwd >"$FAKE_DIR/hai.pwd.$n"
-env | grep -E '^(HAI_ROUTE|HAI_IN_CONTAINER|HAI_NO_UPDATE|HAI_ENV_READY|HAI_GATEWAY_APIM_KEY|AGENT_HUB_MODEL_ROUTE|AWS_BEARER_TOKEN_BEDROCK|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_SKIP_BEDROCK_AUTH|CLAUDE_CODE_API_KEY_HELPER_TTL_MS|AWS_REGION|ANTHROPIC_BEDROCK_BASE_URL|ANTHROPIC_CUSTOM_HEADERS|ANTHROPIC_DEFAULT_HAIKU_MODEL|ANTHROPIC_DEFAULT_SONNET_MODEL|ANTHROPIC_DEFAULT_OPUS_MODEL|AGENT_HUB_CLAUDE_SETTINGS|JAVA_HOME|PATH)=' | sort >"$FAKE_DIR/hai.env.$n"
+env | grep -E '^(HAI_ROUTE|HAI_IN_CONTAINER|HAI_NO_UPDATE|HAI_ENV_READY|HAI_GATEWAY_APIM_KEY|AGENT_HUB_MODEL_ROUTE|AWS_BEARER_TOKEN_BEDROCK|CLAUDE_CODE_OAUTH_TOKEN|FIGMA_PAT|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_SKIP_BEDROCK_AUTH|CLAUDE_CODE_API_KEY_HELPER_TTL_MS|AWS_REGION|ANTHROPIC_BEDROCK_BASE_URL|ANTHROPIC_CUSTOM_HEADERS|ANTHROPIC_DEFAULT_HAIKU_MODEL|ANTHROPIC_DEFAULT_SONNET_MODEL|ANTHROPIC_DEFAULT_OPUS_MODEL|AGENT_HUB_CLAUDE_SETTINGS|JAVA_HOME|PATH)=' | sort >"$FAKE_DIR/hai.env.$n"
 cp "$HOME/.claude/CLAUDE.md" "$FAKE_DIR/claude_md.seen.$n" 2>/dev/null
 # Tests wait for the argv file and then read the others, so it is written last.
 printf '%s\n' "$@" >"$FAKE_DIR/hai.argv.$n"
@@ -220,7 +220,9 @@ case "$1 $2" in
         exit "${FAKE_ATLASSIAN_RC:-0}" ;;
     "virtual credential") printf 'sk-ant-oat-fake' ;;
     "credentials get")
-        # Any kind but the CLAUDE.md is an opaque token to the entrypoint; `jenkins` is the one it asks for.
+        # Any kind but the CLAUDE.md is an opaque token to the entrypoint; `jenkins` and `figma` are the ones it asks for.
+        [ "$3" = figma ] && [ -n "${FAKE_FIGMA_RC:-}" ] && exit "$FAKE_FIGMA_RC"
+        [ "$3" = figma ] && [ -n "${FAKE_FIGMA_TOKEN:-}" ] && { printf '%s' "$FAKE_FIGMA_TOKEN"; exit 0; }
         [ "$3" = claude_md ] || { printf 'fake-opaque-token'; exit 0; }
         case "${FAKE_CLAUDE_MD:-missing}" in
             stored) cat "$FAKE_DIR/claude_md" ;;
@@ -341,6 +343,7 @@ case_first_boot() {
     hai_env 1 "HAI_ROUTE=byol" && ok "should map own_licence to HAI_ROUTE=byol when that is the hub's route" || no "hai env: $(tr '\n' ' ' <"$F/hai.env.1" 2>/dev/null)"
     hai_env 1 "AGENT_HUB_MODEL_ROUTE=own_licence" && ok "should pass the hub's own_licence route on unrenamed when it hands over to hai" || no "AGENT_HUB_MODEL_ROUTE was rewritten"
     hai_env_has 1 CLAUDE_CODE_OAUTH_TOKEN && ok "should put the Claude token in hai's environment when the route is own_licence" || no "no CLAUDE_CODE_OAUTH_TOKEN"
+    hai_env 1 "FIGMA_PAT=fake-opaque-token" && ok "should put the stored Figma token in hai's environment as FIGMA_PAT" || no "no FIGMA_PAT: $(tr '\n' ' ' <"$F/hai.env.1" 2>/dev/null)"
     hai_env_has 1 AWS_BEARER_TOKEN_BEDROCK && no "a Bedrock bearer token reached the own_licence route" || ok "should set no Bedrock bearer token when the route is own_licence"
     hai_env 1 "HAI_IN_CONTAINER=1" && ok "should tell hai it is already in a container when it starts a session" || no "hai would start a container of its own: $(tr '\n' ' ' <"$F/hai.env.1" 2>/dev/null)"
     # Both markers, not just the one: the hub's pod template sets them too, but a pod still on an older
@@ -688,6 +691,24 @@ case_azure_not_stored() {
     stop && ok "should stop the entrypoint when it gets SIGTERM" || no "the entrypoint did not stop on SIGTERM"
 }
 
+case_figma_absent() {
+    setup figma-absent
+    start FAKE_FIGMA_RC=4 FAKE_REPO_SECONDS=30
+    wait_for 10 test -f "$F/hai.env.1" && ok "should start Claude when no Figma token is stored" || no "Claude did not start"
+    hai_env_has 1 FIGMA_PAT && no "FIGMA_PAT was set with no Figma token stored" || ok "should leave FIGMA_PAT unset when no Figma token is stored"
+    wait_for 5 grep -q 'figma: no personal access token stored' "$T/out" && ok "should say FIGMA_PAT stays unset when no Figma token is stored" || no "did not log the missing Figma token"
+    stop && ok "should stop the entrypoint when it gets SIGTERM" || no "the entrypoint did not stop on SIGTERM"
+}
+
+case_figma_whitespace() {
+    setup figma-whitespace
+    start "FAKE_FIGMA_TOKEN=figd_a b" FAKE_REPO_SECONDS=30
+    wait_for 10 test -f "$F/hai.env.1" && ok "should start Claude when the stored Figma token holds whitespace" || no "Claude did not start"
+    hai_env_has 1 FIGMA_PAT && no "a Figma token with whitespace reached FIGMA_PAT" || ok "should leave FIGMA_PAT unset when the stored Figma token holds whitespace"
+    wait_for 5 grep -q 'figma: the stored personal access token contains whitespace' "$T/out" && ok "should say why a Figma token with whitespace is ignored" || no "did not log the whitespace"
+    stop && ok "should stop the entrypoint when it gets SIGTERM" || no "the entrypoint did not stop on SIGTERM"
+}
+
 case_azure_requested() {
     setup azure-requested
     start FAKE_AZURE_ASKED_RC=0 FAKE_REPO_SECONDS=30
@@ -905,6 +926,8 @@ run_case() {
         azure-restored) case_azure_restored ;;
         azure-not-stored) case_azure_not_stored ;;
         azure-requested) case_azure_requested ;;
+        figma-absent) case_figma_absent ;;
+        figma-whitespace) case_figma_whitespace ;;
         azure-request-fails) case_azure_request_fails ;;
         azure-wrong-account) case_azure_wrong_account ;;
         azure-sigterm) case_azure_sigterm ;;

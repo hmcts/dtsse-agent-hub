@@ -7,7 +7,7 @@ import { restartsOnRemoval } from "../virtual-agents/held-credentials.ts";
  * The person's saved credentials as the Assistant's Connections section lists them: which can be pasted, which can
  * be removed, and what removing each ends. Pure, so the rules are tested apart from the form.
  *
- * The settings paste a Jenkins API token, and a Claude token while any agent of the person's is on their own licence.
+ * The settings paste a Jenkins API token, a Figma personal access token, and a Claude token while any agent of the person's is on their own licence.
  * GitHub, the Azure token cache and the Atlassian sign-in only ever come from a pod's own device-code sign-in here, and
  * a Microsoft 365 connection only from the hub's own Connect, so they are removed here and never pasted. Every stored
  * one can be removed. `saveCredential` still accepts a GitHub token, which the boot script of a client published before
@@ -16,7 +16,7 @@ import { restartsOnRemoval } from "../virtual-agents/held-credentials.ts";
  */
 
 /** The kinds the section is about: every credential but the CLAUDE.md and the git identity, which have sections of their own. */
-export const SAVED_KINDS = ["github", "azure", "claude", "jenkins", "atlassian", "microsoft"] as const satisfies readonly CredentialKind[];
+export const SAVED_KINDS = ["github", "azure", "claude", "jenkins", "atlassian", "microsoft", "figma"] as const satisfies readonly CredentialKind[];
 
 export type SavedKind = (typeof SAVED_KINDS)[number];
 
@@ -26,7 +26,8 @@ const TITLES: Record<SavedKind, string> = {
   claude: "Claude token",
   jenkins: "Jenkins API token",
   atlassian: "Atlassian sign-in",
-  microsoft: "Microsoft 365 connection"
+  microsoft: "Microsoft 365 connection",
+  figma: "Figma personal access token"
 };
 
 export interface SavedCredential {
@@ -41,7 +42,7 @@ export interface SavedCredential {
 }
 
 function pasteable(kind: SavedKind, claudeTokenUsable: boolean): boolean {
-  return kind === "jenkins" || (kind === "claude" && claudeTokenUsable);
+  return kind === "jenkins" || kind === "figma" || (kind === "claude" && claudeTokenUsable);
 }
 
 /** `route` is the assistant's own, which decides whether its Claude comes through Azure or through a Claude token. */

@@ -47,6 +47,8 @@ const CASES = [
   "azure-requested",
   "azure-request-fails",
   "azure-wrong-account",
+  "figma-absent",
+  "figma-whitespace",
   "azure-sigterm",
   "conversations",
   "prepare-workspace",

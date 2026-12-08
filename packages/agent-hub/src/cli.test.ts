@@ -1820,6 +1820,24 @@ printf '{"accessToken": "%s", "expires_on": "%s"}\\n' "${AZ_TOKEN}" "$(( $(date 
       virtual().credentials.clear();
     });
 
+    it("should let a pod read its owner's Figma token, which is what it exports as FIGMA_PAT", async () => {
+      // Arrange
+      const pod = podEnv();
+      const FIGMA_TOKEN = `figd_${"a0b1c2d3".repeat(4)}`;
+
+      // Act
+      const missing = await cli(["credentials", "get", "figma"], { env: pod });
+      virtual().credentials.set("figma", FIGMA_TOKEN);
+      const got = await cli(["credentials", "get", "figma"], { env: pod });
+
+      // Assert
+      expect(missing.code).toBe(4);
+      expect(credHub.calls.findLast((c) => c.method === "GET")?.path).toBe(`/api/virtual/${VID}/credentials/figma`);
+      expect(got.code).toBe(0);
+      expect(got.raw()).toBe(FIGMA_TOKEN);
+      virtual().credentials.clear();
+    });
+
     it("should let a pod read its owner's Jenkins API token, and a person store one but not read it back", async () => {
       // Arrange
       const pod = podEnv();

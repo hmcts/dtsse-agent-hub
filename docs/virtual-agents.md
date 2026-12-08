@@ -130,6 +130,10 @@ A Jenkins API token (`jenkins`) is optional on either route: pasted under Connec
 tools, and an agent starts without it. Jenkins also needs Azure connected, because the owner's Entra object id, which
 Jenkins keys them on, is read with `az`. Like a GitHub token, only the owner's own virtual agent reads it back.
 
+A Figma personal access token (`figma`) is optional on either route and stands alone: pasted under Connections in the Assistant's settings,
+it is checked with Figma when it is saved, and each start of the agent exports it as `FIGMA_PAT`, which the workspace's Figma scripts read.
+The person gives it the "File content" scope as read-only.
+
 An Atlassian sign-in (`atlassian`) is optional too: it gives an agent the Atlassian Teamwork Graph CLI, `twg`, for Jira
 and Confluence on hmcts.atlassian.net. It is not pasted: the pod relays a device code to its owner, then saves `twg`'s
 sign-in file (`auth-profiles.json` from twg 1.3.9, `auth.conf` before it) without its access tokens, and saves it

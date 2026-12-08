@@ -38,6 +38,15 @@ const NOT_JENKINS: readonly (readonly [RegExp, string])[] = [
   [/^(AKIA|ASIA)[A-Z0-9]{16}$/, "that is an AWS access key id, not a Jenkins API token"]
 ];
 
+/** A Figma personal access token (`figd_…`): checked for shape here and for being live by `verifyFigmaToken`. */
+const FIGMA_TOKEN = /^[\x21-\x7e]{20,200}$/;
+
+/** Other tokens pasted by mistake for a Figma personal access token. */
+const NOT_FIGMA: readonly (readonly [RegExp, string])[] = [
+  [/^(gh[a-z]_|github_pat_)/, "that is a GitHub token, not a Figma personal access token"],
+  [/^sk-ant-/, "that is a Claude token, not a Figma personal access token"]
+];
+
 /** Tokens pasted or sent by mistake for a `twg` sign-in. */
 const NOT_ATLASSIAN: readonly (readonly [RegExp, string])[] = [
   [/^(gh[a-z]_|github_pat_)/, "that is a GitHub token, not an Atlassian twg sign-in"],
@@ -59,7 +68,8 @@ const LABELS: Record<CredentialKind, string> = {
   claude_md: "your CLAUDE.md",
   git_identity: "a git identity",
   atlassian: "an Atlassian twg sign-in",
-  microsoft: "a Microsoft 365 connection"
+  microsoft: "a Microsoft 365 connection",
+  figma: "a Figma personal access token"
 };
 
 /** The username of the first account an MSAL token cache holds, as the `az` login it came from shows it. */
@@ -216,6 +226,8 @@ export function checkCredential(kind: CredentialKind, raw: unknown): CheckedCred
       return checkAtlassianAuth(value);
     case "microsoft":
       return checkMicrosoftSignIn(value);
+    case "figma":
+      return checkFigmaToken(value);
   }
 }
 
@@ -291,6 +303,19 @@ function checkJenkinsToken(value: string): CheckedCredential {
   return JENKINS_TOKEN.test(value)
     ? { ok: true, value, accountLabel: null }
     : { ok: false, error: "that is not a Jenkins API token: expected 20 to 200 printable characters with no spaces, from your Jenkins user's Configure page" };
+}
+
+function checkFigmaToken(value: string): CheckedCredential {
+  const mistake = NOT_FIGMA.find(([shape]) => shape.test(value));
+  if (mistake !== undefined) {
+    return { ok: false, error: mistake[1] };
+  }
+  return FIGMA_TOKEN.test(value)
+    ? { ok: true, value, accountLabel: null }
+    : {
+        ok: false,
+        error: "that is not a Figma personal access token: expected 20 to 200 printable characters with no spaces, from Settings, Security in Figma"
+      };
 }
 
 /**

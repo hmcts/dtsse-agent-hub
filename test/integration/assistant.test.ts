@@ -218,7 +218,7 @@ describe("the person's assistant", () => {
 
     const home = await openAssistant(VIEWER);
 
-    expect(home.assistant).toMatchObject({ needed: ["github", "claude"], optional: ["azure", "jenkins", "atlassian"], onboarded: true });
+    expect(home.assistant).toMatchObject({ needed: ["github", "claude"], optional: ["azure", "jenkins", "atlassian", "figma"], onboarded: true });
   });
 
   it("should offer the plugins the hub is configured with, and the ones the assistant loads", async () => {

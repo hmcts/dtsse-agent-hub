@@ -638,6 +638,36 @@ jenkins_env() {
     jenkins_state=present
 }
 
+figma_state=""
+
+# Puts the owner's Figma personal access token in the environment as FIGMA_PAT, which the workspace's Figma scripts
+# read, or takes it out when they have none. A hub that cannot be read leaves the environment as it is; that never
+# holds up boot.
+figma_env() {
+    local token rc
+    token=$("$AH" credentials get figma)
+    rc=$?
+    if [[ "$rc" -eq "$EXIT_NO_CREDENTIAL" || ("$rc" -eq 0 && -z "$token") ]]; then
+        unset FIGMA_PAT
+        [[ "$figma_state" == absent ]] || log "figma: no personal access token stored; FIGMA_PAT stays unset"
+        figma_state=absent
+        return 0
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        log "could not read the figma credential (exit $rc); keeping the current Figma configuration"
+        return 0
+    fi
+    if [[ "$token" == *[[:space:]]* ]]; then
+        unset FIGMA_PAT
+        log "figma: the stored personal access token contains whitespace; ignoring it"
+        figma_state=absent
+        return 0
+    fi
+    export FIGMA_PAT="$token"
+    [[ "$figma_state" == present ]] || log "figma: personal access token stored; FIGMA_PAT is set"
+    figma_state=present
+}
+
 CLAUDE_MD="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 # The same text agent-hub gives a pod whose owner has stored none, for a hub without the kind.
 # Kept word for word with DEFAULT_CLAUDE_MD in src/credentials/claude-md.ts.
@@ -802,8 +832,9 @@ delay=5
 while [[ "$stopping" -eq 0 ]]; do
     git_identity
     jenkins_env
+    figma_env
     claude_md
-    # Once, after the owner's git identity, Jenkins token and CLAUDE.md are first applied.
+    # Once, after the owner's git identity, Jenkins and Figma tokens and CLAUDE.md are first applied.
     [[ -n "$supervisor_pid" ]] || start_supervisor
     started=$(date +%s)
     if start_claude; then
