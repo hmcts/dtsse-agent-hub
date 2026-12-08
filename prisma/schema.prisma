@@ -55,6 +55,7 @@ enum CredentialKind {
   git_identity
   atlassian
   microsoft
+  figma
 
   @@map("credential_kind")
 }

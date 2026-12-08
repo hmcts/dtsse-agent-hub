@@ -439,7 +439,7 @@ describe("canOwnerReadCredential", () => {
     expect(canOwnerReadCredential("git_identity")).toBe(true);
   });
 
-  it.each(["github", "azure", "claude", "jenkins", "atlassian", "bedrock", "Bedrock", "claude-md", "git-identity", ""])(
+  it.each(["github", "azure", "claude", "jenkins", "atlassian", "figma", "bedrock", "Bedrock", "claude-md", "git-identity", ""])(
     "should keep %j write-only when it is any other kind",
     (kind) => {
       expect(canOwnerReadCredential(kind)).toBe(false);
@@ -448,7 +448,7 @@ describe("canOwnerReadCredential", () => {
 });
 
 describe("canVirtualAgentStoreCredential", () => {
-  it.each(["github", "azure", "claude", "jenkins", "atlassian"])(
+  it.each(["github", "azure", "claude", "jenkins", "atlassian", "figma"])(
     "should let a pod store its owner's %s when it is a credential the pod signs in for",
     (kind) => {
       expect(canVirtualAgentStoreCredential(kind)).toBe(true);
@@ -473,9 +473,12 @@ describe("isHubIssuedCredential", () => {
     expect(isHubIssuedCredential("microsoft")).toBe(true);
   });
 
-  it.each(["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity"])("should not count %s as hub-issued when asked", (kind) => {
-    expect(isHubIssuedCredential(kind)).toBe(false);
-  });
+  it.each(["github", "azure", "claude", "jenkins", "atlassian", "figma", "claude_md", "git_identity"])(
+    "should not count %s as hub-issued when asked",
+    (kind) => {
+      expect(isHubIssuedCredential(kind)).toBe(false);
+    }
+  );
 });
 
 describe("canPodReadCredential", () => {
@@ -483,9 +486,12 @@ describe("canPodReadCredential", () => {
     expect(canPodReadCredential("microsoft")).toBe(false);
   });
 
-  it.each(["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity"])("should let a pod read its owner's %s when it asks", (kind) => {
-    expect(canPodReadCredential(kind)).toBe(true);
-  });
+  it.each(["github", "azure", "claude", "jenkins", "atlassian", "figma", "claude_md", "git_identity"])(
+    "should let a pod read its owner's %s when it asks",
+    (kind) => {
+      expect(canPodReadCredential(kind)).toBe(true);
+    }
+  );
 });
 
 describe("canLaunchTokenReadMessage", () => {

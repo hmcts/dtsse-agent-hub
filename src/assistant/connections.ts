@@ -89,6 +89,17 @@ export const CONNECTORS = {
       link: { href: "https://build.hmcts.net/", label: "Open Jenkins" }
     }
   },
+  figma: {
+    name: "Figma",
+    initial: "F",
+    desc: "Designs and prototypes on Figma (optional)",
+    paste: "Figma personal access token",
+    relays: false,
+    help: {
+      text: 'In Figma, open Settings, then Security, and generate a new personal access token. Give it four read-only scopes: "File content" (file_content:read), "File metadata" (file_metadata:read) and "File versions" (file_versions:read), which the Figma scripts read, and "Current user" (current_user:read), which is how the token is checked. Copy it straight away: Figma shows it only once.',
+      link: { href: "https://www.figma.com/files/", label: "Open Figma" }
+    }
+  },
   claude: {
     name: "Claude",
     initial: "C",

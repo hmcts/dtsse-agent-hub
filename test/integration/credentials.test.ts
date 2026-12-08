@@ -43,6 +43,7 @@ const GITHUB_AGAIN = `ghp_${"Z9y8".repeat(9)}`;
 const CLAUDE = `sk-ant-oat01-${"Qw_-".repeat(12)}`;
 const BEDROCK = `ABSK${"QmVkcm9ja0FQSUtleS1leGFtcGxl".repeat(4)}`;
 const JENKINS = "11a2b3c4d5e6f708192a3b4c5d6e7f8091";
+const FIGMA = "figd_a2b3c4d5e6f708192a3b4c5d6e7f8091";
 const ATLASSIAN = "user=alice@justice.gov.uk\ntoken=oauth-managed\noauth-refresh-token=refresh-0123456789abcdef";
 const OTHER_TENANT = "99999999-9999-9999-9999-999999999999";
 const GUEST_HOME = `c1b2c3d4-0000-4000-8000-000000000003.${OTHER_TENANT}`;
@@ -353,7 +354,8 @@ describe("reading credentials back", () => {
       ["claude_md", false],
       ["git_identity", false],
       ["atlassian", false],
-      ["microsoft", false]
+      ["microsoft", false],
+      ["figma", false]
     ]);
     expect(JSON.stringify(statuses)).not.toContain(GITHUB);
     expect(JSON.stringify(statuses)).not.toContain(AZURE);
@@ -649,6 +651,61 @@ describe("a Jenkins API token", () => {
   });
 });
 
+describe("a Figma personal access token", () => {
+  function figmaAnswers(status: number, body: unknown = { email: "alice@justice.gov.uk", handle: "Alice" }): void {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })));
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("should store the token Figma accepts, labelled with the account it belongs to", async () => {
+    figmaAnswers(200);
+
+    expect((await put(ALICE, "figma", { value: ` ${FIGMA}\n` })).status).toBe(204);
+
+    expect(await prisma.credential.findFirstOrThrow()).toMatchObject({
+      ownerOid: ALICE.oid,
+      kind: "figma",
+      secretName: "u-dev-alice-figma",
+      accountLabel: "alice@justice.gov.uk"
+    });
+    expect(await readCredential(prisma, localStore(), ALICE.oid, "figma")).toBe(FIGMA);
+    expect(await everythingStored()).not.toContain(FIGMA);
+  });
+
+  it("should refuse a token Figma rejects, store nothing, and never echo it", async () => {
+    figmaAnswers(403, { status: 403, err: "Invalid token" });
+
+    const response = await put(ALICE, "figma", { value: FIGMA });
+
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain(FIGMA);
+    expect(await prisma.credential.count()).toBe(0);
+  });
+
+  it("should answer 502 and store nothing when Figma cannot be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    expect((await put(ALICE, "figma", { value: FIGMA })).status).toBe(502);
+    expect(await prisma.credential.count()).toBe(0);
+  });
+
+  it("should save a pasted token from the web and list it with the others", async () => {
+    figmaAnswers(200);
+    actAs("alice");
+
+    expect(await saveCredential(form({ kind: "figma", value: FIGMA }))).toEqual({
+      ok: true,
+      confirmation: "Your Figma personal access token is stored. Your assistant uses it from its next start."
+    });
+
+    const statuses = await credentialStatus(prisma, devIdentity("alice").oid);
+    expect(statuses.map((status) => [status.kind, status.stored])).toContainEqual(["figma", true]);
+  });
+});
+
 describe("a CLAUDE.md", () => {
   const TEXT = "# Alice\n\n- I work on PCS; private: the payments outage.\n\tIndented line, trailing spaces  \n\n";
 
@@ -780,7 +837,15 @@ describe("a CLAUDE.md", () => {
 
     const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" });
 
-    expect(settings.available && settings.statuses.map((status) => status.kind)).toEqual(["github", "azure", "claude", "jenkins", "atlassian", "microsoft"]);
+    expect(settings.available && settings.statuses.map((status) => status.kind)).toEqual([
+      "github",
+      "azure",
+      "claude",
+      "jenkins",
+      "atlassian",
+      "microsoft",
+      "figma"
+    ]);
   });
 
   it("should not be pasteable as an ordinary credential when the credentials form names it", async () => {
@@ -904,7 +969,15 @@ describe("a git identity", () => {
 
     const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" });
 
-    expect(settings.available && settings.statuses.map((status) => status.kind)).toEqual(["github", "azure", "claude", "jenkins", "atlassian", "microsoft"]);
+    expect(settings.available && settings.statuses.map((status) => status.kind)).toEqual([
+      "github",
+      "azure",
+      "claude",
+      "jenkins",
+      "atlassian",
+      "microsoft",
+      "figma"
+    ]);
   });
 
   it("should not be pasteable as an ordinary credential when the credentials form names it", async () => {

@@ -323,7 +323,7 @@ describe("/api/virtual/{id}/credentials/{kind}", () => {
     const found = await pod(credentialRoute.GET, token, `/api/virtual/${id}/credentials/jenkins`, { virtualAgentId: id, kind: "jenkins" });
 
     expect(await jsonOf(found)).toEqual({ value: jenkins });
-    expect(optionalCredentials((await row(id)).modelRoute)).toEqual(["azure", "jenkins", "atlassian"]);
+    expect(optionalCredentials((await row(id)).modelRoute)).toEqual(["azure", "jenkins", "atlassian", "figma"]);
   });
 
   it("should give the pod its owner's stored credential, and 404 when there is none", async () => {

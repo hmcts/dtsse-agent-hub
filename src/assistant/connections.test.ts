@@ -113,8 +113,8 @@ describe("CONNECTORS", () => {
   it("should give a connection something to paste when its assistant does not relay it", () => {
     const unrelayed = CREDENTIAL_KINDS.filter((kind) => isConnection(kind) && CONNECTORS[kind]?.relays === false);
 
-    expect(unrelayed).toEqual(["jenkins"]);
-    expect(unrelayed.map((kind) => CONNECTORS[kind]?.paste)).toEqual(["Jenkins API token"]);
+    expect(unrelayed).toEqual(["jenkins", "figma"]);
+    expect(unrelayed.map((kind) => CONNECTORS[kind]?.paste)).toEqual(["Jenkins API token", "Figma personal access token"]);
   });
 
   it("should word every connection the Assistant can ask for, on every model route", () => {
@@ -132,7 +132,7 @@ describe("CONNECTORS", () => {
 });
 
 describe("isConnection", () => {
-  it.each(["github", "azure", "atlassian", "jenkins", "claude"] as const)("should count %s as a sign-in when asked", (kind) => {
+  it.each(["github", "azure", "atlassian", "jenkins", "figma", "claude"] as const)("should count %s as a sign-in when asked", (kind) => {
     expect(isConnection(kind)).toBe(true);
   });
 
@@ -141,7 +141,7 @@ describe("isConnection", () => {
   });
 
   it("should answer for every kind of credential the hub keeps when asked", () => {
-    expect(CREDENTIAL_KINDS.filter(isConnection)).toEqual(["github", "azure", "claude", "jenkins", "atlassian"]);
+    expect(CREDENTIAL_KINDS.filter(isConnection)).toEqual(["github", "azure", "claude", "jenkins", "atlassian", "figma"]);
   });
 });
 

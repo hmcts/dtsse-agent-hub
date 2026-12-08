@@ -50,14 +50,14 @@ describe("claudeTokenUsable", () => {
 });
 
 describe("optionalCredentials", () => {
-  it("should offer Azure, Jenkins and Atlassian when an agent can start without any of them", () => {
-    expect(OPTIONAL_CREDENTIALS).toEqual(["azure", "jenkins", "atlassian"]);
-    expect(optionalCredentials("own-licence")).toEqual(["azure", "jenkins", "atlassian"]);
+  it("should offer Azure, Jenkins, Atlassian and Figma when an agent can start without any of them", () => {
+    expect(OPTIONAL_CREDENTIALS).toEqual(["azure", "jenkins", "atlassian", "figma"]);
+    expect(optionalCredentials("own-licence")).toEqual(["azure", "jenkins", "atlassian", "figma"]);
   });
 
   // Both lists are read one after the other, and a kind in both is a settings dialog with two rows for it.
   it("should leave Azure out when the agent is on the gateway route, where it is needed rather than optional", () => {
-    expect(optionalCredentials("gateway")).toEqual(["jenkins", "atlassian"]);
+    expect(optionalCredentials("gateway")).toEqual(["jenkins", "atlassian", "figma"]);
   });
 
   it.each(ROUTES)("should name nothing the %s route already needs", (route) => {

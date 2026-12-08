@@ -5,7 +5,7 @@
 import type { NameSource } from "./session.ts";
 
 /** The credential kinds `docs/agent-api.md` defines; any other gives 404. */
-export const CREDENTIAL_KINDS = ["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity", "microsoft"] as const;
+export const CREDENTIAL_KINDS = ["github", "azure", "claude", "jenkins", "atlassian", "claude_md", "git_identity", "microsoft", "figma"] as const;
 
 /**
  * The kinds a pod reads and stores through its own routes: all but a Microsoft 365 connection, which the hub keeps to

@@ -9,17 +9,18 @@ function stored(kind: CredentialKind): CredentialStatus {
 
 describe("savedCredentials", () => {
   // GitHub is connected by its device sign-in alone, so with nothing stored it has nothing here to offer.
-  it("should offer a paste for a Jenkins token, and for a Claude token only where one is any use, and none for GitHub, when nothing is stored", () => {
+  it("should offer a paste for a Jenkins token and a Figma token, and for a Claude token only where one is any use, and none for GitHub, when nothing is stored", () => {
     expect(savedCredentials([], "own-licence", true).map((row) => [row.kind, row.pasteable])).toEqual([
       ["claude", true],
-      ["jenkins", true]
+      ["jenkins", true],
+      ["figma", true]
     ]);
-    expect(savedCredentials([], "gateway", false).map((row) => row.kind)).toEqual(["jenkins"]);
+    expect(savedCredentials([], "gateway", false).map((row) => row.kind)).toEqual(["jenkins", "figma"]);
   });
 
   it("should offer removal of every stored kind, and never a paste for a sign-in a pod makes, when all are stored", () => {
     const rows = savedCredentials(
-      ["github", "azure", "claude", "jenkins", "atlassian", "microsoft"].map((kind) => stored(kind as CredentialKind)),
+      ["github", "azure", "claude", "jenkins", "atlassian", "microsoft", "figma"].map((kind) => stored(kind as CredentialKind)),
       "gateway",
       false
     );
@@ -30,12 +31,13 @@ describe("savedCredentials", () => {
       ["claude", true, false],
       ["jenkins", true, true],
       ["atlassian", true, false],
-      ["microsoft", true, false]
+      ["microsoft", true, false],
+      ["figma", true, true]
     ]);
   });
 
   it("should leave out the CLAUDE.md and the git identity when they are stored, since they have sections of their own", () => {
-    expect(savedCredentials([stored("claude_md"), stored("git_identity")], "gateway", false).map((row) => row.kind)).toEqual(["jenkins"]);
+    expect(savedCredentials([stored("claude_md"), stored("git_identity")], "gateway", false).map((row) => row.kind)).toEqual(["jenkins", "figma"]);
   });
 
   it.each([

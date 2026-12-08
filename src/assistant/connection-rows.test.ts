@@ -29,14 +29,14 @@ describe("connectionRows", () => {
   it("should give each service one row, carrying both its sign-in and its saved credential, when it has both", () => {
     const listed = rows("own-licence", ["github", "claude", "jenkins"], [status("github", "alice"), status("claude")]);
 
-    expect(listed.map((row) => row.key)).toEqual(["github", "claude", "jenkins", "microsoft"]);
+    expect(listed.map((row) => row.key)).toEqual(["github", "claude", "jenkins", "figma", "microsoft"]);
     expect(listed[0]).toMatchObject({ name: "GitHub", desc: "alice", state: "connected", signIn: { kind: "github" }, saved: { kind: "github" } });
   });
 
   it("should list a credential saved for a service no sign-in is asked for after the sign-ins, and before Microsoft 365", () => {
     const listed = rows("own-licence", ["github"], [status("github"), status("atlassian", "a.person@hmcts.net")]);
 
-    expect(listed.map((row) => row.key)).toEqual(["github", "claude", "jenkins", "atlassian", "microsoft"]);
+    expect(listed.map((row) => row.key)).toEqual(["github", "claude", "jenkins", "atlassian", "figma", "microsoft"]);
     expect(listed.find((row) => row.key === "atlassian")).toMatchObject({
       name: "Atlassian",
       desc: "a.person@hmcts.net",
@@ -49,7 +49,7 @@ describe("connectionRows", () => {
   it("should put the model-access row after GitHub, and a saved Claude token on it, when the agents reach Claude through the gateway", () => {
     const listed = rows("gateway", ["github", "azure"], [status("github"), status("azure"), status("claude")]);
 
-    expect(listed.map((row) => row.key)).toEqual(["github", "model-access", "azure", "jenkins", "microsoft"]);
+    expect(listed.map((row) => row.key)).toEqual(["github", "model-access", "azure", "jenkins", "figma", "microsoft"]);
     expect(listed[1]).toMatchObject({ name: "Claude", saved: { kind: "claude" } });
   });
 

@@ -17,6 +17,10 @@ set -uo pipefail
 WS="${VIRTUAL_AGENT_WORKSPACE:-/workspace/cft-workspace}"
 STATE="${VIRTUAL_AGENT_STATE:-$(dirname "$WS")/.virtual-agent}"
 ROUTE="${AGENT_HUB_MODEL_ROUTE:-own_licence}"
+# Where figma_env writes the owner's Figma token. Exported here, before any tmux session exists, because a tmux server
+# keeps the environment it started with; the path never changes, so that is no staleness.
+FIGMA_ENV="$WS/.claude/.figma.env"
+export FIGMA_ENV_FILE="$FIGMA_ENV"
 # The agent-hub client every hub call goes through, resolved by agent_hub_client below once node is on PATH.
 AH=""
 EXIT_FATAL=3
@@ -638,6 +642,43 @@ jenkins_env() {
     jenkins_state=present
 }
 
+figma_state=""
+
+# Writes the owner's Figma personal access token to FIGMA_ENV as the single line FIGMA_PAT=<token>, when they have stored
+# one, and removes the file when they have none; a hub that cannot be read leaves it as it is. The workspace's Figma
+# scripts read it from the path FIGMA_ENV_FILE names on every run. Called before each Claude start, beside jenkins_env, so
+# a change is picked up at the agent's next start. figma_state is what was last logged, so a change is said once. That
+# never holds up boot.
+figma_env() {
+    local token rc tmp
+    token=$("$AH" credentials get figma)
+    rc=$?
+    if [[ "$rc" -eq "$EXIT_NO_CREDENTIAL" || ("$rc" -eq 0 && -z "$token") ]]; then
+        rm -f "$FIGMA_ENV"
+        [[ "$figma_state" == absent ]] || log "figma: no personal access token stored; the Figma scripts have none"
+        figma_state=absent
+        return 0
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        log "could not read the figma credential (exit $rc); keeping the current Figma configuration"
+        return 0
+    fi
+    if [[ "$token" == *[[:space:]]* ]]; then
+        rm -f "$FIGMA_ENV"
+        [[ "$figma_state" == invalid ]] || log "figma: the stored personal access token contains whitespace; ignoring it"
+        figma_state=invalid
+        return 0
+    fi
+    tmp=$(umask 077 && mktemp "$FIGMA_ENV.XXXXXX") || return 0
+    if ! printf 'FIGMA_PAT=%s\n' "$token" >"$tmp" || ! mv -f "$tmp" "$FIGMA_ENV"; then
+        rm -f "$tmp"
+        log "figma: could not write $FIGMA_ENV"
+        return 0
+    fi
+    [[ "$figma_state" == present ]] || log "figma: personal access token stored; the Figma scripts read it from $FIGMA_ENV"
+    figma_state=present
+}
+
 CLAUDE_MD="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
 # The same text agent-hub gives a pod whose owner has stored none, for a hub without the kind.
 # Kept word for word with DEFAULT_CLAUDE_MD in src/credentials/claude-md.ts.
@@ -802,8 +843,9 @@ delay=5
 while [[ "$stopping" -eq 0 ]]; do
     git_identity
     jenkins_env
+    figma_env
     claude_md
-    # Once, after the owner's git identity, Jenkins token and CLAUDE.md are first applied.
+    # Once, after the owner's git identity, Jenkins and Figma tokens and CLAUDE.md are first applied.
     [[ -n "$supervisor_pid" ]] || start_supervisor
     started=$(date +%s)
     if start_claude; then

@@ -48,6 +48,8 @@ describe("isCredentialKind", () => {
     ["claude_md", true],
     ["git_identity", true],
     ["atlassian", true],
+    ["microsoft", true],
+    ["figma", true],
     // The pasted Amazon Bedrock API key is gone: agents reach Claude through the gateway or their own licence.
     ["bedrock", false],
     ["claude-md", false],

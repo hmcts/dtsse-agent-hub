@@ -693,6 +693,7 @@ describe("how the Assistant's settings say its agents reach Claude", () => {
       "AzAzureYour HMCTS account. Your assistant uses it to reach Claude, and for pipelines and environmentsConnected",
       "JJenkinsBuilds and pipelines on Jenkins (optional)Not connected",
       "AAtlassianJira tickets and Confluence pages (optional)Not connected",
+      "FFigmaDesigns and prototypes on Figma (optional)Not connected",
       MICROSOFT_ROW
     ]);
   });

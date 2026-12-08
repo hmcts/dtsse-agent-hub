@@ -35,14 +35,14 @@ export function portLinks(row: Pick<VirtualAgentRow, "id" | "statefulsetName" | 
 
 /**
  * An Azure sign-in only lets the agent run `az` as its owner (and gives Jenkins their object id), a Jenkins API token
- * only adds the Jenkins tools, and an Atlassian sign-in only the `twg` CLI for Jira and Confluence, so the pod never
+ * only adds the Jenkins tools, a Figma token only lets its scripts read Figma files, and an Atlassian sign-in only the `twg` CLI for Jira and Confluence, so the pod never
  * waits for any of them. Azure is signed in to only when the owner asks, from the Assistant's settings.
  *
  * On the `gateway` route Azure is not one of these: `az` is where that route's model credential comes from, so it is
  * needed rather than optional there, its pod relays a sign-in at boot whenever none it has works, and
  * `optionalCredentials` is what keeps it out of both lists at once.
  */
-export const OPTIONAL_CREDENTIALS: CredentialKind[] = ["azure", "jenkins", "atlassian"];
+export const OPTIONAL_CREDENTIALS: CredentialKind[] = ["azure", "jenkins", "atlassian", "figma"];
 
 /**
  * What each route's pod cannot boot without, as a table over the whole union: a route added without an entry does not

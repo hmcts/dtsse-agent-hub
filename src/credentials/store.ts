@@ -2,6 +2,7 @@ import { isOwner } from "../access/rules.ts";
 import { HttpError } from "../agent-api/http.ts";
 import { notify } from "../realtime/notify.ts";
 import type { Database, PrismaClient } from "../store/prisma.ts";
+import { verifyFigmaToken } from "./figma.ts";
 import { CREDENTIAL_KINDS, type CredentialKind, isDevOid, isEntraOid, secretName } from "./names.ts";
 import { checkCredential } from "./validate.ts";
 
@@ -69,10 +70,11 @@ function checkTarget(store: SecretStore, { actorOid, ownerOid }: CredentialTarge
  */
 export async function putCredential(prisma: PrismaClient, store: SecretStore, write: CredentialWrite): Promise<void> {
   checkTarget(store, write);
-  const checked = checkCredential(write.kind, write.value);
-  if (!checked.ok) {
-    throw new HttpError(400, checked.error);
+  const shaped = checkCredential(write.kind, write.value);
+  if (!shaped.ok) {
+    throw new HttpError(400, shaped.error);
   }
+  const checked = write.kind === "figma" ? { ...shaped, accountLabel: await verifyFigmaToken(shaped.value) } : shaped;
   const name = secretName(write.ownerOid, write.kind);
   await store.put(name, checked.value, { owner: write.ownerOid, kind: write.kind, via: write.via });
   await prisma.$transaction(async (tx) => {

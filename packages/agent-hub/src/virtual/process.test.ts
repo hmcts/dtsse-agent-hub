@@ -114,6 +114,14 @@ describe("redactTokens", () => {
     expect(redacted).toBe(`signed in with ${REDACTED} and ${REDACTED}`);
   });
 
+  it("should replace a Figma personal access token when one is in the text", () => {
+    // Arrange
+    const figma = `${"fi"}gd_${"Q7w8E9r0".repeat(3)}`;
+
+    // Act & Assert
+    expect(redactTokens(`token ${figma} saved`)).toBe(`token ${REDACTED} saved`);
+  });
+
   it("should keep the device code and the reason a sign-in failed, which are what the log is read for", () => {
     // Act & Assert
     expect(redactTokens("! First copy your one-time code: 7B7F-C198")).toBe("! First copy your one-time code: 7B7F-C198");

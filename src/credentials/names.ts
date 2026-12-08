@@ -3,14 +3,15 @@ import { DEV_OID_PREFIX } from "../agent-auth/dev.ts";
 /**
  * What a person's virtual agent needs on their behalf: a GitHub token, and the credential its model is reached with —
  * an Azure token cache on the gateway route, a Claude token on their own licence; if they want its Jenkins tools,
- * a Jenkins API token (which also needs Azure, for their Entra object id); their
+ * a Jenkins API token (which also needs Azure, for their Entra object id); if they want it to read their Figma
+ * files, a Figma personal access token; their
  * own CLAUDE.md, which is not a sign-in but is kept here because it may hold private context; if they want to
  * override the default, the git identity their agents commit as; and, if they want Jira and Confluence, the sign-in
  * of the Atlassian Teamwork Graph CLI, `twg`; and, if they connect Microsoft 365, the Microsoft Graph refresh token the hub
  * keeps for them, which unlike every other kind never leaves the hub
  * (`canPodReadCredential`).
  */
-export const CREDENTIAL_KINDS = ["github", "azure", "claude", "jenkins", "claude_md", "git_identity", "atlassian", "microsoft"] as const;
+export const CREDENTIAL_KINDS = ["github", "azure", "claude", "jenkins", "claude_md", "git_identity", "atlassian", "microsoft", "figma"] as const;
 
 export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 
