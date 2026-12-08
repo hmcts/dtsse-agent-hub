@@ -167,7 +167,7 @@ describe("tick boxes", () => {
   const single = (text: string): Parameters<typeof makePdf>[1] => [
     {
       texts: [
-        { text: "1.1 " + text, x: 28, y: 700 },
+        { text: `1.1 ${text}`, x: 28, y: 700 },
         { text: "I agree", x: 77, y: 673 }
       ],
       checkboxes: [{ name: "agree", x: 57, y: 670 }]
