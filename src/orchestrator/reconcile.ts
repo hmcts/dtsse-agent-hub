@@ -49,6 +49,8 @@ export interface ReconcileState {
   standby?: string | null;
   /** Set once the API server has refused this orchestrator a read of Services or Ingresses, so that is logged once. */
   exposureForbidden?: boolean;
+  /** When each visual regression Job was first seen with no running run, for `reconcileRuns`. */
+  orphanedJobs?: Map<string, number>;
 }
 
 export interface PassResult {
@@ -61,7 +63,7 @@ export interface PassResult {
 }
 
 export function initialState(): ReconcileState {
-  return { passes: 0, watching: new Map() };
+  return { passes: 0, watching: new Map(), orphanedJobs: new Map() };
 }
 
 /**
@@ -416,7 +418,8 @@ export async function reconcilePass(deps: ReconcileDeps, state: ReconcileState):
   if (deps.settings.runner !== null) {
     // Runs are a pass's second job: failing at them leaves the agents' work, done above, standing.
     try {
-      const runs = await reconcileRuns({ ...deps, runner: deps.settings.runner, cluster: deps.settings.cluster, now });
+      state.orphanedJobs ??= new Map();
+      const runs = await reconcileRuns({ ...deps, runner: deps.settings.runner, cluster: deps.settings.cluster, now, orphanedSince: state.orphanedJobs });
       result.claimed += runs.started;
       result.reported += runs.ended;
       result.errors += runs.errors;

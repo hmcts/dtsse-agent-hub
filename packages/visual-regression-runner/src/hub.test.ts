@@ -105,6 +105,17 @@ describe("createHubClient", () => {
     expect(sent[0]).toMatchObject({ url: expect.stringMatching(/\/end$/), body: { status: "cancelled", error: null, report_path: null } });
   });
 
+  it("should cut an error longer than the hub keeps, so the hub takes the run's status and log rather than refusing them", async () => {
+    // Arrange
+    const { client, sent } = hubAnswering(new Response(null, { status: 204 }));
+
+    // Act
+    await client.end({ status: "timed-out", error: "x".repeat(5_000), logTail: "the end of the log" });
+
+    // Assert
+    expect(sent[0]).toMatchObject({ body: { status: "timed-out", error: "x".repeat(2_000), log_tail: "the end of the log" } });
+  });
+
   it("should ask for upload addresses and page through the baseline with its cursor", async () => {
     // Arrange
     const { client, sent } = hubAnswering(

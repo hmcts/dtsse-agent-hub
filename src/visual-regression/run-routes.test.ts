@@ -130,9 +130,9 @@ describe("the visual regression run routes", () => {
     });
   });
 
-  it("should not let the runner say its run was lost, which is the orchestrator's to say", async () => {
+  it("should not let the runner end its run as queued or running, which are not endings", async () => {
     // Act
-    const response = await end.POST(request("POST", { status: "interrupted" }), context);
+    const response = await end.POST(request("POST", { status: "running" }), context);
 
     // Assert
     expect(response.status).toBe(400);

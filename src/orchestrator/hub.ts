@@ -104,7 +104,8 @@ export interface Hub {
   claimRuns(cluster: string): Promise<RunClaim>;
   recordRunJob(id: string, jobName: string): Promise<void>;
   /** Resolves when the run has ended, whether this ended it or its runner had already. */
-  endRun(id: string, body: RunEndBody): Promise<void>;
+  /** Whether this ended the run: false when it had ended already, which is its runner having ended it first. */
+  endRun(id: string, body: RunEndBody): Promise<boolean>;
   observed(id: string, body: ObservedBody): Promise<void>;
   applyFailed(id: string, body: ApplyFailedBody): Promise<void>;
   live(): Promise<LiveAgent[]>;
@@ -265,10 +266,12 @@ export function createHub({
     async endRun(id, body) {
       try {
         await call("POST", `/api/orchestrator/visual-regression-runs/${encodeURIComponent(id)}/end`, body);
+        return true;
       } catch (error) {
-        if (!(error instanceof HubError && error.status === 409)) {
-          throw error;
+        if (error instanceof HubError && error.status === 409) {
+          return false;
         }
+        throw error;
       }
     },
 

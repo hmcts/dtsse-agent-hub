@@ -186,6 +186,23 @@ describe("the pod's set-up route", () => {
     expect(member).toBe(403);
   });
 
+  it("should give an archived verification's owner and pod no draft, rather than refusing their reads", async () => {
+    // Arrange
+    const { alice, verificationId } = await setUp();
+    const conversation = await drafting(alice, verificationId);
+    await call("PUT", alice, verificationId, conversation, SETUP);
+    await archiveVerification(prisma, ALICE.oid, verificationId);
+
+    // Act
+    const draft = await setupDraft(prisma, ALICE.oid, verificationId);
+    const read = await call("GET", alice, verificationId, conversation);
+
+    // Assert
+    expect(draft).toBeNull();
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ verification: { archived: true }, draft: null });
+  });
+
   it("should refuse a set-up that is wrong, listing every problem and saving nothing", async () => {
     // Arrange
     const { alice, verificationId } = await setUp();

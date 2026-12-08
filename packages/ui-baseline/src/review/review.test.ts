@@ -7,6 +7,8 @@ import type { CompareSummary } from "../compare/compare.ts";
 import { type FakeReviewer, fakeReviewer } from "./fake-reviewer.test-helper.ts";
 import { buildPrompt, parseVerdicts, type ReviewItem, reviewFindings } from "./review.ts";
 
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn(), spawn: vi.fn() }));
 vi.mock("../system-command.ts", () => ({ systemCommand: (name: string) => name }));
 
@@ -159,7 +161,7 @@ describe("reviewFindings", () => {
     // Assert
     expect(spawn).not.toHaveBeenCalled();
     expect(result.totals.items).toBe(45);
-    expect((await readdir(out)).sort()).toEqual(["prompt-1.md", "prompt-2.md"]);
+    expect((await readdir(out)).sort(byCodePoint)).toEqual(["prompt-1.md", "prompt-2.md"]);
     const second = await readFile(path.join(out, "prompt-2.md"), "utf-8");
     expect(second).toContain("- id: f41");
     expect(second).not.toContain("- id: f40\n");

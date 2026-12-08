@@ -6,7 +6,8 @@ import { runVerification } from "./run.ts";
 
 /**
  * The Job's process: one run, named by the orchestrator in `RUN_ID`, reported to the hub at `HUB_URL` with
- * `RUN_TOKEN`. SIGTERM, which deleting the Job sends, stops the run at its next phase and still plays clean-up.
+ * `RUN_TOKEN`. SIGTERM stops the run at its next phase and still plays clean-up: as cancelled when the hub has said so,
+ * since deleting a cancelled run's Job sends one, and as interrupted when anything else sent it, such as a node drain.
  * `SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS=true` lets its steps reach services on private addresses, as HMCTS test
  * environments are from inside the cluster; each side's steps still reach only that side's own service.
  */

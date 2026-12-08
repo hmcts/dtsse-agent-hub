@@ -34,7 +34,7 @@ export interface VisualRegressionSweepOptions {
   deleteRunFiles?: RunFilesDeleter;
 }
 
-type Transaction = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function deleteFilesOf(runs: readonly { id: string; verificationId: string }[], deleteRunFiles: RunFilesDeleter): Promise<void> {
   for (const run of runs) {
@@ -42,53 +42,59 @@ async function deleteFilesOf(runs: readonly { id: string; verificationId: string
   }
 }
 
+/** What one sweep removes: verifications archived long enough, with their runs, and runs whose report has expired. */
+interface Due {
+  verifications: string[];
+  archivedRuns: { id: string; verificationId: string }[];
+  expiredRuns: { id: string; verificationId: string }[];
+}
+
 /**
  * Deletes a batch of the verifications archived longer ago than `archivedDays`, their team, pins, set-ups and runs with
- * them, and then a batch of expired runs; each run's files go before its row. Nothing is announced: an archived
- * verification is in nobody's list already, and nor is an expired run.
+ * them, and then a batch of runs whose report has expired. A current baseline has no expiry and is kept until another
+ * replaces it. Nothing is announced: an archived verification is in nobody's list already, and nor is an expired run.
  *
- * One pod sweeps per tick, under the transaction-scoped `pg_try_advisory_xact_lock` the other sweeps use. `undefined`
- * means another pod held the lock.
+ * What is due is chosen under the transaction-scoped `pg_try_advisory_xact_lock` the other sweeps use, in a transaction
+ * that does nothing else; `undefined` means another pod held the lock. The files go after it, outside any transaction,
+ * since a baseline can hold thousands of them and deleting them would outlast a transaction's timeout. Each row goes
+ * once its files have: a run whose files cannot be deleted is kept for the next sweep. Both deletes are idempotent, so a
+ * sweep on another pod that chose the same rows does no harm.
  */
 export async function sweepVisualRegression(prisma: PrismaClient, options: VisualRegressionSweepOptions = {}): Promise<number | undefined> {
   const { batch = VISUAL_REGRESSION_SWEEP_BATCH, archivedDays = ARCHIVED_VERIFICATION_DAYS, now = new Date(), deleteRunFiles = storedRunFiles() } = options;
-  return await prisma.$transaction(async (tx) => {
+  const due = await prisma.$transaction(async (tx): Promise<Due | undefined> => {
     const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(${VISUAL_REGRESSION_SWEEP_LOCK_KEY}) AS locked`;
     if (lock?.locked !== true) {
       return undefined;
     }
-    const due = await tx.$queryRaw<{ id: string }[]>`
+    const archived = await tx.$queryRaw<{ id: string }[]>`
       SELECT id::text AS id FROM visual_regression_verification
        WHERE archived_at < ${now}::timestamptz - make_interval(days => ${archivedDays}::int)
        ORDER BY archived_at, id
        LIMIT ${batch}::int
     `;
-    const ids = due.map((row) => row.id);
-    const runs = await tx.visualRegressionRun.findMany({ where: { verificationId: { in: ids } }, select: { id: true, verificationId: true } });
-    await deleteFilesOf(runs, deleteRunFiles);
-    const deleted = await tx.visualRegressionVerification.deleteMany({ where: { id: { in: ids } } });
-    await sweepExpiredRuns(tx, { batch, now, deleteRunFiles });
-    return deleted.count;
+    const verifications = archived.map((row) => row.id);
+    const archivedRuns = await tx.visualRegressionRun.findMany({
+      where: { verificationId: { in: verifications } },
+      select: { id: true, verificationId: true }
+    });
+    const expiredRuns = await tx.visualRegressionRun.findMany({
+      where: { expiresAt: { lt: now } },
+      select: { id: true, verificationId: true },
+      orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
+      take: batch
+    });
+    return { verifications, archivedRuns, expiredRuns };
   });
-}
-
-/**
- * Deletes a batch of runs whose report has expired, each one's files first, so a run whose files cannot be deleted is
- * kept for the next sweep. A current baseline has no expiry and is kept until another replaces it.
- */
-async function sweepExpiredRuns(
-  tx: Transaction,
-  { batch, now, deleteRunFiles }: { batch: number; now: Date; deleteRunFiles: RunFilesDeleter }
-): Promise<number> {
-  const expired = await tx.visualRegressionRun.findMany({
-    where: { expiresAt: { lt: now } },
-    select: { id: true, verificationId: true },
-    orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
-    take: batch
+  if (due === undefined) {
+    return undefined;
+  }
+  await deleteFilesOf(due.archivedRuns, deleteRunFiles);
+  const deleted = await prisma.visualRegressionVerification.deleteMany({
+    where: { id: { in: due.verifications }, archivedAt: { lt: new Date(now.getTime() - archivedDays * DAY_MS) } }
   });
-  const ids = expired.map((run) => run.id);
-  await deleteFilesOf(expired, deleteRunFiles);
-  const deleted = await tx.visualRegressionRun.deleteMany({ where: { id: { in: ids } } });
+  await deleteFilesOf(due.expiredRuns, deleteRunFiles);
+  await prisma.visualRegressionRun.deleteMany({ where: { id: { in: due.expiredRuns.map((run) => run.id) }, expiresAt: { lt: now } } });
   return deleted.count;
 }
 

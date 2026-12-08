@@ -160,12 +160,13 @@ export const runProgressBody = z
 
 /**
  * How the runner says a run ended: it passed, it was a check that found differences, it failed, it stopped because it was
- * cancelled, or it stopped itself at its time limit, leaving time to clean up. Being lost is for the orchestrator to say, since a runner that vanished says
+ * cancelled, it stopped itself at its time limit, leaving time to clean up, or its pod was stopped under it, as a node
+ * drain does, and it cleaned up in the time it was given. Being lost is for the orchestrator to say, since a runner that vanished says
  * nothing.
  */
 export const runEndBody = z
   .strictObject({
-    status: z.enum(["passed", "differs", "failed", "cancelled", "timed-out"]),
+    status: z.enum(["passed", "differs", "failed", "cancelled", "timed-out", "interrupted"]),
     summary: z.record(z.string(), z.unknown()).optional(),
     error: z.string().max(MAX_RUN_ERROR).nullable().optional(),
     report_path: z.string().min(1).max(1024).nullable().optional(),

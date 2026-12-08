@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ClaimedRun, Hub, RunClaim, RunEndBody, RunningRun } from "./hub.ts";
 import { type Job, type Kube, KubeError } from "./kube.ts";
 import type { Log } from "./log.ts";
-import { CANCEL_GRACE_MS, JOB_GRACE_MS, judgeRun, RUN_ID_LABEL, reconcileRuns, runJob, runJobName } from "./runs.ts";
+import { CANCEL_GRACE_MS, JOB_GRACE_MS, judgeRun, ORPHAN_GRACE_MS, RUN_ID_LABEL, reconcileRuns, runJob, runJobName } from "./runs.ts";
 import type { RunnerSpec } from "./settings.ts";
 
 const RUN = "0f8a6a1e-1234-4000-8000-000000000001";
@@ -60,7 +60,7 @@ describe("runJob", () => {
     });
     expect(manifest.spec).toMatchObject({
       backoffLimit: 0,
-      activeDeadlineSeconds: 10_800,
+      activeDeadlineSeconds: 10_800 + 15 * 60 + 300,
       ttlSecondsAfterFinished: 86_400,
       template: {
         spec: {
@@ -184,6 +184,7 @@ function setup(claim: RunClaim, jobs: Job[] = []) {
   const recorded: string[] = [];
   const ended: { id: string; body: RunEndBody }[] = [];
   const refusing = new Set<string>();
+  const endedAlready = new Set<string>();
   const hub = {
     claimRuns: async () => claim,
     recordRunJob: async (id: string, name: string) => {
@@ -193,13 +194,24 @@ function setup(claim: RunClaim, jobs: Job[] = []) {
       if (refusing.has(id)) {
         throw new Error("the hub is down");
       }
+      if (endedAlready.has(id)) {
+        return false;
+      }
       ended.push({ id, body });
+      return true;
     }
   } as unknown as Hub;
   const logs: { level: string; message: string; fields?: Record<string, unknown> }[] = [];
   const log: Log = (level, message, fields) => logs.push({ level, message, fields });
-  const deps = { kube, hub, runner: RUNNER, cluster: "cft-preview-00", log, now: () => T0 + JOB_GRACE_MS };
-  return { store, calls, failing, recorded, ended, refusing, logs, pass: () => reconcileRuns(deps) };
+  const clock = { at: T0 + JOB_GRACE_MS };
+  const deps = { kube, hub, runner: RUNNER, cluster: "cft-preview-00", log, now: () => clock.at, orphanedSince: new Map<string, number>() };
+  /** A pass, and then another once an orphaned Job has been left the grace it gets. */
+  const passAfterGrace = async () => {
+    await reconcileRuns(deps);
+    clock.at += ORPHAN_GRACE_MS;
+    return await reconcileRuns(deps);
+  };
+  return { store, calls, failing, recorded, ended, refusing, endedAlready, logs, clock, pass: () => reconcileRuns(deps), passAfterGrace };
 }
 
 describe("reconcileRuns", () => {
@@ -324,11 +336,38 @@ describe("reconcileRuns", () => {
     ]);
 
     // Act
-    const result = await t.pass();
+    const result = await t.passAfterGrace();
 
     // Assert
     expect(result).toEqual({ started: 0, ended: 0, errors: 0, orphans: 1 });
     expect(t.calls.filter((call) => call.startsWith("delete"))).toEqual([`delete ${runJobName(OTHER)} Foreground`]);
+  });
+
+  it("should leave an orphaned Job for its grace, as a runner that has just ended its run is still exiting", async () => {
+    // Arrange
+    const t = setup({ active: true, runs: [], running: [] }, [job(OTHER)]);
+
+    // Act
+    const first = await t.pass();
+    t.clock.at += ORPHAN_GRACE_MS - 1;
+    const second = await t.pass();
+
+    // Assert
+    expect([first.orphans, second.orphans]).toEqual([0, 0]);
+    expect(t.calls.filter((call) => call.startsWith("delete"))).toEqual([]);
+  });
+
+  it("should neither count nor log a run its runner ended while the pass was reading its Job", async () => {
+    // Arrange
+    const t = setup({ active: true, runs: [], running: [running()] }, [job(RUN, { succeeded: 1, conditions: [{ type: "Complete", status: "True" }] })]);
+    t.endedAlready.add(RUN);
+
+    // Act
+    const result = await t.pass();
+
+    // Assert
+    expect(result).toEqual({ started: 0, ended: 0, errors: 0, orphans: 0 });
+    expect(t.logs.filter((entry) => entry.message === "ended a visual regression run its runner could not")).toEqual([]);
   });
 
   it("should count an orphaned Job it could not delete as an error", async () => {
@@ -337,7 +376,7 @@ describe("reconcileRuns", () => {
     t.failing.add(`delete ${runJobName(OTHER)} Foreground`);
 
     // Act
-    const result = await t.pass();
+    const result = await t.passAfterGrace();
 
     // Assert
     expect(result).toEqual({ started: 0, ended: 0, errors: 1, orphans: 0 });

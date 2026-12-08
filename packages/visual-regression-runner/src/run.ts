@@ -68,9 +68,9 @@ const DEFAULT_MARGIN_MS = 10 * 60_000;
 const DEFAULT_HEARTBEAT_MS = 30_000;
 
 class Stopped extends Error {
-  readonly status: "cancelled" | "timed-out";
+  readonly status: "cancelled" | "timed-out" | "interrupted";
 
-  constructor(status: "cancelled" | "timed-out", message: string) {
+  constructor(status: "cancelled" | "timed-out" | "interrupted", message: string) {
     super(message);
     this.status = status;
   }
@@ -137,8 +137,13 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     }
   };
   const stopIfAsked = () => {
-    if (cancelled || options.signal?.aborted) {
+    if (cancelled) {
       throw new Stopped("cancelled", "the run was cancelled");
+    }
+    // A SIGTERM the hub did not ask for: a node drained, an upgrade, a pod preempted. Deleting a cancelled run's Job
+    // sends one too, but by then the hub has said so and `cancelled` is set.
+    if (options.signal?.aborted) {
+      throw new Stopped("interrupted", "the runner's pod was stopped before the run finished, such as for a node drain");
     }
     if (now() > deadline) {
       throw new Stopped("timed-out", `the run reached its limit of ${Math.round(spec.limit_seconds / 60)} minutes`);
@@ -197,20 +202,29 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
       const count = await downloadBaseline(options.hub, dirs.reference, options.fetch);
       log.line(`${count} baseline files`);
       await phase("compare", 3);
+      // The baseline holds the verification's whole scope, and a check captures only its own, so each comparison keeps
+      // to what this check captured; the rest of the baseline is not missing from it.
       const pages = await engine.compareRuns({
         source: path.join(dirs.reference, "pages"),
         target: path.join(dirs.captured, "pages"),
-        out: path.join(dirs.compare, "pages")
+        out: path.join(dirs.compare, "pages"),
+        only: spec.pages.map((page) => page.id)
       });
       step(1, 3);
       const journeys = await engine.compareJourneys({
         source: path.join(dirs.reference, "journeys"),
         target: path.join(dirs.captured, "journeys"),
-        out: path.join(dirs.compare, "journeys")
+        out: path.join(dirs.compare, "journeys"),
+        only: spec.journeys.map((journey) => journey.id)
       });
       step(2, 3);
       const filesDir = path.join(dirs.compare, "files");
-      const compared = await engine.compareFileRuns({ source: path.join(dirs.reference, "files"), target: path.join(dirs.captured, "files"), out: filesDir });
+      const compared = await engine.compareFileRuns({
+        source: path.join(dirs.reference, "files"),
+        target: path.join(dirs.captured, "files"),
+        out: filesDir,
+        only: spec.files.map((file) => file.id)
+      });
       compare = { pages, journeys, files: compared, filesDir };
     }
 

@@ -22,6 +22,17 @@ export const JOB_GRACE_MS = 2 * 60_000;
 export const CANCEL_GRACE_MS = 10 * 60_000;
 /** Time for the runner to play its clean-up once it is told to stop. */
 const TERMINATION_GRACE_SECONDS = 300;
+/**
+ * What the Job's deadline allows beyond the run's limit. The deadline counts from when the Job is made, so it includes
+ * waiting for a node and pulling the image, and the runner counts its own limit from when it starts; without this a
+ * slow start would let Kubernetes kill the pod before the runner's clean-up margin came round.
+ */
+const START_ALLOWANCE_SECONDS = 15 * 60;
+/**
+ * How long a Job whose run the hub no longer has running is left before it is deleted: a runner that has just ended its
+ * run is still exiting, and deleting its Job then loses the logs `ttlSecondsAfterFinished` keeps.
+ */
+export const ORPHAN_GRACE_MS = 2 * 60_000;
 /** How long a finished Job stays for `kubectl logs`, after the run has ended. */
 const FINISHED_TTL_SECONDS = 24 * 60 * 60;
 /** The runner image's own user, made with this uid so that the pod can name it. */
@@ -38,7 +49,7 @@ function runLabels(runId: string): Record<string, string> {
 }
 
 /**
- * The run's Job: one pod, never restarted, stopped at the run's limit. The runner's token is a plain value in the pod's
+ * The run's Job: one pod, never restarted, stopped at the run's limit and what it took to start. The runner's token is a plain value in the pod's
  * environment, as a virtual agent's launch token is, so the orchestrator needs no access to Secrets; it works only for
  * this run and only while it runs.
  */
@@ -50,7 +61,7 @@ export function runJob(spec: RunnerSpec, run: ClaimedRun): Job {
     metadata: { name: runJobName(run.id), namespace: spec.namespace, labels: tagged },
     spec: {
       backoffLimit: 0,
-      activeDeadlineSeconds: run.limit_seconds,
+      activeDeadlineSeconds: run.limit_seconds + START_ALLOWANCE_SECONDS + TERMINATION_GRACE_SECONDS,
       ttlSecondsAfterFinished: FINISHED_TTL_SECONDS,
       template: {
         metadata: { labels: tagged },
@@ -149,6 +160,8 @@ export interface RunsDeps {
   cluster: string;
   log: Log;
   now: () => number;
+  /** When each Job was first seen with no running run, by Job name, kept across passes. */
+  orphanedSince?: Map<string, number>;
 }
 
 export interface RunsResult {
@@ -193,7 +206,10 @@ async function settle({ kube, hub, log }: RunsDeps, run: RunningRun, job: Job | 
     return false;
   }
   if (verdict.act === "end") {
-    await hub.endRun(run.id, { status: verdict.status, error: verdict.error });
+    // The running list is read before the Jobs, so a runner that ended its run in between looks like one that could not.
+    if (!(await hub.endRun(run.id, { status: verdict.status, error: verdict.error }))) {
+      return false;
+    }
     log("warn", "ended a visual regression run its runner could not", { run: run.id, status: verdict.status, error: verdict.error });
     return true;
   }
@@ -265,8 +281,16 @@ async function settleRunning(
 /** Deletes the Jobs of runs the hub no longer has running here, which it has ended for want of a word from their runner. */
 async function deleteOrphans(deps: RunsDeps, runningRuns: readonly RunningRun[], jobs: ReadonlyMap<string, Job>, result: RunsResult): Promise<void> {
   const running = new Set(runningRuns.map((run) => run.id));
+  const since = deps.orphanedSince ?? new Map<string, number>();
+  const orphans = new Set<string>();
   for (const [runId, job] of jobs) {
     if (running.has(runId) || finished(job) || job.metadata.deletionTimestamp !== undefined) {
+      continue;
+    }
+    orphans.add(job.metadata.name);
+    const first = since.get(job.metadata.name) ?? deps.now();
+    since.set(job.metadata.name, first);
+    if (deps.now() - first < ORPHAN_GRACE_MS) {
       continue;
     }
     try {
@@ -277,5 +301,8 @@ async function deleteOrphans(deps: RunsDeps, runningRuns: readonly RunningRun[],
       result.errors += 1;
       deps.log("error", "could not delete an orphaned visual regression Job", { run: runId, error: describeError(error) });
     }
+  }
+  for (const name of [...since.keys()].filter((name) => !orphans.has(name))) {
+    since.delete(name);
   }
 }

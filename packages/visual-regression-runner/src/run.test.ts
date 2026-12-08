@@ -122,7 +122,7 @@ describe("runVerification ending early", () => {
     expect(service.seeded.size).toBe(0);
   });
 
-  it("should stop as cancelled when the process is told to stop", async () => {
+  it("should stop as interrupted, not cancelled, when the process is told to stop by anything but the hub", async () => {
     // Arrange
     const fake = fakeHub(specFor(service.url));
     const stop = new AbortController();
@@ -140,7 +140,7 @@ describe("runVerification ending early", () => {
     });
 
     // Assert
-    expect(outcome.status).toBe("cancelled");
+    expect(outcome).toMatchObject({ status: "interrupted", error: "the runner's pod was stopped before the run finished, such as for a node drain" });
     expect(service.requests).toEqual([]);
   });
 
@@ -289,6 +289,34 @@ describe("runVerification reporting as it goes", () => {
     expect(outcome.status).toBe("passed");
     expect(outcome.logTail).toContain("not given by the service: excel (404)");
     expect(outcome.logTail).toMatch(/clean-up failed: Remove nowhere: /);
+  });
+
+  it("should compare only the pages, journeys and files the check captured, not the whole of the baseline", async () => {
+    // Arrange
+    const spec = specFor(service.url, { kind: "check" });
+    const fake = fakeHub(spec);
+    const asked: unknown[] = [];
+    const recording: Engine = {
+      ...NEVER_CAPTURE,
+      compareRuns: async (options) => {
+        asked.push(options.only);
+        return { totals: { pairs: 0, match: 0, differs: 0, notCaptured: 0, accessibility: 0 } } as never;
+      },
+      compareJourneys: async (options) => {
+        asked.push(options.only);
+        return null as never;
+      },
+      compareFileRuns: async (options) => {
+        asked.push(options.only);
+        return null as never;
+      }
+    };
+
+    // Act
+    await runVerification({ hub: fake.hub, workDir: await workDir(), engine: recording, addresses: PRIVATE, fetch: fake.fetch, write: () => undefined });
+
+    // Assert
+    expect(asked).toEqual([spec.pages.map((page) => page.id), spec.journeys.map((journey) => journey.id), spec.files.map((file) => file.id)]);
   });
 
   it("should end a check that finds the target differs from its baseline as differs, with no error", async () => {

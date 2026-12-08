@@ -7,6 +7,8 @@ import { launchChromium } from "./browser.ts";
 import { captureBatch, captureBatches } from "./capture-batch.ts";
 import { type CaptureResult, type CaptureTarget, captureTarget } from "./capture-target.ts";
 
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
 vi.mock("./browser.ts", () => ({ launchChromium: vi.fn() }));
 vi.mock("./capture-target.ts", () => ({ captureTarget: vi.fn() }));
 
@@ -48,7 +50,7 @@ describe("captureBatch", () => {
     const results = await captureBatch(targetsFile, { outDir }, 2);
 
     // Assert
-    expect(results.map((r) => `${r.id} ${r.locale}`).sort()).toEqual(["about en", "faq cy", "home cy", "home en"]);
+    expect(results.map((r) => `${r.id} ${r.locale}`).sort(byCodePoint)).toEqual(["about en", "faq cy", "home cy", "home en"]);
     expect(captureTarget).toHaveBeenCalledTimes(4);
     expect(vi.mocked(captureTarget).mock.calls[0][1]).not.toHaveProperty("locales");
     await expect(stat(path.join(outDir, "stale.txt"))).rejects.toThrow();
@@ -204,13 +206,13 @@ describe("captureBatch", () => {
 
     // Assert
     expect(captureTarget).toHaveBeenCalledTimes(3);
-    expect(results.map((r) => `${r.state} ${r.ok}`).sort()).toEqual(["default true", "mobile true"]);
+    expect(results.map((r) => `${r.state} ${r.ok}`).sort(byCodePoint)).toEqual(["default true", "mobile true"]);
     expect(await readFile(path.join(outDir, "home/en/default/page.png"), "utf-8")).toBe("png");
     const index = (await readFile(path.join(outDir, "index.jsonl"), "utf-8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line).state);
-    expect(index.sort()).toEqual(["default", "mobile"]);
+    expect(index.sort(byCodePoint)).toEqual(["default", "mobile"]);
   });
 
   it("should record a failed default state and relaunch the browser when a capture throws after the browser dies", async () => {
@@ -258,7 +260,7 @@ describe("captureBatch", () => {
     const results = await captureBatch(targetsFile, { outDir }, 1);
 
     // Assert
-    expect(results.map((r) => `${r.id} ${r.ok}`).sort()).toEqual(["a true", "b true"]);
+    expect(results.map((r) => `${r.id} ${r.ok}`).sort(byCodePoint)).toEqual(["a true", "b true"]);
     expect(launchChromium).toHaveBeenCalledTimes(3);
     expect(console.log).toHaveBeenCalledWith("FAIL a en/default — out of memory");
     expect(live.close).toHaveBeenCalledTimes(1);
@@ -289,7 +291,7 @@ describe("captureBatches", () => {
     );
 
     // Assert
-    expect(results.map((batch) => batch.map((r) => `${r.id} ${r.locale}`).sort())).toEqual([["civil en"], ["home cy", "home en"]]);
+    expect(results.map((batch) => batch.map((r) => `${r.id} ${r.locale}`).sort(byCodePoint))).toEqual([["civil en"], ["home cy", "home en"]]);
     expect(vi.mocked(captureTarget).mock.calls.map(([, target, settings]) => `${target.id} ${settings.outDir}`)).toEqual(
       expect.arrayContaining([`civil ${lists.outDir}`, `home ${pages.outDir}`])
     );

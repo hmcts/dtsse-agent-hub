@@ -9,6 +9,8 @@ import { settle } from "../capture/settle.ts";
 import type { JourneySuite } from "./journey.ts";
 import { runJourneys } from "./run-journeys.ts";
 
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
 vi.mock("../capture/browser.ts", async () => ({
   launchChromium: vi.fn(),
   acceptsUnverifiedCertificate: (await vi.importActual<typeof import("../capture/browser.ts")>("../capture/browser.ts")).acceptsUnverifiedCertificate
@@ -318,6 +320,6 @@ describe("runJourneys", () => {
     await runJourneys(moduleFile, { outDir, locales: ["en"], only: [] });
 
     // Assert
-    expect((await readdir(outDir)).sort()).toEqual(["index.jsonl", "search"]);
+    expect((await readdir(outDir)).sort(byCodePoint)).toEqual(["index.jsonl", "search"]);
   });
 });

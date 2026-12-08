@@ -220,10 +220,16 @@ describe("createHub's visual regression runs", () => {
     ]);
   });
 
+  it("should say it ended the run when the hub took the end", async () => {
+    const { hub } = hubWith([new Response(null, { status: 204 })]);
+
+    await expect(hub.endRun(RUN, { status: "interrupted", error: "lost" })).resolves.toBe(true);
+  });
+
   it("should take a run that has ended already as ended, and fail on any other refusal", async () => {
     const { hub } = hubWith([json(409, { error: "a run that is passed cannot become interrupted" }), json(404, { error: "that run is not there" })]);
 
-    await expect(hub.endRun(RUN, { status: "interrupted", error: "lost" })).resolves.toBeUndefined();
+    await expect(hub.endRun(RUN, { status: "interrupted", error: "lost" })).resolves.toBe(false);
     await expect(hub.endRun(RUN, { status: "interrupted", error: "lost" })).rejects.toThrow(
       new HubError("POST /api/orchestrator/visual-regression-runs/0f8a6a1e-1234-4000-8000-000000000001/end: 404 that run is not there", 404)
     );

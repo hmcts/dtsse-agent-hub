@@ -138,18 +138,25 @@ sequenceDiagram
    per verification, because a verification's runs share test accounts and seeded data, and is handed each run's own
    token, which the hub keeps only the hash of.
 3. **Started.** It applies a Job per run (`src/orchestrator/runs.ts`) from `VISUAL_REGRESSION_RUNNER_IMAGE`, with no
-   retries, `activeDeadlineSeconds` set to the run's limit of three hours, five minutes to stop and clean up when told to,
-   and kept for a day after it finishes for `kubectl logs`.
+   retries, five minutes to stop and clean up when told to, and kept for a day after it finishes for `kubectl logs`. Its
+   `activeDeadlineSeconds` is the run's limit of three hours plus 15 minutes for waiting on a node and pulling the image,
+   and those five minutes: the deadline counts from when the Job is made and the runner's limit from when it starts, so
+   the runner reaches its own limit, and cleans up, before Kubernetes stops it.
 4. **Run.** The runner (`packages/visual-regression-runner`) reads its spec (`GET /api/visual-regression-runs/{id}/spec`),
    then plays its phases: set-up, sign-in, pages, journeys, files, and, for a check, fetching the baseline and comparing.
    It reports its phase and the end of its log every 30 seconds (`progress`), which is also how it hears of a cancel, and
-   stops at the next phase when cancelled or within ten minutes of its limit, so its clean-up still has time.
+   stops at the next phase when cancelled, when its pod is told to stop by anything else (`interrupted`), or within ten
+   minutes of its limit, so its clean-up still has time. A check compares only the pages, journeys and files its scope
+   selects, so a narrowed check is not told the rest of the baseline is missing.
 5. **Reported.** It writes the report, uploads it through signed links (`uploads`), and a baseline's captures beside it,
    then ends the run (`end`) with its status, summary and error. Clean-up plays whatever happened.
 6. **Watched.** Each pass, the orchestrator ends a running run whose runner could not: `interrupted` when its Job is lost,
    failed or finished without ending it, `timed-out` when the Job reached its deadline, and `cancelled` when a cancelled
-   run's Job is gone. A cancelled run whose runner has not stopped within ten minutes has its Job deleted.
-7. **Read.** The team opens the report from the run's page, through a ticket for the viewer's host. The sweep deletes a
+   run's Job is gone. A cancelled run whose runner has not stopped within ten minutes has its Job deleted, and so is a
+   Job whose run the hub no longer has running, once it has stayed so for two minutes: a runner that has just ended its
+   run is still exiting, and its Job is kept a day for its logs.
+7. **Read.** The team opens the report from the run's page, through a ticket for the viewer's host. The sweep, which
+   chooses what is due in a short transaction and deletes the files outside it, deletes a
    run's files and row once it expires.
 
 ## Set-up and runs
@@ -172,7 +179,7 @@ A run ends in one of these statuses, which the Runs tab explains to the team (`R
 | `failed` | Failed | The run could not finish: a service did not answer, a set-up step broke. Its error says why |
 | `cancelled` | Cancelled | Stopped by the owner or whoever started it |
 | `timed-out` | Timed out | It reached its time limit |
-| `interrupted` | Interrupted | The orchestrator ended it because the runner could not: its Job was lost, failed or never started |
+| `interrupted` | Interrupted | It stopped for a reason outside the run: its pod was told to stop, as a node drain does, or the orchestrator ended it because its Job was lost, failed or never started |
 
 Keeping `differs` apart from `failed` matters because they call for different things: differences are for the team
 to judge in the report, and a failure is a run to fix and start again.

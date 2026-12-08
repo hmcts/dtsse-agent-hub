@@ -1,3 +1,4 @@
+import { canChangeVisualRegression } from "../access/rules.ts";
 import { HttpError } from "../agent-api/http.ts";
 import { MAX_SECRETS_PER_PROJECT, openScenarioSecrets, sealScenarioSecrets } from "../feedback/scenario-secrets.ts";
 import { clientPrisma } from "../store/client-namespace.ts";
@@ -113,10 +114,16 @@ export async function saveSetup(
   return saved;
 }
 
-/** The set-up the Assistant last drafted, for its owner alone, or null when there is none to review. */
+/**
+ * The set-up the Assistant last drafted, for its owner alone, or null when there is none to review. An archived
+ * verification has none, since nothing can be saved on it, rather than refusing the read its pages make.
+ */
 export async function setupDraft(db: Database, viewerOid: string, verificationId: string): Promise<SetupDraftView | null> {
-  await ownedVerification(db, viewerOid, verificationId);
-  return await draftOf(db, verificationId);
+  const { verification, access } = await teamVerification(db, viewerOid, verificationId);
+  if (!canChangeVisualRegression(access)) {
+    throw new HttpError(403, "only the verification's owner reviews its draft");
+  }
+  return verification.archivedAt === null ? await draftOf(db, verificationId) : null;
 }
 
 async function draftOf(db: Database, verificationId: string): Promise<SetupDraftView | null> {

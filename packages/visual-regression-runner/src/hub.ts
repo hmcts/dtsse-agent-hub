@@ -14,7 +14,7 @@ export interface RunProgressReport {
 }
 
 export interface RunEndReport {
-  status: "passed" | "differs" | "failed" | "cancelled" | "timed-out";
+  status: "passed" | "differs" | "failed" | "cancelled" | "timed-out" | "interrupted";
   summary?: Record<string, unknown>;
   error?: string | null;
   reportPath?: string | null;
@@ -56,6 +56,11 @@ export class HubRefused extends Error {
 }
 
 const RETRY_MS = 2_000;
+/**
+ * The longest error the hub keeps (`MAX_RUN_ERROR` in the hub's src/visual-regression/limits.ts), which refuses a
+ * longer one. A Playwright error with its call log passes it easily, so the end is cut to fit rather than refused.
+ */
+const MAX_RUN_ERROR = 2_000;
 
 /** The hub's refusal of a call, with the reason it gave, or its status when it gave none. */
 async function refusal(response: Response, route: string): Promise<HubRefused> {
@@ -109,7 +114,7 @@ export function createHubClient(options: HubClientOptions): HubClient {
       await call("POST", "end", {
         status: report.status,
         summary: report.summary,
-        error: report.error ?? null,
+        error: report.error == null ? null : report.error.slice(0, MAX_RUN_ERROR),
         report_path: report.reportPath ?? null,
         log_tail: report.logTail
       });
