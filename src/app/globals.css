@@ -176,6 +176,11 @@ body {
 }
 
 @media print {
+  .asst-print-sheet * {
+    color: #000;
+    background: transparent;
+  }
+
   html:has(.asst-print-sheet),
   html:has(.asst-print-sheet) > body {
     height: auto;
@@ -193,11 +198,6 @@ body {
     color: #000;
     font-size: 11pt;
     line-height: 1.5;
-  }
-
-  .asst-print-sheet * {
-    color: #000;
-    background: transparent;
   }
 
   .asst-print-sheet h1 {
