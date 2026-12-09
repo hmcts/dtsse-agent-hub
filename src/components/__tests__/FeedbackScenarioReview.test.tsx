@@ -196,7 +196,7 @@ describe("ScenarioPanel with a demo script", () => {
 
     expect(onDemo).toHaveBeenCalledOnce();
     expect(onStart).not.toHaveBeenCalled();
-    expect(screen.getByText("Demo also shows the presenter’s script beside it.")).toBeTruthy();
+    expect(screen.getByText("Demo also opens the presenter’s script in a tab of its own, so you can share just this one.")).toBeTruthy();
   });
 
   it("should show Setting up… on Demo, and hold both buttons, while a run Demo began is set up", () => {

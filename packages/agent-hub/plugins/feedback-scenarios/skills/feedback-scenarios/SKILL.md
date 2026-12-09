@@ -75,8 +75,9 @@ stories of your own or change a story's words to suit a recipe; say in your repo
 ### A demo script
 
 A scenario may also carry `demo`: the script someone reads aloud in a sprint demo, beside the live prototype. On the
-review page a scenario with a demo has a **Demo** button next to Start, which sets the prototype up as Start does and
-then shows the script in the right-hand panel. Write one only when you are asked to. A scenario's `demo`:
+review page a scenario with a demo has a **Demo** button next to Start, which opens the script in a tab of its own, so
+the presenter can share only the prototype's tab, and sets the prototype up as Start does. Write one only when you are
+asked to. A scenario's `demo`:
 
 ```json
 {

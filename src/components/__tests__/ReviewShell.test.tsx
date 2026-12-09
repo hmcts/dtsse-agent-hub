@@ -1012,6 +1012,16 @@ describe("ReviewShell's refusals and dialogs", () => {
       sections: [{ title: "Walkthrough", steps: [{ say: "I start on the statement page.", do: "Enter 1 9 2026", images: [{ name: "s01-start.png" }] }] }]
     };
     const PRESENTED = { ...SCENARIO, hasDemo: true, demo: DEMO };
+    const SCRIPT_URL = `/review/${TOKEN}/script/s1`;
+    const SCRIPT_TAB = "agent-hub-demo-script-s1";
+    const BLOCKED = "Your browser blocked the script's tab, so it's beside the prototype instead. Allow pop-ups for the hub to open it in its own tab.";
+
+    /** The browser's `window.open`, answering a tab that can be focused, or null as a pop-up blocker does. */
+    function browserOpens(tab: boolean) {
+      const focus = vi.fn();
+      const open = vi.spyOn(window, "open").mockImplementation(() => (tab ? ({ focus } as unknown as Window) : null));
+      return { open, focus };
+    }
 
     async function demoScenario(): Promise<void> {
       fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
@@ -1019,9 +1029,31 @@ describe("ReviewShell's refusals and dialogs", () => {
       await settle();
     }
 
-    it("should set the scenario up as Start does, then open the prototype on it with the script in place of the comments", async () => {
+    it("should open the script in its own named tab inside the Demo click, before the run is asked for", async () => {
+      groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+      runAnswers = [{ status: "ready" }];
+      shell();
+      await settle();
+      let runsWhenOpened = -1;
+      const focus = vi.fn();
+      const open = vi.spyOn(window, "open").mockImplementation(() => {
+        runsWhenOpened = calls.filter((call) => call.url.endsWith("/runs")).length;
+        return { focus } as unknown as Window;
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Demo" }));
+
+      // Called synchronously in the click: a pop-up blocker allows a tab only inside the user's gesture.
+      expect(open).toHaveBeenCalledExactlyOnceWith(SCRIPT_URL, SCRIPT_TAB);
+      expect(runsWhenOpened).toBe(0);
+      expect(focus).toHaveBeenCalledOnce();
+    });
+
+    it("should set the scenario up as Start does and keep the comments rail, with no script in the shared tab", async () => {
       groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
       runAnswers = [{ status: "running", steps: ["Sign in"] }, { status: "ready" }];
+      browserOpens(true);
       shell();
       await settle();
 
@@ -1032,51 +1064,33 @@ describe("ReviewShell's refusals and dialogs", () => {
 
       expect(calls.filter((call) => call.url.endsWith("/scenarios/s1/runs") && call.method === "POST")).toHaveLength(1);
       expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/_scenario/r1`);
-      const script = screen.getByRole("complementary", { name: "Demo script" });
-      expect(within(script).getByText("I start on the statement page.")).toBeTruthy();
-      expect(within(script).getByText("Walkthrough")).toBeTruthy();
-      expect((script.querySelector("img") as HTMLImageElement).getAttribute("src")).toBe(`${BASE}/scenarios/s1/demo-images/s01-start.png`);
-      expect(screen.queryByRole("complementary", { name: "Comments on this page" })).toBeNull();
-      expect(screen.getByText("Scenario ready: Start a claim. The demo script is in the right-hand panel.")).toBeTruthy();
-    });
-
-    it("should switch between the script and the comments, and close the demo back to the comments", async () => {
-      groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
-      runAnswers = [{ status: "ready" }];
-      shell();
-      await settle();
-      await demoScenario();
-      await settle(1000);
-
-      fireEvent.click(screen.getByRole("button", { name: "Comments" }));
-      expect(screen.getByRole("complementary", { name: "Comments on this page" })).toBeTruthy();
       expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Script" }));
-      fireEvent.click(screen.getByRole("button", { name: "Close demo" }));
-
-      expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
+      expect(screen.queryByText("I start on the statement page.")).toBeNull();
       expect(screen.getByRole("complementary", { name: "Comments on this page" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Script" })).toBeNull();
+      expect(screen.queryByText(BLOCKED)).toBeNull();
+      expect(screen.getByText("Scenario ready: Start a claim")).toBeTruthy();
     });
 
-    it("should bring the comments back to write one, from the script", async () => {
+    it("should bring the same tab back with Open script while the scenario is set up", async () => {
       groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
       runAnswers = [{ status: "ready" }];
+      const { open, focus } = browserOpens(true);
       shell();
       await settle();
       await demoScenario();
       await settle(1000);
-      await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
 
-      fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
-      await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+      fireEvent.click(screen.getByRole("button", { name: "Open script" }));
 
-      expect(screen.getByRole("combobox", { name: "Your comment" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Comments" }).getAttribute("aria-pressed")).toBe("true");
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenLastCalledWith(SCRIPT_URL, SCRIPT_TAB);
+      expect(focus).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
     });
 
-    it("should keep the comments rail, and show no script, when a scenario with a demo is started with Start", async () => {
-      groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+    it("should offer no Open script for a scenario with no demo", async () => {
+      groups = GROUPS;
       runAnswers = [{ status: "ready" }];
       shell();
       await settle();
@@ -1085,40 +1099,137 @@ describe("ReviewShell's refusals and dialogs", () => {
       fireEvent.click(screen.getByRole("button", { name: "Start" }));
       await settle(1000);
 
+      expect(screen.getByRole("button", { name: "Restart scenario" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Open script" })).toBeNull();
+    });
+
+    it("should keep the comments rail, and open no tab, when a scenario with a demo is started with Start", async () => {
+      groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+      runAnswers = [{ status: "ready" }];
+      const { open } = browserOpens(true);
+      shell();
+      await settle();
+
+      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Start" }));
+      await settle(1000);
+
+      expect(open).not.toHaveBeenCalled();
       expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/_scenario/r1`);
       expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
       expect(screen.getByRole("complementary", { name: "Comments on this page" })).toBeTruthy();
     });
 
-    it("should keep the script open across Restart scenario", async () => {
-      groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
-      runAnswers = [{ status: "ready" }, { status: "ready" }];
-      shell();
-      await settle();
-      await demoScenario();
-      await settle(1000);
+    describe("when the browser blocks the script's tab", () => {
+      beforeEach(() => {
+        browserOpens(false);
+      });
 
-      fireEvent.click(screen.getByRole("button", { name: "Restart scenario" }));
-      await settle(1000);
+      it("should say so, then show the script in place of the comments once the scenario is set up", async () => {
+        groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+        runAnswers = [{ status: "running", steps: ["Sign in"] }, { status: "ready" }];
+        shell();
+        await settle();
 
-      expect(calls.filter((call) => call.url.endsWith("/scenarios/s1/runs") && call.method === "POST")).toHaveLength(2);
-      expect(screen.getByRole("complementary", { name: "Demo script" })).toBeTruthy();
-    });
+        await demoScenario();
+        expect(screen.getByRole("alert").textContent).toContain(BLOCKED);
+        await settle(1000);
+        await settle(1000);
 
-    it("should open the script with a demo that became ready after its panel was closed", async () => {
-      groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
-      runAnswers = [{ status: "ready" }];
-      shell();
-      await settle();
-      fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
-      fireEvent.click(screen.getByRole("button", { name: "Demo" }));
-      fireEvent.click(screen.getByRole("button", { name: "Close" }));
-      await settle(1000);
+        expect(frame().getAttribute("src")).toBe(`${VIEWER}/f/${TOKEN}/_scenario/r1`);
+        const script = screen.getByRole("complementary", { name: "Demo script" });
+        expect(within(script).getByText("I start on the statement page.")).toBeTruthy();
+        expect(within(script).getByText("Walkthrough")).toBeTruthy();
+        expect((script.querySelector("img") as HTMLImageElement).getAttribute("src")).toBe(`${BASE}/scenarios/s1/demo-images/s01-start.png`);
+        expect(screen.queryByRole("complementary", { name: "Comments on this page" })).toBeNull();
+        expect(screen.getByText("Scenario ready: Start a claim. The demo script is in the right-hand panel, since its own tab was blocked.")).toBeTruthy();
+      });
 
-      expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+      it("should switch between the script and the comments, and close the demo back to the comments", async () => {
+        groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+        runAnswers = [{ status: "ready" }];
+        shell();
+        await settle();
+        await demoScenario();
+        await settle(1000);
 
-      expect(screen.getByRole("complementary", { name: "Demo script" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+        expect(screen.getByRole("complementary", { name: "Comments on this page" })).toBeTruthy();
+        expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Script" }));
+        fireEvent.click(screen.getByRole("button", { name: "Close demo" }));
+
+        expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
+        expect(screen.getByRole("complementary", { name: "Comments on this page" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Script" })).toBeNull();
+      });
+
+      it("should bring the comments back to write one, from the script", async () => {
+        groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+        runAnswers = [{ status: "ready" }];
+        shell();
+        await settle();
+        await demoScenario();
+        await settle(1000);
+        await fromWidget({ type: "hello", path: "/start", title: "", version: "" });
+
+        fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+        await fromWidget({ type: "picked", path: "/start", anchor: ANCHOR, snapshot: SNAPSHOT });
+
+        expect(screen.getByRole("combobox", { name: "Your comment" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Comments" }).getAttribute("aria-pressed")).toBe("true");
+      });
+
+      it("should keep the script open across Restart scenario", async () => {
+        groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+        runAnswers = [{ status: "ready" }, { status: "ready" }];
+        shell();
+        await settle();
+        await demoScenario();
+        await settle(1000);
+
+        fireEvent.click(screen.getByRole("button", { name: "Restart scenario" }));
+        await settle(1000);
+
+        expect(calls.filter((call) => call.url.endsWith("/scenarios/s1/runs") && call.method === "POST")).toHaveLength(2);
+        expect(screen.getByRole("complementary", { name: "Demo script" })).toBeTruthy();
+      });
+
+      it("should open the script with a demo that became ready after its panel was closed", async () => {
+        groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+        runAnswers = [{ status: "ready" }];
+        shell();
+        await settle();
+        fireEvent.click(screen.getByRole("button", { name: /Start a claim/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Demo" }));
+        fireEvent.click(screen.getByRole("button", { name: "Close" }));
+        await settle(1000);
+
+        expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+        expect(screen.getByRole("complementary", { name: "Demo script" })).toBeTruthy();
+      });
+
+      it("should put the script beside the prototype from Open script, and take it out again once a tab opens", async () => {
+        groups = [{ ...GROUPS[0], scenarios: [PRESENTED] }];
+        runAnswers = [{ status: "ready" }];
+        shell();
+        await settle();
+        await demoScenario();
+        await settle(1000);
+        fireEvent.click(screen.getByRole("button", { name: "Close demo" }));
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+        fireEvent.click(screen.getByRole("button", { name: "Open script" }));
+        expect(screen.getByRole("complementary", { name: "Demo script" })).toBeTruthy();
+        expect(screen.getByRole("alert").textContent).toContain(BLOCKED);
+
+        browserOpens(true);
+        fireEvent.click(screen.getByRole("button", { name: "Open script" }));
+        expect(screen.queryByRole("complementary", { name: "Demo script" })).toBeNull();
+        expect(screen.getByRole("complementary", { name: "Comments on this page" })).toBeTruthy();
+      });
     });
   });
 });

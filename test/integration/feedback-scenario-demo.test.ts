@@ -8,6 +8,7 @@ import {
   listScenarioGroups,
   replaceScenarios,
   reviewerDemoImagePath,
+  reviewerDemoScript,
   updateScenario
 } from "../../src/feedback/scenario-store.ts";
 import { scenarioImportBody } from "../../src/feedback/schemas.ts";
@@ -216,5 +217,29 @@ describe("a demo's pictures", () => {
     expect(await status(reviewerDemoImagePath(prisma, CAROL.oid, "x".repeat(43), withDemo, "s01-start.png"))).toBe(404);
     await revokeLink(prisma, ALICE.oid, project.id, project.links[0]?.id as string);
     expect(await status(reviewerDemoImagePath(prisma, CAROL.oid, token, withDemo, "s01-start.png"))).toBe(404);
+  });
+});
+
+describe("a demo script in a tab of its own", () => {
+  it("should give a reviewer the title and demo of a scenario of their link", async () => {
+    const { token, withDemo } = await setUp();
+
+    expect(await reviewerDemoScript(prisma, CAROL.oid, token, withDemo)).toEqual({ title: "A landlord builds a rent statement", demo: DEMO });
+  });
+
+  it("should refuse a scenario with no demo, one of another link and an id that is not one, as not found", async () => {
+    const { token, without, other } = await setUp();
+
+    expect(await status(reviewerDemoScript(prisma, CAROL.oid, token, without))).toBe(404);
+    expect(await status(reviewerDemoScript(prisma, CAROL.oid, token, other))).toBe(404);
+    expect(await status(reviewerDemoScript(prisma, CAROL.oid, token, "not-a-uuid"))).toBe(404);
+  });
+
+  it("should refuse a script through a link that has been turned off, or a token nobody holds", async () => {
+    const { project, token, withDemo } = await setUp();
+
+    expect(await status(reviewerDemoScript(prisma, CAROL.oid, "x".repeat(43), withDemo))).toBe(404);
+    await revokeLink(prisma, ALICE.oid, project.id, project.links[0]?.id as string);
+    expect(await status(reviewerDemoScript(prisma, CAROL.oid, token, withDemo))).toBe(404);
   });
 });

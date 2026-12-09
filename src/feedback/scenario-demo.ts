@@ -1,5 +1,5 @@
 /**
- * A scenario's demo script, as the presenter of a sprint demo reads it beside the live prototype: numbered steps of
+ * A scenario's demo script, as the presenter of a sprint demo reads it alongside the live prototype: numbered steps of
  * what to say and what to do, with the pictures each step shows. The pictures are in the project's feedback blobs
  * under the scenario, so deleting the project deletes them with everything else it holds.
  */

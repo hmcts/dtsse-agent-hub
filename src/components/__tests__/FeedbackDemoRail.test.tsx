@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoRail, RailSwitch } from "@/components/feedback/DemoRail";
+import { DemoScriptPage } from "@/components/feedback/DemoScript";
 import type { ScenarioDemo } from "@/feedback/scenario-demo";
 
 afterEach(cleanup);
@@ -130,5 +131,20 @@ describe("RailSwitch", () => {
     expect(within(group).getByRole("button", { name: "Script" }).getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(within(group).getByRole("button", { name: "Script" }));
     expect(onView).toHaveBeenCalledWith("script");
+  });
+});
+
+describe("DemoScriptPage", () => {
+  it("should be the script alone, headed from the top of the page, with pictures from the link's route", () => {
+    render(<DemoScriptPage token="tok" scenarioId="s1" title="A landlord builds a rent statement" demo={DEMO} />);
+
+    expect(screen.getByRole("main")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Demo script");
+    expect(screen.getByText("A landlord builds a rent statement")).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Opening", "Walkthrough", "Only if asked"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Step 1", "Step 2", "Step 3"]);
+    expect(document.querySelector("img")?.getAttribute("src")).toBe("/api/ui/feedback/review/tok/scenarios/s1/demo-images/s01-start.png");
+    expect(screen.queryByRole("button", { name: "Close demo" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Right-hand panel" })).toBeNull();
   });
 });

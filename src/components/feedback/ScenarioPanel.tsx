@@ -54,8 +54,8 @@ function ScenarioText({ scenario }: Readonly<{ scenario: ReviewerScenario }>) {
 
 /**
  * A scenario over the frame: its story, background and acceptance criteria, and the Start button that sets it up on
- * the prototype. A scenario with a demo script has a Demo button beside it, which sets it up the same way and then
- * shows the script beside the prototype. While it is being set up the steps are listed as they begin, in a live
+ * the prototype. A scenario with a demo script has a Demo button beside it, which opens the script in a tab of its own
+ * and sets the scenario up the same way. While it is being set up the steps are listed as they begin, in a live
  * region; one that fails shows why and offers Try again on the button that began it. Focus moves to its heading on
  * opening, and back to where it came from on closing.
  */
@@ -155,7 +155,9 @@ export function ScenarioPanel({
             {scenario.hasSetUp ? (
               <p className="min-w-0 flex-1 text-[13px] text-asst-muted">
                 Sets the prototype up at the start of this story, then opens it here.
-                {offerDemo ? <span id="scenario-demo-hint"> Demo also shows the presenter’s script beside it.</span> : null}
+                {offerDemo ? (
+                  <span id="scenario-demo-hint"> Demo also opens the presenter’s script in a tab of its own, so you can share just this one.</span>
+                ) : null}
               </p>
             ) : (
               <p id="scenario-no-set-up" className="min-w-0 flex-1 text-[13px] text-asst-muted">

@@ -423,6 +423,26 @@ export async function reviewerDemoImagePath(db: Database, viewerOid: string, tok
   return demoImagePath(link.projectId, scenarioId, name);
 }
 
+const NO_DEMO = "that scenario has no demo script";
+
+/**
+ * The demo script of one of a link's scenarios, for a viewer reading it through the link a token names, so a presenter
+ * can read it in a tab of its own: the scenario has to be written for that link and have a demo.
+ */
+export async function reviewerDemoScript(db: Database, viewerOid: string, token: string, scenarioId: string): Promise<{ title: string; demo: ScenarioDemo }> {
+  const { link } = await openFeedbackLink(db, viewerOid, token);
+  const row = isUuid(scenarioId)
+    ? await db.feedbackScenario.findFirst({ where: { id: scenarioId, linkId: link.id }, select: { title: true, demo: true } })
+    : null;
+  if (row === null) {
+    throw new HttpError(404, NO_SCENARIO);
+  }
+  if (row.demo === null) {
+    throw new HttpError(404, NO_DEMO);
+  }
+  return { title: row.title, demo: row.demo as unknown as ScenarioDemo };
+}
+
 /** Deletes a scenario; the threads and recordings made on it stay, no longer on one. */
 export async function deleteScenario(prisma: PrismaClient, viewerOid: string, id: string): Promise<void> {
   const { projectId } = await editableScenario(prisma, viewerOid, id);
