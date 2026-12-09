@@ -20,13 +20,14 @@ write one into a recipe.
 agent-hub feedback scenarios get  <projectId> > scenarios.json   # the project's scenarios, as the file put takes
 agent-hub feedback scenarios put  <projectId> scenarios.json     # write the file's scenarios into the project
 agent-hub feedback scenarios test <projectId> [--scenario <id|title|jira key>]   # try them all, or one
+agent-hub feedback scenarios demo-image put <projectId> <id|title|jira key> shots/*.png   # a demo's pictures
 ```
 
 `put` writes what is in the file and deletes nothing: groups and scenarios the file leaves out are kept as they are, so
 pushing part of the set is safe. The hub matches a group by its Jira key, else its title, and a scenario by its Jira key,
 else its group's key and title; a match is updated in place, keeping its id, threads, recordings and results, and
 what is new goes after what is there. Keep keys and titles stable when you amend. A field a scenario in the file leaves
-out (`story`, `background`, `acceptanceCriteria`, `recipe`, `linkLabel`) keeps the value the project has, so send only
+out (`story`, `background`, `acceptanceCriteria`, `recipe`, `linkLabel`, `demo`) keeps the value the project has, so send only
 what you mean to change; a new scenario needs its `story`. A refusal
 lists every problem, one to a line, with its path (`groups.0.scenarios.2.recipe.steps.1.capture`), and changes nothing.
 `test` prints PASS or FAIL for each scenario with the steps it got through and the error, and exits 1 when any failed.
@@ -70,6 +71,49 @@ project, and for each story with no `recipe` push the same group (`title` and `j
 `jiraKey`) with its new `recipe` and nothing else: leave out `story`, `background` and `acceptanceCriteria`, which the project keeps. You need push only those
 stories, because a push never deletes what it leaves out and never removes the recipe a story already has. Do not add
 stories of your own or change a story's words to suit a recipe; say in your report which stories you could not script.
+
+### A demo script
+
+A scenario may also carry `demo`: the script someone reads aloud in a sprint demo, beside the live prototype. On the
+review page a scenario with a demo has a **Demo** button next to Start, which sets the prototype up as Start does and
+then shows the script in the right-hand panel. Write one only when you are asked to. A scenario's `demo`:
+
+```json
+{
+  "goLive": ["Sign in before you share your screen", "Have the start page in front"],
+  "opening": "I'm going to show how a landlord builds their own rent statement, rather than uploading one.",
+  "sections": [
+    {
+      "title": "Walkthrough",
+      "steps": [
+        {
+          "say": "The only thing we ask on this page is when the rent first went unpaid. I'll say the 1st of September.",
+          "do": "Enter **1 9 2026** and choose Save and continue",
+          "images": [{ "name": "s01-start.png", "caption": "The start date filled in" }]
+        },
+        {
+          "say": "And here's the statement it has built. Every month the rent was due is laid out for me.",
+          "do": "Point at the period cards, then the total",
+          "check": "Check the total says £4,000.00 before moving on"
+        }
+      ]
+    },
+    { "title": "Only if asked", "steps": [{ "say": "Weekly rent works the same way, with a row for each week." }] }
+  ]
+}
+```
+
+- `say` is read out word for word, so write it to be spoken: first person, plain words, short sentences, the way the
+  presenter talks. No ticket keys, no field names, no jargon the audience would not use. `do` is the short instruction
+  to the presenter (markdown, shown in a grey box), and `check` one line on what to see before going on.
+- Each step needs `say`, `do` or both. Steps are numbered on through the sections; a section's `title` ("Only if
+  asked", "Decisions") is optional. `goLive` (at most 8 short lines) is the checklist before going live, and `opening`
+  is said before step 1.
+- At most 20 sections, 60 steps in all, 8 pictures a step, and 64 KiB.
+- A picture's `name` is its file name: lower-case letters, digits and hyphens, ending `.png`, `.jpg`, `.jpeg` or
+  `.webp` (`s01-start.png`). Upload the files with `demo-image put`, named exactly so, PNG, JPEG or WebP of up to 2 MB
+  each; one of the same name is replaced. A picture the demo names that was never uploaded shows as missing.
+- Leaving `demo` out of a push keeps the one the scenario has; `"demo": null` removes it.
 
 ## The recipe
 
