@@ -16,6 +16,7 @@ function scenario(over: Partial<ScenarioView> = {}): ScenarioView {
     acceptanceCriteria: [],
     recipe: { steps: [{ label: "Open", browser: [{ goto: "{{target}}/" }] }], start: "/start" },
     startPath: "/start",
+    demo: null,
     position: 0,
     lastRunStatus: null,
     lastRunAt: null,
@@ -76,6 +77,26 @@ describe("scenarioImportJson for a story with no set-up", () => {
   });
 });
 
+describe("scenarioImportJson for a story with a demo", () => {
+  const demo = { goLive: ["Sign in first"], sections: [{ title: "Walkthrough", steps: [{ say: "I start here.", images: [{ name: "s01.png" }] }] }] };
+
+  it("should write the demo out, and be accepted by the import schema with it unchanged when it is put back", () => {
+    const json = scenarioImportJson([group({ scenarios: [scenario({ demo })] })], LIVE);
+
+    expect(json.groups[0]?.scenarios[0]?.demo).toEqual(demo);
+    const parsed = scenarioImportBody.parse(json);
+    expect(parsed.groups[0]?.scenarios[0]?.demo).toEqual(demo);
+  });
+
+  it("should leave out the demo of a story with none", () => {
+    expect(scenarioImportJson([group()], LIVE).groups[0]?.scenarios[0]).not.toHaveProperty("demo");
+  });
+
+  it("should say in the index which stories have a demo", () => {
+    expect(scenarioIndex([group({ scenarios: [scenario({ demo })] })])[0]?.has_demo).toBe(true);
+  });
+});
+
 describe("scenarioImportJson for a link that cannot be named", () => {
   it("should leave out the label of a revoked link, so the file puts back unchanged on the first live link", () => {
     const json = scenarioImportJson([group({ scenarios: [scenario({ linkId: "revoked", linkLabel: "Old" })] })], LIVE);
@@ -97,7 +118,7 @@ describe("scenarioImportJson for a link that cannot be named", () => {
 describe("scenarioIndex", () => {
   it("should list each scenario with its group and last result", () => {
     expect(scenarioIndex([group({ scenarios: [scenario({ lastRunStatus: "passed" })] })])).toEqual([
-      { id: "s1", title: "Start a claim", group_title: "Make a claim", jira_key: null, has_set_up: true, last_run_status: "passed" }
+      { id: "s1", title: "Start a claim", group_title: "Make a claim", jira_key: null, has_set_up: true, has_demo: false, last_run_status: "passed" }
     ]);
   });
 });

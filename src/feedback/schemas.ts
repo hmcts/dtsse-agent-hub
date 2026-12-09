@@ -6,6 +6,16 @@ import {
   MAX_ACCEPTANCE_CRITERIA,
   MAX_BROWSER_ACTIONS,
   MAX_COMMENT,
+  MAX_DEMO_BYTES,
+  MAX_DEMO_CAPTION,
+  MAX_DEMO_CHECK,
+  MAX_DEMO_GO_LIVE,
+  MAX_DEMO_GO_LIVE_LINE,
+  MAX_DEMO_IMAGE_NAME,
+  MAX_DEMO_IMAGES_PER_STEP,
+  MAX_DEMO_SECTION_TITLE,
+  MAX_DEMO_SECTIONS,
+  MAX_DEMO_STEPS,
   MAX_LINK_LABEL,
   MAX_LINKS_PER_PROJECT,
   MAX_MEMBERS,
@@ -28,6 +38,7 @@ import {
   MAX_TARGET_URL,
   MIN_RETENTION_DAYS
 } from "./limits.ts";
+import { DEMO_IMAGE_NAME, type ScenarioDemo } from "./scenario-demo.ts";
 import { checkRecipeTemplates, isBuiltin, VAR_NAME } from "./scenario-recipe.ts";
 import { allowPrivateTargets } from "./targets.ts";
 
@@ -281,6 +292,49 @@ const markdown = z.string().max(MAX_SCENARIO_TEXT);
 const acceptanceCriterion = z.strictObject({ title: scenarioTitle, gherkin: markdown });
 const acceptanceCriteria = boundedArray(acceptanceCriterion, MAX_ACCEPTANCE_CRITERIA, { message: `at most ${MAX_ACCEPTANCE_CRITERIA} acceptance criteria` });
 
+const demoImage = z.strictObject({
+  name: z
+    .string()
+    .max(MAX_DEMO_IMAGE_NAME)
+    .regex(DEMO_IMAGE_NAME, "must be a file name of lower-case letters, digits and hyphens ending .png, .jpg, .jpeg or .webp"),
+  caption: z.string().trim().min(1).max(MAX_DEMO_CAPTION).optional()
+});
+
+const demoStep = z
+  .strictObject({
+    say: markdown.trim().min(1).optional(),
+    do: markdown.trim().min(1).optional(),
+    check: z.string().trim().min(1).max(MAX_DEMO_CHECK).optional(),
+    images: boundedArray(demoImage, MAX_DEMO_IMAGES_PER_STEP, { message: `at most ${MAX_DEMO_IMAGES_PER_STEP} pictures a step` }).optional()
+  })
+  .refine((step) => step.say !== undefined || step.do !== undefined, "give say, do or both");
+
+const demoSection = z.strictObject({
+  title: z.string().trim().min(1).max(MAX_DEMO_SECTION_TITLE).optional(),
+  steps: boundedArray(demoStep, MAX_DEMO_STEPS, { min: 1, message: `at most ${MAX_DEMO_STEPS} steps` })
+});
+
+/**
+ * What the presenter of a sprint demo reads beside the live prototype: the checks before going live, an opening, and
+ * numbered steps in sections, each with what to say aloud and what to do. Steps are counted across sections.
+ */
+export const scenarioDemo: z.ZodType<ScenarioDemo> = z
+  .strictObject({
+    goLive: boundedArray(z.string().trim().min(1).max(MAX_DEMO_GO_LIVE_LINE), MAX_DEMO_GO_LIVE, {
+      message: `at most ${MAX_DEMO_GO_LIVE} lines before going live`
+    }).optional(),
+    opening: markdown.trim().min(1).optional(),
+    sections: boundedArray(demoSection, MAX_DEMO_SECTIONS, {
+      min: 1,
+      message: `at most ${MAX_DEMO_SECTIONS} sections`,
+      refine: {
+        check: (sections) => sections.reduce((total, section) => total + section.steps.length, 0) <= MAX_DEMO_STEPS,
+        message: `at most ${MAX_DEMO_STEPS} steps in all`
+      }
+    })
+  })
+  .refine((demo) => new TextEncoder().encode(JSON.stringify(demo)).length <= MAX_DEMO_BYTES, `must be at most ${MAX_DEMO_BYTES / 1024} KiB`);
+
 const importedScenario = z
   .strictObject({
     title: scenarioTitle,
@@ -289,7 +343,9 @@ const importedScenario = z
     story: markdown.min(1).optional(),
     background: markdown.optional(),
     acceptanceCriteria: acceptanceCriteria.optional(),
-    recipe: scenarioRecipe.optional()
+    recipe: scenarioRecipe.optional(),
+    // Left out keeps the demo the scenario has; null removes it.
+    demo: scenarioDemo.nullable().optional()
   })
   .transform((scenario) => ({
     title: scenario.title,
@@ -298,7 +354,8 @@ const importedScenario = z
     story: scenario.story,
     background: scenario.background,
     acceptanceCriteria: scenario.acceptanceCriteria,
-    recipe: scenario.recipe ?? null
+    recipe: scenario.recipe ?? null,
+    demo: scenario.demo
   }));
 
 const importedGroup = z.strictObject({
@@ -331,7 +388,8 @@ export const updateScenarioBody = z
     story: markdown.min(1).optional(),
     background: markdown.optional(),
     acceptanceCriteria: acceptanceCriteria.optional(),
-    recipe: scenarioRecipe.optional()
+    recipe: scenarioRecipe.optional(),
+    demo: scenarioDemo.nullable().optional()
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), "nothing to change");
 

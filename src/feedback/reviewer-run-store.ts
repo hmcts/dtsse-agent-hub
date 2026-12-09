@@ -3,6 +3,7 @@ import { isUuid } from "../agents/ids.ts";
 import { open, seal } from "../auth/sealed.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
 import { FEEDBACK_RATE_WINDOW_MS, MAX_RUNS_PER_WINDOW } from "./limits.ts";
+import type { ScenarioDemo } from "./scenario-demo.ts";
 import { projectSecrets, requiredSessionSecret } from "./scenario-run-store.ts";
 import { RUN_REQUEST_MS, type RunnerCookie, type RunOutcome } from "./scenario-runner-client.ts";
 import type { AcceptanceCriterion } from "./scenario-store.ts";
@@ -56,6 +57,9 @@ export interface ReviewerScenario {
   acceptanceCriteria: AcceptanceCriterion[];
   /** Whether there is a recipe to start it with; a story without one can be read but not set up. */
   hasSetUp: boolean;
+  /** Whether there is a demo script to present it with, which is `demo`. */
+  hasDemo: boolean;
+  demo: ScenarioDemo | null;
 }
 
 export interface ReviewerScenarioGroup {
@@ -126,7 +130,7 @@ export async function listReviewerScenarios(db: Database, viewerOid: string, tok
       jiraKey: true,
       scenarios: {
         where: { linkId: link.id },
-        select: { id: true, title: true, jiraKey: true, story: true, background: true, acceptanceCriteria: true, recipe: true },
+        select: { id: true, title: true, jiraKey: true, story: true, background: true, acceptanceCriteria: true, recipe: true, demo: true },
         orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }]
       }
     },
@@ -134,10 +138,12 @@ export async function listReviewerScenarios(db: Database, viewerOid: string, tok
   });
   return groups.map((group) => ({
     ...group,
-    scenarios: group.scenarios.map(({ recipe, ...scenario }) => ({
+    scenarios: group.scenarios.map(({ recipe, demo, ...scenario }) => ({
       ...scenario,
       acceptanceCriteria: criteriaOf(scenario.acceptanceCriteria),
-      hasSetUp: recipe !== null
+      hasSetUp: recipe !== null,
+      hasDemo: demo !== null,
+      demo: demo === null ? null : (demo as unknown as ScenarioDemo)
     }))
   }));
 }
