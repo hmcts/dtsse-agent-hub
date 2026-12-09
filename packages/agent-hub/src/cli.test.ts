@@ -5379,4 +5379,113 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     expect(r.code).toBe(1);
     expect(r.errors.join("\n")).toMatch(/^agent-hub feedback:/);
   });
+
+  describe("demo-image put", () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const WITH_DEMO = {
+      groups: [
+        {
+          title: "Rent arrears",
+          scenarios: [
+            {
+              title: "A landlord builds a rent statement",
+              jiraKey: "HDPI-7",
+              story: "s",
+              recipe: {},
+              demo: { sections: [{ steps: [{ say: "I start here." }] }] }
+            },
+            { title: "No script", story: "s", recipe: {} }
+          ]
+        }
+      ]
+    };
+
+    function picture(name: string, bytes: Buffer = PNG): string {
+      fs.writeFileSync(path.join(home.root, name), bytes);
+      return name;
+    }
+
+    it("should upload each picture for the scenario chosen by id, title or Jira key, with the type its name says and the conversation", async () => {
+      const conversation = "0f8a6a1e-0000-4000-8000-000000000003";
+      hub.feedbackProjects.set(PROJECT, { generating: true, conversation, groups: [], scenarios: [], outcomes: new Map() });
+      await run(["feedback", "scenarios", "put", PROJECT, write("demo.json", WITH_DEMO)], { AGENT_HUB_CONVERSATION_ID: conversation });
+
+      for (const which of ["scenario-0-0", "A landlord builds a rent statement", "HDPI-7"]) {
+        const r = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, which, picture("s01-start.png"), picture("s02-statement.png")], {
+          AGENT_HUB_CONVERSATION_ID: conversation
+        });
+
+        expect(r.code).toBe(0);
+        expect(r.lines).toEqual([
+          "agent-hub: uploaded s01-start.png for A landlord builds a rent statement",
+          "agent-hub: uploaded s02-statement.png for A landlord builds a rent statement"
+        ]);
+      }
+      const stored = hub.feedbackProjects.get(PROJECT)?.demoImages;
+      expect([...(stored?.keys() ?? [])]).toEqual(["scenario-0-0/s01-start.png", "scenario-0-0/s02-statement.png"]);
+      expect(stored?.get("scenario-0-0/s01-start.png")).toEqual({ type: "image/png", bytes: PNG });
+    });
+
+    it("should say when the scenario has no demo yet to show the pictures", async () => {
+      await run(["feedback", "scenarios", "put", PROJECT, write("demo.json", WITH_DEMO)]);
+
+      const r = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "No script", picture("s01-start.png")]);
+
+      expect(r.code).toBe(0);
+      expect(r.errors.join("\n")).toMatch(/No script has no demo yet/);
+    });
+
+    it("should refuse a name the demo cannot hold, a file it cannot read and one too big, with exit 2 and nothing sent", async () => {
+      await run(["feedback", "scenarios", "put", PROJECT, write("demo.json", WITH_DEMO)]);
+      const calls = hub.calls.length;
+
+      const badName = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "HDPI-7", picture("Start.PNG"), picture("s01-start.png")]);
+      const missing = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "HDPI-7", "s09-absent.png"]);
+      const big = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "HDPI-7", picture("s03-big.png", Buffer.alloc(2 * 1024 * 1024 + 1))]);
+      const none = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "HDPI-7"]);
+
+      expect([badName.code, missing.code, big.code, none.code]).toEqual([2, 2, 2, 2]);
+      expect(badName.errors.join("\n")).toMatch(/Start.PNG: a demo picture's name is lower-case letters/);
+      expect(missing.errors.join("\n")).toMatch(/cannot read s09-absent.png/);
+      expect(big.errors.join("\n")).toMatch(/s03-big.png is more than 2097152 bytes/);
+      expect(hub.calls.length).toBe(calls);
+    });
+
+    it("should exit 2 for a scenario the project does not have", async () => {
+      await run(["feedback", "scenarios", "put", PROJECT, write("demo.json", WITH_DEMO)]);
+
+      const r = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "Nope", picture("s01-start.png")]);
+
+      expect(r.code).toBe(2);
+      expect(r.errors.join("\n")).toMatch(/no scenario of the project is Nope/);
+    });
+
+    it("should print what the hub refused of a picture, go on to the rest, and exit 1", async () => {
+      await run(["feedback", "scenarios", "put", PROJECT, write("demo.json", WITH_DEMO)]);
+
+      const r = await run([
+        "feedback",
+        "scenarios",
+        "demo-image",
+        "put",
+        PROJECT,
+        "HDPI-7",
+        picture("s01-not-png.png", Buffer.from("GIF89a")),
+        picture("s02-statement.png")
+      ]);
+
+      expect(r.code).toBe(1);
+      expect(r.errors.join("\n")).toMatch(/the hub refused s01-not-png.png: s01-not-png.png is not the image\/png its name says it is/);
+      expect(r.lines).toEqual(["agent-hub: uploaded s02-statement.png for A landlord builds a rent statement"]);
+    });
+
+    it("should say the conversation was not started for the project when the hub answers 403", async () => {
+      hub.feedbackProjects.set(PROJECT, { generating: false, groups: [], scenarios: [], outcomes: new Map() });
+
+      const r = await run(["feedback", "scenarios", "demo-image", "put", PROJECT, "HDPI-7", picture("s01-start.png")]);
+
+      expect(r.code).toBe(1);
+      expect(r.errors.join("\n")).toMatch(/this conversation was not started to write that project's scenarios/);
+    });
+  });
 });

@@ -535,10 +535,22 @@ export type VideoResponse = {
 /** A project's scenarios as the hub's import takes them, and where each is, for choosing one to try. */
 export type FeedbackScenariosResponse = {
   groups: unknown[];
-  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; has_set_up?: boolean; last_run_status: string | null }[];
+  scenarios: {
+    id: string;
+    title: string;
+    group_title: string;
+    jira_key: string | null;
+    has_set_up?: boolean;
+    /** Absent from a hub that predates demo scripts. */
+    has_demo?: boolean;
+    last_run_status: string | null;
+  }[];
 };
 
 export type FeedbackScenariosPut = { groups: number; scenarios: number };
+
+/** A demo picture the hub stored: its name and size in bytes. */
+export type FeedbackDemoImagePut = { name: string; bytes: number };
 
 /** How one try of a scenario on the runner ended. */
 export type FeedbackScenarioTest = {

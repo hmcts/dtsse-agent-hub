@@ -147,6 +147,10 @@ export const USAGE = `usage: ${CLI} <command> [args]
   feedback scenarios test <projectId> [--scenario <id|title|jira key>]
                               try the project's scenarios, or one, on the hub's runner and print each as
                               PASS or FAIL with the steps it got through and its error; exits 1 if any failed
+  feedback scenarios demo-image put <projectId> <scenario id|title|jira key> <file...>
+                              upload the pictures a scenario's demo script shows, named as its steps'
+                              "images" name them (PNG, JPEG or WebP, 2 MB each); one of the same name
+                              is replaced
   jira export <export-id> --project P --type T [--labels a,b] [--document ID]
                               in a CFT Workspace conversation: create the Jira ticket for an export the
                               user asked for with twg, signing in first if it is not, and report it; run
