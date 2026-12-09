@@ -115,6 +115,12 @@ then shows the script in the right-hand panel. Write one only when you are asked
   each; one of the same name is replaced. A picture the demo names that was never uploaded shows as missing.
 - Leaving `demo` out of a push keeps the one the scenario has; `"demo": null` removes it.
 
+Teams that work in [cft-workspace](https://github.com/hmcts/cft-workspace) write and rehearse their demo scripts with
+its `/cft-demo-script` skill, which exports one as a `scenarios.json` holding a single scenario with only `demo`, and a
+`pictures/` folder. When you are handed that export, don't rewrite the script: `put` the file as it is, upload the
+pictures with `demo-image put` against the scenario's Jira key, and `test` that scenario. If the scenario has no recipe
+yet, Demo is greyed out like Start, so write one that builds the starting point the person describes.
+
 ## The recipe
 
 ```json
