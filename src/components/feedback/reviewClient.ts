@@ -127,6 +127,11 @@ export function checkPagePath(token: string, input: string): { ok: true; path: s
   return { ok: true, path: `${resolved.pathname.slice(prefix.length)}${resolved.search}${resolved.hash}` };
 }
 
+/** Where the review page reads a picture of a scenario's demo script: the hub's own route, which checks the link. */
+export function demoImageUrl(token: string, scenarioId: string, name: string): string {
+  return `/api/ui/feedback/review/${encodeURIComponent(token)}/scenarios/${encodeURIComponent(scenarioId)}/demo-images/${encodeURIComponent(name)}`;
+}
+
 export function reviewApi(token: string): ReviewApi {
   const base = `/api/ui/feedback/review/${encodeURIComponent(token)}`;
   return {

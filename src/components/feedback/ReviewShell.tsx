@@ -15,10 +15,12 @@ import {
 import type { ReviewerScenario, ReviewerScenarioGroup } from "@/feedback/reviewer-run-store";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { CommentsRail } from "./CommentsRail";
+import { DemoRail, RailSwitch, type RailView } from "./DemoRail";
 import { type LinkChoice, LinkSwitcher } from "./LinkSwitcher";
 import { type RecordingSession, startRecordingSession } from "./recording";
 import {
   checkPagePath,
+  demoImageUrl,
   gzipJson,
   type Person,
   prototypePageUrl,
@@ -130,7 +132,12 @@ export function ReviewShell(props: ReviewShellProps) {
   const [navOpen, setNavOpen] = useState(true);
   const [panelFor, setPanelFor] = useState<ReviewerScenario | null>(null);
   const [active, setActive] = useState<ReviewerScenario | null>(null);
-  const [readyRun, setReadyRun] = useState<{ scenario: ReviewerScenario; runId: string } | null>(null);
+  const [readyRun, setReadyRun] = useState<{ scenario: ReviewerScenario; runId: string; demo: boolean } | null>(null);
+  // The scenario being presented, whose script is in the right-hand rail in place of the comments while `railView` says so.
+  const [demo, setDemo] = useState<ReviewerScenario | null>(null);
+  const [railView, setRailView] = useState<RailView>("comments");
+  // The scenario whose run was begun by Demo, so it opens with its script once it is ready.
+  const [demoRunFor, setDemoRunFor] = useState<string | null>(null);
 
   const recordingRef = useRef<Recording | null>(null);
   recordingRef.current = recording;
@@ -141,22 +148,40 @@ export function ReviewShell(props: ReviewShellProps) {
   activeRef.current = active;
   const panelForRef = useRef<ReviewerScenario | null>(null);
   panelForRef.current = panelFor;
+  const demoRef = useRef<ReviewerScenario | null>(null);
+  demoRef.current = demo;
+  const demoRunForRef = useRef<string | null>(null);
+  demoRunForRef.current = demoRunFor;
 
-  const switchTo = (scenario: ReviewerScenario, runId: string) => {
+  // A demo stays open across Restart scenario, and closes when another scenario is switched to without one.
+  const switchTo = (scenario: ReviewerScenario, runId: string, asDemo = false) => {
     setActive(scenario);
     setPanelFor(null);
     setReadyRun(null);
     setPath(null);
     setPendingPath(null);
     setFrameSrc(scenarioHandoffUrl(frameOrigin, token, runId));
+    setDemoRunFor(null);
+    if (asDemo) {
+      setDemo(scenario);
+      setRailView("script");
+      setPanelOpen(true);
+      setAnnouncement(`Scenario ready: ${scenario.title}. The demo script is in the right-hand panel.`);
+      return;
+    }
+    if (demoRef.current !== null && demoRef.current.id !== scenario.id) {
+      setDemo(null);
+      setRailView("comments");
+    }
     setAnnouncement(`Scenario ready: ${scenario.title}`);
   };
 
   const scenarioRun = useScenarioRun(api, (scenario, runId) => {
+    const asDemo = demoRunForRef.current === scenario.id;
     if (panelForRef.current?.id === scenario.id) {
-      switchTo(scenario, runId);
+      switchTo(scenario, runId, asDemo);
     } else {
-      setReadyRun({ scenario, runId });
+      setReadyRun({ scenario, runId, demo: asDemo });
       setAnnouncement(`Scenario ready: ${scenario.title}`);
     }
   });
@@ -287,10 +312,12 @@ export function ReviewShell(props: ReviewShellProps) {
           });
           setDraftBody("");
           setPanelOpen(true);
+          setRailView("comments");
           break;
         case "marker-clicked":
           setFocused(message.id);
           setPanelOpen(true);
+          setRailView("comments");
           break;
         case "replay-events":
           recordingRef.current?.session.addReplay(message.path, message.events);
@@ -533,8 +560,17 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(null);
     if (scenarioRun.state.phase === "failed") {
       scenarioRun.reset();
+      setDemoRunFor(null);
     }
   };
+
+  const closeDemo = () => {
+    setDemo(null);
+    setRailView("comments");
+    setAnnouncement("Demo script closed");
+  };
+
+  const showingScript = panelOpen && demo?.demo != null && railView === "script";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-asst-bg font-plex text-asst-text">
@@ -609,7 +645,7 @@ export function ReviewShell(props: ReviewShellProps) {
             type="button"
             onClick={() => setPanelOpen((open) => !open)}
             aria-expanded={panelOpen}
-            aria-controls="review-comments"
+            aria-controls={showingScript ? "review-demo" : "review-comments"}
             className={button("quiet")}
           >
             <Icon name="railRight" />
@@ -725,7 +761,7 @@ export function ReviewShell(props: ReviewShellProps) {
                     <span className="truncate text-asst-text" title={readyRun.scenario.title}>
                       Scenario ready — {readyRun.scenario.title}
                     </span>
-                    <button type="button" onClick={() => switchTo(readyRun.scenario, readyRun.runId)} className={button("primary", "sm")}>
+                    <button type="button" onClick={() => switchTo(readyRun.scenario, readyRun.runId, readyRun.demo)} className={button("primary", "sm")}>
                       Open
                     </button>
                   </span>
@@ -764,14 +800,32 @@ export function ReviewShell(props: ReviewShellProps) {
                   key={panelFor.id}
                   scenario={panelFor}
                   state={scenarioRun.state}
-                  onStart={() => scenarioRun.start(panelFor)}
+                  demoRun={demoRunFor === panelFor.id}
+                  onStart={() => {
+                    setDemoRunFor(null);
+                    scenarioRun.start(panelFor);
+                  }}
+                  onDemo={() => {
+                    setDemoRunFor(panelFor.id);
+                    scenarioRun.start(panelFor);
+                  }}
                   onClose={closePanel}
                 />
               )}
             </div>
           </div>
         </main>
-        {panelOpen ? (
+        {showingScript && demo?.demo != null ? (
+          <DemoRail
+            key={demo.id}
+            title={demo.title}
+            demo={demo.demo}
+            imageSrc={(name) => demoImageUrl(token, demo.id, name)}
+            onView={setRailView}
+            onClose={closeDemo}
+          />
+        ) : null}
+        {panelOpen && !showingScript ? (
           <CommentsRail
             path={path}
             unavailable={unavailable}
@@ -790,6 +844,7 @@ export function ReviewShell(props: ReviewShellProps) {
             focused={focused}
             missing={missing}
             actionsFor={threadActions}
+            switcher={demo === null ? undefined : <RailSwitch view="comments" onView={setRailView} />}
           />
         ) : null}
       </div>

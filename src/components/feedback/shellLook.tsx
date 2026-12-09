@@ -29,6 +29,9 @@ const SIZES = {
 /** One width for the scenarios and comments rails, so the prototype is framed evenly. */
 export const RAIL = "w-[320px] shrink-0";
 
+/** The demo script's rail, wider than the others for say-text read aloud and pictures at a size that can be made out. */
+export const DEMO_RAIL = "w-[420px] max-w-[45vw] shrink-0";
+
 export function button(kind: Kind, size: keyof typeof SIZES = "md"): string {
   return `${BASE} ${SIZES[size]} ${KINDS[kind]}`;
 }
@@ -79,7 +82,9 @@ const PATHS = {
   external: "M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4",
   warning: "M8 2l6.5 11.5h-13zM8 6.5v3M8 11.5v.01",
   pointer: "M3 2.5l9.5 4-4 1.5-1.5 4z",
-  flag: "M3.5 14V2.5M3.5 3h8l-1.5 2.5L11.5 8h-8"
+  flag: "M3.5 14V2.5M3.5 3h8l-1.5 2.5L11.5 8h-8",
+  present: "M2 3h12v8H2zM8 11v3M5.5 14h5M6.5 5.5v3l3-1.5z",
+  image: "M2.5 3h11v10h-11zM2.5 11l3.5-3.5 3 3 2-2 2.5 2.5M10 6v.01"
 } as const;
 
 export function Icon({ name, className = "size-4" }: Readonly<{ name: keyof typeof PATHS; className?: string }>) {

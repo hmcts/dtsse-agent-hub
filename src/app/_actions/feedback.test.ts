@@ -791,6 +791,19 @@ describe("the epic and story actions", () => {
     expect(scenarioStore.updateScenario).toHaveBeenCalledTimes(1);
   });
 
+  it("should set a scenario's demo from JSON text, remove it with null, and refuse one the schema refuses", async () => {
+    scenarioStore.updateScenario.mockResolvedValue({});
+    const demo = { sections: [{ steps: [{ say: "I start here." }] }] };
+
+    expect(await actions.updateFeedbackScenario({ scenarioId: "s1", patch: { demo: JSON.stringify(demo) } })).toEqual({ ok: true });
+    expect(await actions.updateFeedbackScenario({ scenarioId: "s1", patch: { demo: null } })).toEqual({ ok: true });
+    expect(await actions.updateFeedbackScenario({ scenarioId: "s1", patch: { demo: JSON.stringify({ sections: [] }) } })).toEqual({
+      ok: false,
+      error: expect.stringContaining("demo.sections")
+    });
+    expect(scenarioStore.updateScenario.mock.calls.map((call) => call[3])).toEqual([{ demo }, { demo: null }]);
+  });
+
   it("should refuse an import that is not JSON text", async () => {
     expect(await actions.importFeedbackScenarios({ projectId: "p1", json: 5 })).toEqual({ ok: false, error: "import: must be JSON text" });
     expect(scenarioStore.replaceScenarios).not.toHaveBeenCalled();

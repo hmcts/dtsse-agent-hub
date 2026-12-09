@@ -7,11 +7,12 @@ import type { ReviewerScenario } from "@/feedback/reviewer-run-store";
 import { button, Icon, Spinner } from "./shellLook";
 import type { ScenarioRunState } from "./useScenarioRun";
 
-function startLabel(phase: ScenarioRunState["phase"]): string {
+/** The label of the button that began the run in `phase`, which is `idle` for the other one; `label` is its own. */
+function runLabel(phase: ScenarioRunState["phase"], label: string): string {
   if (phase === "failed") {
     return "Try again";
   }
-  return phase === "running" ? "Setting up…" : "Start";
+  return phase === "running" ? "Setting up…" : label;
 }
 
 const SECTION_HEADING = "text-xs font-semibold uppercase tracking-wide text-asst-muted";
@@ -53,18 +54,25 @@ function ScenarioText({ scenario }: Readonly<{ scenario: ReviewerScenario }>) {
 
 /**
  * A scenario over the frame: its story, background and acceptance criteria, and the Start button that sets it up on
- * the prototype. While it is being set up the steps are listed as they begin, in a live region; one that fails shows
- * why and offers Try again. Focus moves to its heading on opening, and back to where it came from on closing.
+ * the prototype. A scenario with a demo script has a Demo button beside it, which sets it up the same way and then
+ * shows the script beside the prototype. While it is being set up the steps are listed as they begin, in a live
+ * region; one that fails shows why and offers Try again on the button that began it. Focus moves to its heading on
+ * opening, and back to where it came from on closing.
  */
 export function ScenarioPanel({
   scenario,
   state,
+  demoRun = false,
   onStart,
+  onDemo,
   onClose
 }: {
   scenario: ReviewerScenario;
   state: ScenarioRunState;
+  /** Whether the run `state` follows was begun by Demo rather than Start. */
+  demoRun?: boolean;
   onStart: () => void;
+  onDemo?: () => void;
   onClose: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -82,6 +90,7 @@ export function ScenarioPanel({
   const here = state.phase !== "idle" && state.scenario.id === scenario.id ? state : { phase: "idle" as const };
   const running = here.phase === "running";
   const elsewhere = state.phase === "running" && !running ? state.scenario : null;
+  const offerDemo = scenario.hasDemo && onDemo !== undefined;
 
   return (
     <section
@@ -128,11 +137,26 @@ export function ScenarioPanel({
               disabled={state.phase === "running" || !scenario.hasSetUp}
               className={button("primary", "lg")}
             >
-              {running ? <Spinner /> : null}
-              {startLabel(here.phase)}
+              {running && !demoRun ? <Spinner /> : null}
+              {runLabel(demoRun ? "idle" : here.phase, "Start")}
             </button>
+            {offerDemo ? (
+              <button
+                type="button"
+                onClick={onDemo}
+                aria-describedby={scenario.hasSetUp ? "scenario-demo-hint" : "scenario-no-set-up"}
+                disabled={state.phase === "running" || !scenario.hasSetUp}
+                className={button("secondary", "lg")}
+              >
+                {running && demoRun ? <Spinner /> : <Icon name="present" className="size-3.5" />}
+                {runLabel(demoRun ? here.phase : "idle", "Demo")}
+              </button>
+            ) : null}
             {scenario.hasSetUp ? (
-              <p className="min-w-0 flex-1 text-[13px] text-asst-muted">Sets the prototype up at the start of this story, then opens it here.</p>
+              <p className="min-w-0 flex-1 text-[13px] text-asst-muted">
+                Sets the prototype up at the start of this story, then opens it here.
+                {offerDemo ? <span id="scenario-demo-hint"> Demo also shows the presenter’s script beside it.</span> : null}
+              </p>
             ) : (
               <p id="scenario-no-set-up" className="min-w-0 flex-1 text-[13px] text-asst-muted">
                 This story has no set-up yet

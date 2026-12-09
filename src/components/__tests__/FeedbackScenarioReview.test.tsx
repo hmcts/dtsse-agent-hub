@@ -179,3 +179,61 @@ describe("ScenarioPanel", () => {
     expect(() => unmount()).not.toThrow();
   });
 });
+
+describe("ScenarioPanel with a demo script", () => {
+  const DEMO = { sections: [{ steps: [{ say: "I start on the statement page." }] }] };
+  const PRESENTED: ReviewerScenario = { ...START, hasDemo: true, demo: DEMO };
+  const idle: ScenarioRunState = { phase: "idle" };
+
+  it("should offer Demo beside Start only when the scenario has a demo, and begin it from there", () => {
+    const onDemo = vi.fn();
+    const onStart = vi.fn();
+    const { rerender } = render(<ScenarioPanel scenario={START} state={idle} onStart={onStart} onDemo={onDemo} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Demo" })).toBeNull();
+
+    rerender(<ScenarioPanel scenario={PRESENTED} state={idle} onStart={onStart} onDemo={onDemo} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Demo" }));
+
+    expect(onDemo).toHaveBeenCalledOnce();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(screen.getByText("Demo also shows the presenter’s script beside it.")).toBeTruthy();
+  });
+
+  it("should show Setting up… on Demo, and hold both buttons, while a run Demo began is set up", () => {
+    render(
+      <ScenarioPanel
+        scenario={PRESENTED}
+        state={{ phase: "running", scenario: PRESENTED, steps: ["Sign in"], stepCount: 2 }}
+        demoRun
+        onStart={vi.fn()}
+        onDemo={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect((screen.getByRole("button", { name: "Setting up…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("should offer Try again on Demo when a run Demo began failed, and on Start when Start began it", () => {
+    const failed: ScenarioRunState = { phase: "failed", scenario: PRESENTED, error: "Sign in: timed out" };
+    const onDemo = vi.fn();
+    const { rerender } = render(<ScenarioPanel scenario={PRESENTED} state={failed} demoRun onStart={vi.fn()} onDemo={onDemo} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onDemo).toHaveBeenCalledOnce();
+
+    rerender(<ScenarioPanel scenario={PRESENTED} state={failed} onStart={vi.fn()} onDemo={onDemo} onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Demo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("should hold Demo, as Start is held, for a story with no set-up", () => {
+    render(<ScenarioPanel scenario={{ ...PRESENTED, hasSetUp: false }} state={idle} onStart={vi.fn()} onDemo={vi.fn()} onClose={vi.fn()} />);
+
+    const demo = screen.getByRole("button", { name: "Demo" }) as HTMLButtonElement;
+    expect(demo.disabled).toBe(true);
+    expect(demo.getAttribute("aria-describedby")).toBe("scenario-no-set-up");
+  });
+});
