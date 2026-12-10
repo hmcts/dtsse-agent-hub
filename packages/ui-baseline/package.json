@@ -16,7 +16,7 @@
     "test:coverage": "yarn run -T vitest run --coverage"
   },
   "dependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@azure/identity": "4.14.1",
     "@azure/storage-blob": "12.34.0",
     "exceljs": "4.4.0",

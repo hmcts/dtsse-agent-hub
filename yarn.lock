@@ -1097,7 +1097,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@hmcts-cft/ui-baseline@workspace:packages/ui-baseline"
   dependencies:
-    "@axe-core/playwright": "npm:4.14.0"
+    "@axe-core/playwright": "npm:4.14.1"
     "@azure/identity": "npm:4.14.1"
     "@azure/storage-blob": "npm:12.34.0"
     "@types/nunjucks": "npm:3.2.6"
