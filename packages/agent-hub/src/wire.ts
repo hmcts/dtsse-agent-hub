@@ -554,14 +554,12 @@ export type VerificationSetupResponse = {
     archived: boolean;
   };
   setup: { version: number; saved_at: string; content: unknown } | null;
-  /** The draft the owner has not yet reviewed, which no run uses; missing from a hub that saved a put as a version. */
-  draft?: { saved_at: string; content: unknown } | null;
   secret_names: string[];
   /** The secrets the hub reads from a Key Vault, which only a sign-in may use; missing from a hub that has none. */
   vault_secret_names?: string[];
 };
 
-export type VerificationSetupPut = { draft: { saved_at: string } };
+export type VerificationSetupPut = { version: number };
 
 /** How one try of a scenario on the runner ended. */
 export type FeedbackScenarioTest = {

@@ -54,7 +54,7 @@ const RULES = [
   "- Never write a secret's value into the set-up: name it as `{{secret:<name>}}`. Never ask me for one in the chat; tell me which secrets the set-up needs that the verification does not hold yet.",
   "",
   "How to finish:",
-  "- Write the set-up as one JSON file and save it with `scripts/agent-hub visual-regression setup put <verification id> <file>`. Each save replaces your draft, which no run uses until I review it on the Set-up tab and save it as the next version; a refusal lists what is wrong, one problem to a line, and saves nothing, so fix the file and save again. `scripts/agent-hub visual-regression setup get <verification id>` prints the verification, its current set-up and your draft.",
+  "- Write the set-up as one JSON file and save it with `scripts/agent-hub visual-regression setup put <verification id> <file>`. Each save is the set-up's next version; a refusal lists what is wrong, one problem to a line, and saves nothing, so fix the file and save again. `scripts/agent-hub visual-regression setup get <verification id>` prints the verification and its current set-up.",
   "- End by telling me, in plain language, what the set-up covers, what you could not cover and why (a page needs data you cannot seed, a sign-in needs a secret the verification does not hold, the new service has no page for one of the reference's), and anything I should check before recording the first baseline."
 ].join("\n");
 

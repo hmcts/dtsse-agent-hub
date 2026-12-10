@@ -56,11 +56,10 @@ the vault to grant the hub's identity Get (below).
    and password. Paste a value, or choose a Key Vault secret the hub offers, such as a team's AAT test account (Secrets
    from a Key Vault, below).
 3. **Draft the set-up.** "Ask the Assistant to draft it", with notes on what matters most and which accounts to sign
-   in as, starts a conversation in which the owner's Assistant reads both services' code and saves a set-up as a draft.
-   Or write it by hand in the editor.
-4. **Review the draft.** The draft is offered above the editor, to the owner alone. "Review the draft" puts it in the
-   editor; correct what the Assistant got wrong and save it, which makes it the set-up's next version. Nothing runs a
-   draft.
+   in as, starts a conversation in which the owner's Assistant reads both services' code and saves a set-up as the
+   set-up's next version. Or write it by hand in the editor.
+4. **Check it.** Read the set-up on the Set-up tab, correct what the Assistant got wrong and save that as the next
+   version, before recording the first baseline. Every version is kept, and each run records the one it used.
 5. **Record a baseline.** On the Runs tab, "Record a baseline" captures the reference service. Once it passes, it is the
    verification's current baseline.
 6. **Run a check.** "Run a check" captures the new service and compares it with the current baseline, or with a
@@ -164,7 +163,7 @@ sequenceDiagram
 
 The Set-up tab shows the current set-up, which is versioned: each save is a new version and a run records the one it
 ran. The owner edits it as JSON, and keeps its secrets (passwords for its sign-ins) beside it; the team sees the secrets'
-names and never their values. Rather than write the set-up by hand, the owner can ask their Assistant to draft it, with notes of their own: the Assistant reads both services' code, writes the set-up and saves it here as a draft, which no run uses until the owner reviews it in the editor and saves it as the next version, or discards it (see Visual regression set-ups from a pod in [`agent-api.md`](agent-api.md)). A check is offered once there is a current baseline, the last baseline that passed, and
+names and never their values. Rather than write the set-up by hand, the owner can ask their Assistant to draft it, with notes of their own: the Assistant reads both services' code, writes the set-up and saves it as the next version, for the owner to check and edit here (see Visual regression set-ups from a pod in [`agent-api.md`](agent-api.md)). A check is offered once there is a current baseline, the last baseline that passed, and
 compares with it. A check covers what the verification checks unless the team narrows it, for that check alone, to one
 ticket, list type, page or journey ("Check something narrower" on the Runs tab). A baseline always records the whole of
 the verification's scope, and is refused one narrower, since it becomes what every later check compares with. The owner,

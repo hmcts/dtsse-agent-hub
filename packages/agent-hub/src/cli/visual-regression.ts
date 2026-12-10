@@ -1,7 +1,6 @@
 // `agent-hub visual-regression setup`: in a conversation its owner started to draft a visual regression verification's
-// set-up, read the verification, its current set-up and the draft, and save a file as the set-up's draft, which the
-// owner reviews and saves as the next version. The hub validates a put, and refuses it whole with every problem on a
-// line of its own; a pod acts as its owner, and only for the
+// set-up, read the verification and its current set-up, and save a file as the set-up's next version. The hub validates
+// a put, and refuses it whole with every problem on a line of its own; a pod acts as its owner, and only for the
 // verification that conversation was started for. See "Visual regression set-ups from a pod" in dtsse-agent-hub's
 // docs/agent-api.md.
 import fs from "node:fs";
@@ -12,8 +11,8 @@ import { requireVirtualAgent } from "../virtual-agent.ts";
 import { type Cli, type Command, parseFlags, UsageError } from "./command.ts";
 
 const USAGE = `visual-regression setup <get|put>:
-  ${CLI} visual-regression setup get <verificationId>               print the verification, its set-up, your draft and its secrets' names
-  ${CLI} visual-regression setup put <verificationId> <file.json>   save the file as the set-up's draft, for the owner to review`;
+  ${CLI} visual-regression setup get <verificationId>               print the verification, its current set-up and its secrets' names
+  ${CLI} visual-regression setup put <verificationId> <file.json>   save the file as the set-up's next version`;
 
 /** The hub's cap on a request body, checked here so a file too big is refused before it is sent. */
 const MAX_FILE_BYTES = 256 * 1024;
@@ -64,8 +63,8 @@ async function put(cli: Cli, argv: string[]): Promise<number> {
   const body = readSetup(cli, file);
   const { id } = requireVirtualAgent(cli.env);
   try {
-    await cli.api().putVerificationSetup(id, verificationId, body);
-    cli.print("agent-hub: saved the set-up as a draft; no run uses it until the owner reviews it on the verification's Set-up tab and saves it");
+    const { version } = await cli.api().putVerificationSetup(id, verificationId, body);
+    cli.print(`agent-hub: saved the set-up as version ${version}; the owner reviews it on the verification's Set-up tab`);
     return 0;
   } catch (e) {
     if (e instanceof ApiError && e.status === 400 && typeof e.body?.error === "string") {
@@ -100,9 +99,7 @@ async function get(cli: Cli, argv: string[]): Promise<number> {
           version: answer.setup?.version ?? null,
           secret_names: answer.secret_names,
           vault_secret_names: answer.vault_secret_names ?? [],
-          setup: answer.setup?.content ?? null,
-          draft: answer.draft?.content ?? null,
-          draft_saved_at: answer.draft?.saved_at ?? null
+          setup: answer.setup?.content ?? null
         },
         null,
         2

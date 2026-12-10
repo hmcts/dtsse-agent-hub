@@ -8,7 +8,7 @@ import { ArchiveDialog, call, RetentionField, SaveMessage } from "@/components/f
 import { TeamEditor } from "@/components/feedback/dev/TeamEditor";
 import { ARCHIVED_VERIFICATION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
 import type { RunSummary } from "@/visual-regression/run-store";
-import type { SecretView, SetupDraftView, SetupView } from "@/visual-regression/setup-store";
+import type { SecretView, SetupView } from "@/visual-regression/setup-store";
 import type { VerificationPerson, VerificationView } from "@/visual-regression/store";
 import type { VaultChoice } from "@/visual-regression/vault-secrets";
 import { scopeText } from "@/visual-regression/verification";
@@ -21,7 +21,7 @@ import { type SetupActions, SetupTab } from "./SetupTab";
 /** What the open tab reads beyond the verification: its runs, or its set-up and the names of its secrets. */
 export interface TabData {
   runs?: RunSummary[];
-  setup?: { setup: SetupView | null; draft: SetupDraftView | null; secrets: SecretView[]; vault: VaultChoice };
+  setup?: { setup: SetupView | null; secrets: SecretView[]; vault: VaultChoice };
   /** Whether a set-up has been saved, which the Runs tab needs before it can start one. */
   hasSetup?: boolean;
 }
@@ -71,7 +71,6 @@ export function VerificationPage({
         <SetupTab
           verificationId={verification.id}
           setup={data.setup.setup}
-          draft={data.setup.draft}
           secrets={data.setup.secrets}
           vault={data.setup.vault}
           owner={owner && !archived}

@@ -1,18 +1,16 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { DANGER, FIELD, PRIMARY, plural, SECONDARY, when } from "@/components/feedback/dev/look";
 import { call, SaveMessage } from "@/components/feedback/dev/parts";
-import type { SecretView, SetupDraftView, SetupView } from "@/visual-regression/setup-store";
+import type { SecretView, SetupView } from "@/visual-regression/setup-store";
 import type { VaultChoice } from "@/visual-regression/vault-secrets";
 import type { ActionResult } from "@/web/action";
 import { STARTER_SETUP } from "./look";
 
 export interface SetupActions {
-  saveSetup: (input: { verificationId: unknown; setup: unknown; fromDraft?: unknown }) => Promise<ActionResult<{ setup: SetupView }>>;
-  discardDraft: (input: { verificationId: unknown; savedAt: unknown }) => Promise<ActionResult<object>>;
+  saveSetup: (input: { verificationId: unknown; setup: unknown }) => Promise<ActionResult<{ setup: SetupView }>>;
   setSecret: (input: { verificationId: unknown; name: unknown; value: unknown }) => Promise<ActionResult<{ secrets: SecretView[] }>>;
   setVaultSecret: (input: { verificationId: unknown; name: unknown; vault: unknown; secret: unknown }) => Promise<ActionResult<{ secrets: SecretView[] }>>;
   clearSecret: (input: { verificationId: unknown; name: unknown }) => Promise<ActionResult<{ secrets: SecretView[] }>>;
@@ -29,26 +27,16 @@ function counts(setup: SetupView["setup"]): string {
 
 /**
  * What a run plays and captures, saved as numbered versions so each run records the one it used. The owner edits it
- * as JSON, reviews what the Assistant drafts before any run uses it, and sets its secrets, whose values are never shown
- * again; the team reads it.
+ * as JSON and sets its secrets, whose values are never shown again; the team reads it.
  */
 export function SetupTab({
   verificationId,
   setup,
-  draft,
   secrets,
   vault,
   owner,
   actions
-}: Readonly<{
-  verificationId: string;
-  setup: SetupView | null;
-  draft: SetupDraftView | null;
-  secrets: SecretView[];
-  vault: VaultChoice;
-  owner: boolean;
-  actions: SetupActions;
-}>) {
+}: Readonly<{ verificationId: string; setup: SetupView | null; secrets: SecretView[]; vault: VaultChoice; owner: boolean; actions: SetupActions }>) {
   return (
     <div className="flex flex-col gap-8">
       <section aria-labelledby="setup-heading" className="flex flex-col gap-3">
@@ -66,8 +54,8 @@ export function SetupTab({
         )}
         {owner ? <Draft verificationId={verificationId} hasSetup={setup !== null} actions={actions} /> : null}
         {owner ? (
-          // Keyed by version, so a version saved elsewhere replaces the text being edited.
-          <SetupEditor key={setup?.version ?? 0} verificationId={verificationId} setup={setup} draft={draft} actions={actions} />
+          // Keyed by version, so a version saved elsewhere, as the Assistant saves one, replaces the text being edited.
+          <SetupEditor key={setup?.version ?? 0} verificationId={verificationId} setup={setup} actions={actions} />
         ) : (
           <SetupText setup={setup} />
         )}
@@ -77,7 +65,7 @@ export function SetupTab({
   );
 }
 
-/** Starts a conversation in which the owner's Assistant drafts the set-up, for the owner to review and save. */
+/** Starts a conversation in which the owner's Assistant drafts the set-up and saves it as the next version. */
 function Draft({ verificationId, hasSetup, actions }: Readonly<{ verificationId: string; hasSetup: boolean; actions: SetupActions }>) {
   const router = useRouter();
   const id = useId();
@@ -110,7 +98,7 @@ function Draft({ verificationId, hasSetup, actions }: Readonly<{ verificationId:
         }}
       >
         <p className="text-[13px] text-asst-muted">
-          Your Assistant reads both services' code and writes the set-up. It saves it here as a draft, which no run uses until you review it and save it.
+          Your Assistant reads both services' code, writes the set-up and saves it as the next version, for you to check here before the first run.
         </p>
         <label htmlFor={`${id}-notes`} className="text-[13px]">
           Notes for the Assistant (optional)
@@ -141,53 +129,24 @@ function Draft({ verificationId, hasSetup, actions }: Readonly<{ verificationId:
   );
 }
 
-/**
- * The owner's editor. The Assistant's draft is offered above it: reviewing it puts it in the editor, and saving from
- * there settles that draft. A draft the Assistant saves meanwhile is offered in its place, and is kept.
- */
-function SetupEditor({
-  verificationId,
-  setup,
-  draft,
-  actions
-}: Readonly<{ verificationId: string; setup: SetupView | null; draft: SetupDraftView | null; actions: SetupActions }>) {
+function SetupEditor({ verificationId, setup, actions }: Readonly<{ verificationId: string; setup: SetupView | null; actions: SetupActions }>) {
   const router = useRouter();
   const id = useId();
-  const [text, setText] = useState(JSON.stringify(setup?.setup ?? STARTER_SETUP, null, 2));
-  const [fromDraft, setFromDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState(JSON.stringify(setup?.setup ?? STARTER_SETUP, null, 2));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-
-  function review(shown: SetupDraftView): void {
-    setText(JSON.stringify(shown.setup, null, 2));
-    setFromDraft(shown.savedAt);
-    setMessage(null);
-  }
-
-  async function discard(shown: SetupDraftView): Promise<void> {
-    setBusy(true);
-    setMessage(null);
-    const result = await call(() => actions.discardDraft({ verificationId, savedAt: shown.savedAt }));
-    setBusy(false);
-    if (result.ok) {
-      setFromDraft(null);
-      router.refresh();
-    } else {
-      setMessage({ ok: false, text: result.error });
-    }
-  }
 
   async function save(): Promise<void> {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(draft);
     } catch (error) {
       setMessage({ ok: false, text: `The set-up is not JSON: ${error instanceof Error ? error.message : String(error)}` });
       return;
     }
     setBusy(true);
     setMessage(null);
-    const result = await call(() => actions.saveSetup({ verificationId, setup: parsed, fromDraft }));
+    const result = await call(() => actions.saveSetup({ verificationId, setup: parsed }));
     setBusy(false);
     setMessage(result.ok ? { ok: true, text: `Saved as version ${result.setup.version}.` } : { ok: false, text: result.error });
     if (result.ok) {
@@ -205,9 +164,6 @@ function SetupEditor({
         void save();
       }}
     >
-      {draft === null ? null : (
-        <DraftReview draft={draft} reviewing={fromDraft === draft.savedAt} busy={busy} onReview={() => review(draft)} onDiscard={() => void discard(draft)} />
-      )}
       <label htmlFor={`${id}-setup`} className="text-[13px]">
         Set-up, as JSON
       </label>
@@ -218,10 +174,10 @@ function SetupEditor({
       <textarea
         id={`${id}-setup`}
         aria-describedby={`${id}-hint`}
-        value={text}
+        value={draft}
         spellCheck={false}
         rows={24}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => setDraft(event.target.value)}
         className={`${FIELD} font-mono text-[12px]`}
       />
       <div>
@@ -237,46 +193,6 @@ function SetupEditor({
         <SaveMessage message={message} />
       )}
     </form>
-  );
-}
-
-/** The Assistant's draft, which no run uses until the owner reviews it in the editor and saves it, or discards it. */
-function DraftReview({
-  draft,
-  reviewing,
-  busy,
-  onReview,
-  onDiscard
-}: Readonly<{ draft: SetupDraftView; reviewing: boolean; busy: boolean; onReview: () => void; onDiscard: () => void }>) {
-  const id = useId();
-  return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-2 rounded-xl border border-asst-accent-line px-4 py-3 text-[13px]">
-      <h3 id={`${id}-heading`} className="font-semibold">
-        The Assistant's draft
-      </h3>
-      <p className="text-pretty text-asst-body">
-        Saved <time dateTime={draft.savedAt}>{when(draft.savedAt)}</time>: {counts(draft.setup)}. No run uses it until you save it.
-        {draft.conversationId === null ? null : (
-          <>
-            {" "}
-            <Link href={`/assistant/${draft.conversationId}`} className="underline">
-              Open its conversation
-            </Link>
-          </>
-        )}
-      </p>
-      {reviewing ? (
-        <p className="text-asst-muted">It is in the editor below. Check it, change anything that is wrong, then save it as the next version.</p>
-      ) : null}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={SECONDARY} disabled={busy} onClick={onReview}>
-          {reviewing ? "Put the draft back in the editor" : "Review the draft"}
-        </button>
-        <button type="button" className={DANGER} disabled={busy} onClick={onDiscard}>
-          Discard the draft
-        </button>
-      </div>
-    </section>
   );
 }
 

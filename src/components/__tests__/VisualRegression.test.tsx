@@ -262,7 +262,6 @@ describe("a verification's page", () => {
       updateSettings: vi.fn().mockResolvedValue({ ok: true, verification: view() }),
       archive: vi.fn().mockResolvedValue({ ok: true }),
       saveSetup: vi.fn(),
-      discardDraft: vi.fn(),
       draftSetup: vi.fn(),
       setSecret: vi.fn(),
       setVaultSecret: vi.fn(),

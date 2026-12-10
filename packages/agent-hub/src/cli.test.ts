@@ -5430,25 +5430,21 @@ describe("visual regression set-ups, from the pod of a conversation drafting one
     return name;
   }
 
-  it("should save the file as a draft for the owner to review, then print it back beside the set-up runs use", async () => {
+  it("should save the file as the next version and say which, then print it back with the verification", async () => {
     // Act
     const saved = await run(["visual-regression", "setup", "put", VERIFICATION, write("setup.json", SETUP)]);
     const read = await run(["visual-regression", "setup", "get", VERIFICATION]);
 
     // Assert
     expect(saved.code).toBe(0);
-    expect(saved.lines).toEqual([
-      "agent-hub: saved the set-up as a draft; no run uses it until the owner reviews it on the verification's Set-up tab and saves it"
-    ]);
+    expect(saved.lines).toEqual(["agent-hub: saved the set-up as version 1; the owner reviews it on the verification's Set-up tab"]);
     expect(read.code).toBe(0);
     expect(JSON.parse(read.text())).toEqual({
       verification: expect.objectContaining({ id: VERIFICATION, reference_url: "https://pip.example" }),
-      version: null,
+      version: 1,
       secret_names: ["password", "cft_password"],
       vault_secret_names: ["cft_password"],
-      setup: null,
-      draft: SETUP,
-      draft_saved_at: "2026-12-03T09:00:00.000Z"
+      setup: SETUP
     });
   });
 
