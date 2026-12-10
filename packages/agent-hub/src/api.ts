@@ -33,6 +33,7 @@ import type {
   DocmosisList,
   DocmosisResponse,
   DocmosisWritten,
+  FeedbackDemoImagePut,
   FeedbackScenariosPut,
   FeedbackScenariosResponse,
   FeedbackScenarioTest,
@@ -215,6 +216,15 @@ export type Api = {
   putFeedbackScenarios: (virtualId: string, projectId: string, body: unknown) => Promise<FeedbackScenariosPut>;
   /** Tries one scenario on the hub's runner, which can take a couple of minutes. */
   testFeedbackScenario: (virtualId: string, projectId: string, scenarioId: string) => Promise<FeedbackScenarioTest>;
+  /** One picture for a scenario's demo script, replacing one of the same name. A PNG, JPEG or WebP of at most 2 MB. */
+  putFeedbackDemoImage: (
+    virtualId: string,
+    projectId: string,
+    scenarioId: string,
+    name: string,
+    bytes: Uint8Array,
+    contentType: string
+  ) => Promise<FeedbackDemoImagePut>;
   getArtefact: (agentId: string) => Promise<Artefact>;
   putArtefact: (agentId: string, body: ArtefactBody) => Promise<ArtefactResponse>;
   /** Every document of the conversation, oldest first, without their markdown. A hub older than several documents answers 404. */
@@ -410,12 +420,13 @@ export function createApi({
     name: string | null,
     bytes: Uint8Array,
     timeoutMs = PART_TIMEOUT_MS,
-    contentType = "application/octet-stream"
+    contentType = "application/octet-stream",
+    extra: Record<string, string> = {}
   ): Promise<T> {
     const named: Record<string, string> = name === null ? {} : { "X-File-Name": encodeURIComponent(name) };
     const res = await fetchImpl(`${base}${path}`, {
       method: "PUT",
-      headers: await headers({ "Content-Type": contentType, ...named }),
+      headers: await headers({ ...extra, "Content-Type": contentType, ...named }),
       body: bytes,
       signal: AbortSignal.timeout(timeoutMs)
     });
@@ -519,6 +530,15 @@ export function createApi({
         v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}/test`),
         { scenario_id: scenarioId },
         { timeoutMs: SCENARIO_TEST_TIMEOUT_MS, headers: conversationHeader }
+      ),
+    putFeedbackDemoImage: (virtualId, projectId, scenarioId, name, bytes, contentType) =>
+      putBytes<FeedbackDemoImagePut>(
+        v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}/demo-images/${encodeURIComponent(scenarioId)}/${encodeURIComponent(name)}`),
+        null,
+        bytes,
+        PART_TIMEOUT_MS,
+        contentType,
+        conversationHeader
       ),
     getArtefact: (agentId) => request<Artefact>("GET", `${a(agentId)}/artefact`),
     putArtefact: (agentId, body) => request<ArtefactResponse>("PUT", `${a(agentId)}/artefact`, body),

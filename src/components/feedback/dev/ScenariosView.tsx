@@ -506,14 +506,17 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
   const [story, setStory] = useState(scenario.story);
   const [background, setBackground] = useState(scenario.background);
   const [recipe, setRecipe] = useState(scenario.recipe === null ? "" : JSON.stringify(scenario.recipe, null, 2));
+  const [demo, setDemo] = useState(scenario.demo === null ? "" : JSON.stringify(scenario.demo, null, 2));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function save(): Promise<void> {
     setBusy(true);
     setError(null);
+    // A demo emptied is removed; a recipe cannot be, so an empty one is left as it is.
+    const demoPatch = demo.trim() === "" ? (scenario.demo === null ? {} : { demo: null }) : { demo };
     const result = await call(() =>
-      actions.update({ scenarioId: scenario.id, patch: { title, story, background, ...(recipe.trim() === "" ? {} : { recipe }) } })
+      actions.update({ scenarioId: scenario.id, patch: { title, story, background, ...(recipe.trim() === "" ? {} : { recipe }), ...demoPatch } })
     );
     setBusy(false);
     if (result.ok) {
@@ -552,6 +555,17 @@ function Editor({ scenario, actions, onSaved }: Readonly<{ scenario: ScenarioVie
           rows={14}
           spellCheck={false}
           onChange={(event) => setRecipe(event.target.value)}
+          className={`${FIELD} font-mono`}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${ids}-demo`}>
+        Demo script (JSON, optional)
+        <textarea
+          id={`${ids}-demo`}
+          value={demo}
+          rows={8}
+          spellCheck={false}
+          onChange={(event) => setDemo(event.target.value)}
           className={`${FIELD} font-mono`}
         />
       </label>

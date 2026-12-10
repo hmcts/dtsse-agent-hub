@@ -1545,6 +1545,8 @@ model FeedbackScenario {
   acceptanceCriteria Json      @map("acceptance_criteria")
   /// The declarative set-up, checked by src/feedback/schemas.ts; null for a story that has none yet.
   recipe             Json?
+  /// The presenter's script for a sprint demo, checked by src/feedback/schemas.ts; null for a story that has none.
+  demo               Json?
   position           Int
   lastRunStatus      String?   @map("last_run_status")
   lastRunAt          DateTime? @map("last_run_at") @db.Timestamptz(6)

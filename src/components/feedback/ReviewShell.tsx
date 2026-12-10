@@ -15,11 +15,14 @@ import {
 import type { ReviewerScenario, ReviewerScenarioGroup } from "@/feedback/reviewer-run-store";
 import type { FeedbackThreadView } from "@/feedback/thread-store";
 import { CommentsRail } from "./CommentsRail";
+import { DemoRail, RailSwitch, type RailView } from "./DemoRail";
 import { type LinkChoice, LinkSwitcher } from "./LinkSwitcher";
 import { type RecordingSession, startRecordingSession } from "./recording";
 import {
   checkPagePath,
+  demoImageUrl,
   gzipJson,
+  openDemoScript,
   type Person,
   prototypePageUrl,
   putBlob,
@@ -43,6 +46,8 @@ import { useScenarioRun } from "./useScenarioRun";
  * It talks to the widget in the frame only by `postMessage`, and takes a message only from the frame's own window at
  * the viewer's origin. It is the only thing that calls the hub's feedback routes; the widget calls nothing.
  */
+
+const BLOCKED_SCRIPT = "Your browser blocked the script's tab, so it's beside the prototype instead. Allow pop-ups for the hub to open it in its own tab.";
 
 export interface ReviewShellProps {
   token: string;
@@ -130,7 +135,14 @@ export function ReviewShell(props: ReviewShellProps) {
   const [navOpen, setNavOpen] = useState(true);
   const [panelFor, setPanelFor] = useState<ReviewerScenario | null>(null);
   const [active, setActive] = useState<ReviewerScenario | null>(null);
-  const [readyRun, setReadyRun] = useState<{ scenario: ReviewerScenario; runId: string } | null>(null);
+  const [readyRun, setReadyRun] = useState<{ scenario: ReviewerScenario; runId: string; demo: boolean } | null>(null);
+  // The scenario being presented with its script beside the prototype, which is only when the browser blocked the
+  // script's own tab: it is in the right-hand rail in place of the comments while `railView` says so.
+  const [demo, setDemo] = useState<ReviewerScenario | null>(null);
+  const [railView, setRailView] = useState<RailView>("comments");
+  // The scenario whose run was begun by Demo, and whether its script goes in the rail once it is ready because its tab
+  // was blocked.
+  const [demoRunFor, setDemoRunFor] = useState<{ id: string; inRail: boolean } | null>(null);
 
   const recordingRef = useRef<Recording | null>(null);
   recordingRef.current = recording;
@@ -141,22 +153,40 @@ export function ReviewShell(props: ReviewShellProps) {
   activeRef.current = active;
   const panelForRef = useRef<ReviewerScenario | null>(null);
   panelForRef.current = panelFor;
+  const demoRef = useRef<ReviewerScenario | null>(null);
+  demoRef.current = demo;
+  const demoRunForRef = useRef<{ id: string; inRail: boolean } | null>(null);
+  demoRunForRef.current = demoRunFor;
 
-  const switchTo = (scenario: ReviewerScenario, runId: string) => {
+  // A script in the rail stays open across Restart scenario, and closes when another scenario is switched to without one.
+  const switchTo = (scenario: ReviewerScenario, runId: string, asDemo = false) => {
     setActive(scenario);
     setPanelFor(null);
     setReadyRun(null);
     setPath(null);
     setPendingPath(null);
     setFrameSrc(scenarioHandoffUrl(frameOrigin, token, runId));
+    setDemoRunFor(null);
+    if (asDemo) {
+      setDemo(scenario);
+      setRailView("script");
+      setPanelOpen(true);
+      setAnnouncement(`Scenario ready: ${scenario.title}. The demo script is in the right-hand panel, since its own tab was blocked.`);
+      return;
+    }
+    if (demoRef.current !== null && demoRef.current.id !== scenario.id) {
+      setDemo(null);
+      setRailView("comments");
+    }
     setAnnouncement(`Scenario ready: ${scenario.title}`);
   };
 
   const scenarioRun = useScenarioRun(api, (scenario, runId) => {
+    const asDemo = demoRunForRef.current?.id === scenario.id && demoRunForRef.current.inRail;
     if (panelForRef.current?.id === scenario.id) {
-      switchTo(scenario, runId);
+      switchTo(scenario, runId, asDemo);
     } else {
-      setReadyRun({ scenario, runId });
+      setReadyRun({ scenario, runId, demo: asDemo });
       setAnnouncement(`Scenario ready: ${scenario.title}`);
     }
   });
@@ -287,10 +317,12 @@ export function ReviewShell(props: ReviewShellProps) {
           });
           setDraftBody("");
           setPanelOpen(true);
+          setRailView("comments");
           break;
         case "marker-clicked":
           setFocused(message.id);
           setPanelOpen(true);
+          setRailView("comments");
           break;
         case "replay-events":
           recordingRef.current?.session.addReplay(message.path, message.events);
@@ -533,8 +565,50 @@ export function ReviewShell(props: ReviewShellProps) {
     setPanelFor(null);
     if (scenarioRun.state.phase === "failed") {
       scenarioRun.reset();
+      setDemoRunFor(null);
     }
   };
+
+  /**
+   * Opens a scenario's script in its own tab, so a presenter sharing the prototype's tab never shows it. Called inside
+   * the click, before anything is awaited, or the browser blocks it. Answers whether the tab opened; when the browser
+   * blocked it, the script has to go in the rail instead, and the notice says why.
+   */
+  const openScript = (scenario: ReviewerScenario): boolean => {
+    if (openDemoScript(token, scenario.id)) {
+      // The tab has it now, so the rail goes back to the comments rather than show it on the shared screen too.
+      if (demoRef.current !== null) {
+        setDemo(null);
+        setRailView("comments");
+      }
+      return true;
+    }
+    setNotice(BLOCKED_SCRIPT);
+    return false;
+  };
+
+  const startDemo = (scenario: ReviewerScenario) => {
+    const inTab = openScript(scenario);
+    setDemoRunFor({ id: scenario.id, inRail: !inTab });
+    scenarioRun.start(scenario);
+  };
+
+  const reopenScript = () => {
+    if (active === null || openScript(active)) {
+      return;
+    }
+    setDemo(active);
+    setRailView("script");
+    setPanelOpen(true);
+  };
+
+  const closeDemo = () => {
+    setDemo(null);
+    setRailView("comments");
+    setAnnouncement("Demo script closed");
+  };
+
+  const showingScript = panelOpen && demo?.demo != null && railView === "script";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-asst-bg font-plex text-asst-text">
@@ -609,7 +683,7 @@ export function ReviewShell(props: ReviewShellProps) {
             type="button"
             onClick={() => setPanelOpen((open) => !open)}
             aria-expanded={panelOpen}
-            aria-controls="review-comments"
+            aria-controls={showingScript ? "review-demo" : "review-comments"}
             className={button("quiet")}
           >
             <Icon name="railRight" />
@@ -725,7 +799,7 @@ export function ReviewShell(props: ReviewShellProps) {
                     <span className="truncate text-asst-text" title={readyRun.scenario.title}>
                       Scenario ready — {readyRun.scenario.title}
                     </span>
-                    <button type="button" onClick={() => switchTo(readyRun.scenario, readyRun.runId)} className={button("primary", "sm")}>
+                    <button type="button" onClick={() => switchTo(readyRun.scenario, readyRun.runId, readyRun.demo)} className={button("primary", "sm")}>
                       Open
                     </button>
                   </span>
@@ -739,6 +813,12 @@ export function ReviewShell(props: ReviewShellProps) {
                     <button type="button" onClick={restartScenario} disabled={settingUp !== null} className={button("secondary", "sm")}>
                       Restart scenario
                     </button>
+                    {active.hasDemo ? (
+                      <button type="button" onClick={reopenScript} className={button("secondary", "sm")}>
+                        <Icon name="present" className="size-3.5" />
+                        Open script
+                      </button>
+                    ) : null}
                   </span>
                 )}
               </div>
@@ -764,14 +844,29 @@ export function ReviewShell(props: ReviewShellProps) {
                   key={panelFor.id}
                   scenario={panelFor}
                   state={scenarioRun.state}
-                  onStart={() => scenarioRun.start(panelFor)}
+                  demoRun={demoRunFor?.id === panelFor.id}
+                  onStart={() => {
+                    setDemoRunFor(null);
+                    scenarioRun.start(panelFor);
+                  }}
+                  onDemo={() => startDemo(panelFor)}
                   onClose={closePanel}
                 />
               )}
             </div>
           </div>
         </main>
-        {panelOpen ? (
+        {showingScript && demo?.demo != null ? (
+          <DemoRail
+            key={demo.id}
+            title={demo.title}
+            demo={demo.demo}
+            imageSrc={(name) => demoImageUrl(token, demo.id, name)}
+            onView={setRailView}
+            onClose={closeDemo}
+          />
+        ) : null}
+        {panelOpen && !showingScript ? (
           <CommentsRail
             path={path}
             unavailable={unavailable}
@@ -790,6 +885,7 @@ export function ReviewShell(props: ReviewShellProps) {
             focused={focused}
             missing={missing}
             actionsFor={threadActions}
+            switcher={demo === null ? undefined : <RailSwitch view="comments" onView={setRailView} />}
           />
         ) : null}
       </div>

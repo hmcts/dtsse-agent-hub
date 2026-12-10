@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_RECORDING_MS, MAX_SEGMENT_BYTES } from "./limits.ts";
+import {
+  MAX_DEMO_BYTES,
+  MAX_DEMO_GO_LIVE,
+  MAX_DEMO_GO_LIVE_LINE,
+  MAX_DEMO_IMAGES_PER_STEP,
+  MAX_DEMO_SECTIONS,
+  MAX_DEMO_STEPS,
+  MAX_RECORDING_MS,
+  MAX_SEGMENT_BYTES
+} from "./limits.ts";
 import {
   addScenarioBody,
   addScenarioGroupBody,
@@ -17,6 +26,7 @@ import {
   pagePath,
   patchFeedbackThreadBody,
   renameScenarioGroupBody,
+  scenarioDemo,
   scenarioImportBody,
   scenarioRecipe,
   startFeedbackRecordingBody,
@@ -493,5 +503,111 @@ describe("addScenarioBody", () => {
     expect(addScenarioBody.safeParse({ ...full, jiraKey: "nope" }).success).toBe(false);
     expect(addScenarioBody.safeParse({ ...full, story: "" }).success).toBe(false);
     expect(addScenarioBody.safeParse({ ...full, recipe: {} }).success).toBe(false);
+  });
+});
+
+describe("scenarioDemo", () => {
+  const step = { say: "I start on the page that asks when the statement begins.", do: "Enter **1 9 2026** and choose Save and continue" };
+  const demo = { sections: [{ steps: [step] }] };
+
+  it("should take one step in one section", () => {
+    expect(scenarioDemo.parse(demo)).toEqual(demo);
+  });
+
+  it("should take every optional part", () => {
+    const full = {
+      goLive: ["Sign in before you share your screen"],
+      opening: "I am going to show how a landlord builds a rent statement.",
+      sections: [
+        {
+          title: "Main walkthrough",
+          steps: [{ ...step, check: "Check it says £2,800.00 before moving on", images: [{ name: "s01-start.png", caption: "The start date" }] }]
+        },
+        { title: "Only if asked", steps: [{ say: "Weekly rent works the same way." }] }
+      ]
+    };
+    expect(scenarioDemo.parse(full)).toEqual(full);
+  });
+
+  it("should refuse a demo with no steps", () => {
+    expect(scenarioDemo.safeParse({ sections: [] }).success).toBe(false);
+    expect(scenarioDemo.safeParse({ sections: [{ title: "Empty", steps: [] }] }).success).toBe(false);
+  });
+
+  it("should refuse a step with neither say nor do", () => {
+    expect(scenarioDemo.safeParse({ sections: [{ steps: [{ check: "Check the total" }] }] }).success).toBe(false);
+  });
+
+  it("should refuse a field it does not know", () => {
+    expect(scenarioDemo.safeParse({ ...demo, notes: "x" }).success).toBe(false);
+  });
+
+  it.each([
+    ["more sections than allowed", { sections: Array.from({ length: MAX_DEMO_SECTIONS + 1 }, () => ({ steps: [step] })) }],
+    ["more steps in all than allowed", { sections: [{ steps: Array.from({ length: MAX_DEMO_STEPS }, () => step) }, { steps: [step] }] }],
+    [
+      "more pictures in a step than allowed",
+      { sections: [{ steps: [{ ...step, images: Array.from({ length: MAX_DEMO_IMAGES_PER_STEP + 1 }, (_, i) => ({ name: `s${i}.png` })) }] }] }
+    ],
+    ["more go-live lines than allowed", { ...demo, goLive: Array.from({ length: MAX_DEMO_GO_LIVE + 1 }, () => "Sign in") }],
+    ["a go-live line too long", { ...demo, goLive: ["x".repeat(MAX_DEMO_GO_LIVE_LINE + 1)] }],
+    ["more bytes than allowed", { sections: [{ steps: Array.from({ length: 5 }, () => ({ say: "x".repeat(MAX_DEMO_BYTES / 4) })) }] }]
+  ])("should refuse %s", (_label, value) => {
+    expect(scenarioDemo.safeParse(value).success).toBe(false);
+  });
+
+  it("should take as many steps in all as allowed, across sections", () => {
+    const half = Array.from({ length: MAX_DEMO_STEPS / 2 }, () => step);
+    expect(scenarioDemo.safeParse({ sections: [{ steps: half }, { steps: half }] }).success).toBe(true);
+  });
+
+  it.each(["S01.png", "s01.gif", "s 01.png", "../s01.png", "s01.png/x", "s01", ".png", "s01.PNG", "s_01.png"])("should refuse the picture name %s", (name) => {
+    expect(scenarioDemo.safeParse({ sections: [{ steps: [{ ...step, images: [{ name }] }] }] }).success).toBe(false);
+  });
+
+  it.each(["s01-start.png", "a.jpg", "b.jpeg", "c-2.webp"])("should take the picture name %s", (name) => {
+    expect(scenarioDemo.safeParse({ sections: [{ steps: [{ ...step, images: [{ name }] }] }] }).success).toBe(true);
+  });
+});
+
+describe("scenarioImportBody with a demo", () => {
+  const demo = { sections: [{ steps: [{ say: "I open the claim." }] }] };
+
+  it("should keep the demo it is given, and leave it absent when it is left out", () => {
+    const parsed = scenarioImportBody.parse({
+      groups: [
+        {
+          title: "Epic",
+          scenarios: [
+            { title: "With", story: "As a landlord", demo },
+            { title: "Without", story: "As a landlord" }
+          ]
+        }
+      ]
+    });
+    expect(parsed.groups[0]?.scenarios[0]?.demo).toEqual(demo);
+    expect(parsed.groups[0]?.scenarios[1]?.demo).toBeUndefined();
+  });
+
+  it("should take null as removing the demo", () => {
+    const parsed = scenarioImportBody.parse({ groups: [{ title: "Epic", scenarios: [{ title: "With", story: "As a landlord", demo: null }] }] });
+    expect(parsed.groups[0]?.scenarios[0]?.demo).toBeNull();
+  });
+
+  it("should name where a demo is wrong", () => {
+    const result = scenarioImportBody.safeParse({
+      groups: [
+        {
+          title: "Epic",
+          scenarios: [{ title: "With", story: "As a landlord", demo: { sections: [{ steps: [{ say: "x", images: [{ name: "Shot.PNG" }] }] }] } }]
+        }
+      ]
+    });
+    expect(issueLines(result.error as NonNullable<typeof result.error>)[0]).toMatch(/^groups\.0\.scenarios\.0\.demo\.sections\.0\.steps\.0\.images\.0\.name: /);
+  });
+
+  it("should take a demo, or null, as a change on its own", () => {
+    expect(updateScenarioBody.parse({ demo })).toEqual({ demo });
+    expect(updateScenarioBody.parse({ demo: null })).toEqual({ demo: null });
   });
 });

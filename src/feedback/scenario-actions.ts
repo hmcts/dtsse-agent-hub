@@ -207,10 +207,10 @@ export async function addScenario(db: PrismaClient, viewerOid: string, input: { 
   return { ok: true };
 }
 
-/** A scenario patch as the editor holds it: `recipe` and `acceptanceCriteria` may be JSON text. */
+/** A scenario patch as the editor holds it: `recipe`, `acceptanceCriteria` and `demo` may be JSON text. */
 export function scenarioPatchFrom(patch: unknown): z.output<typeof updateScenarioBody> {
   const raw = typeof patch === "object" && patch !== null ? { ...(patch as Record<string, unknown>) } : {};
-  for (const field of ["recipe", "acceptanceCriteria"]) {
+  for (const field of ["recipe", "acceptanceCriteria", "demo"]) {
     if (typeof raw[field] === "string") {
       raw[field] = jsonText(raw[field], field);
     }

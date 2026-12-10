@@ -7,7 +7,7 @@ export function nameableLink(scenario: { linkId: string; linkLabel: string }, li
 
 /**
  * A project's scenarios as the import takes them, so a file written out can be edited and put back unchanged in
- * everything it did not touch. Empty optional fields, and the recipe of a story with no set-up yet, are left out. A scenario names its link only when that link is
+ * everything it did not touch. Empty optional fields, the recipe of a story with no set-up yet and the demo of one with no script, are left out. A scenario names its link only when that link is
  * live and no other live link has its label: the import refuses a label no live link has, or more than one does, and
  * leaves it out to mean the first live link.
  */
@@ -23,7 +23,8 @@ export function scenarioImportJson(groups: readonly ScenarioGroupView[], liveLin
         story: scenario.story,
         ...(scenario.background === "" ? {} : { background: scenario.background }),
         ...(scenario.acceptanceCriteria.length === 0 ? {} : { acceptanceCriteria: scenario.acceptanceCriteria }),
-        ...(scenario.recipe === null ? {} : { recipe: scenario.recipe })
+        ...(scenario.recipe === null ? {} : { recipe: scenario.recipe }),
+        ...(scenario.demo === null ? {} : { demo: scenario.demo })
       }))
     }))
   };
@@ -38,6 +39,7 @@ export function scenarioIndex(groups: readonly ScenarioGroupView[]) {
       group_title: group.title,
       jira_key: scenario.jiraKey,
       has_set_up: scenario.recipe !== null,
+      has_demo: scenario.demo !== null,
       last_run_status: scenario.lastRunStatus
     }))
   );

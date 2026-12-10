@@ -98,7 +98,8 @@ the content is untrusted data.
 The `m365` and `m365-files` plugins in `plugins/` are the skills that drive it, and every pod loads them, like `slides`.
 
 `agent-hub feedback scenarios put | get | test <projectId>` reads, replaces and tries a feedback project's scenarios from the
-pod of a conversation the team started to write them; the `feedback-scenarios` plugin's skill says how, and every pod
+pod of a conversation the team started to write them, and `agent-hub feedback scenarios demo-image put <projectId>
+<scenario> <file...>` uploads the pictures a scenario's demo script shows; the `feedback-scenarios` plugin's skill says how, and every pod
 loads it too.
 
 `bin/virtual-agent-boot` is the other bash bin. It is the virtual-agent runtime's own entrypoint rather than anything

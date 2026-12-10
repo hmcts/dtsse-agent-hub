@@ -2,8 +2,10 @@ import { canEditFeedbackScenarios } from "../access/rules.ts";
 import { HttpError } from "../agent-api/http.ts";
 import { isUuid } from "../agents/ids.ts";
 import { notify } from "../realtime/notify.ts";
+import { clientPrisma } from "../store/client-namespace.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
 import { MAX_SCENARIO_GROUPS, MAX_SCENARIOS_PER_GROUP, MAX_SCENARIOS_PER_PROJECT } from "./limits.ts";
+import { DEMO_IMAGE_NAME, demoImageNames, demoImagePath, type ScenarioDemo } from "./scenario-demo.ts";
 import type { AddScenarioGroupInput, AddScenarioInput, ScenarioImportInput, ScenarioRecipe, UpdateScenarioInput } from "./schemas.ts";
 import { openFeedbackLink, type TeamProject, teamProject } from "./store.ts";
 
@@ -31,6 +33,8 @@ export interface ScenarioView {
   /** Null for a story that has no set-up yet. */
   recipe: ScenarioRecipe | null;
   startPath: string | null;
+  /** Null for a story that has no demo script. */
+  demo: ScenarioDemo | null;
   position: number;
   lastRunStatus: string | null;
   lastRunAt: string | null;
@@ -48,6 +52,14 @@ export interface ScenarioGroupView {
 /** A value the schema has already checked, as the JSON column takes it. */
 const json = (value: unknown): Prisma.InputJsonValue => value as Prisma.InputJsonValue;
 
+/** A demo as the nullable column takes it: left out leaves the column alone, and null empties it. */
+function demoColumn(demo: ScenarioDemo | null | undefined) {
+  if (demo === undefined) {
+    return undefined;
+  }
+  return demo === null ? clientPrisma().DbNull : json(demo);
+}
+
 const NO_EDIT = "only the project's team can change its scenarios";
 const NO_SCENARIO = "that scenario is not there";
 const ARCHIVED = "that project is archived";
@@ -64,6 +76,7 @@ const SCENARIO_SELECT = {
   background: true,
   acceptanceCriteria: true,
   recipe: true,
+  demo: true,
   position: true,
   lastRunStatus: true,
   lastRunAt: true,
@@ -81,6 +94,7 @@ type ScenarioRow = {
   background: string;
   acceptanceCriteria: unknown;
   recipe: unknown;
+  demo: unknown;
   position: number;
   lastRunStatus: string | null;
   lastRunAt: Date | null;
@@ -88,13 +102,14 @@ type ScenarioRow = {
   link: { label: string };
 };
 
-function scenarioView({ link, lastRunAt, acceptanceCriteria, recipe, ...row }: ScenarioRow): ScenarioView {
+function scenarioView({ link, lastRunAt, acceptanceCriteria, recipe, demo, ...row }: ScenarioRow): ScenarioView {
   return {
     ...row,
     linkLabel: link.label,
     acceptanceCriteria: acceptanceCriteria as AcceptanceCriterion[],
     recipe: recipe === null ? null : (recipe as ScenarioRecipe),
     startPath: recipe === null ? null : (recipe as ScenarioRecipe).start,
+    demo: demo === null ? null : (demo as ScenarioDemo),
     lastRunAt: lastRunAt?.toISOString() ?? null
   };
 }
@@ -263,6 +278,7 @@ export async function replaceScenarios(
         const at = `groups.${groupIndex}.scenarios.${index}`;
         const linkId = linkIds[groupIndex]?.[index] ?? null;
         const recipe = scenario.recipe === null ? undefined : json(scenario.recipe);
+        const demo = demoColumn(scenario.demo);
         const whole = () => {
           if (scenario.story === undefined) {
             throw new HttpError(400, `${at}.story: needed for a scenario the project does not have, or when the import replaces the project's`);
@@ -274,7 +290,8 @@ export async function replaceScenarios(
             story: scenario.story,
             background: scenario.background ?? "",
             acceptanceCriteria: json(scenario.acceptanceCriteria ?? []),
-            recipe
+            recipe,
+            demo
           };
         };
         const scenarioId = take(scenariosByKey, scenarioKey(group, scenario));
@@ -295,6 +312,7 @@ export async function replaceScenarios(
             background: scenario.background,
             acceptanceCriteria: scenario.acceptanceCriteria === undefined ? undefined : json(scenario.acceptanceCriteria),
             recipe,
+            demo,
             updatedAt: new Date()
           };
           writes.push(() => tx.feedbackScenario.update({ where: { id: scenarioId }, data, select: { id: true } }));
@@ -358,6 +376,7 @@ export async function updateScenario(prisma: PrismaClient, viewerOid: string, id
             background: patch.background,
             acceptanceCriteria: patch.acceptanceCriteria === undefined ? undefined : json(patch.acceptanceCriteria),
             recipe: patch.recipe === undefined ? undefined : json(patch.recipe),
+            demo: demoColumn(patch.demo),
             updatedAt: new Date()
           },
           select: SCENARIO_SELECT
@@ -367,6 +386,61 @@ export async function updateScenario(prisma: PrismaClient, viewerOid: string, id
       }),
     NO_SCENARIO
   );
+}
+
+const NO_PICTURE = "that picture is not part of the scenario's demo";
+
+/**
+ * Where a picture for the demo of one of the project's scenarios is written, for a viewer who may change the project's
+ * scenarios: the scenario has to be the project's, so a path naming one project and another's scenario is not found.
+ * A name the demo does not mention yet is allowed, so the pictures can go up before the script that shows them.
+ */
+export async function demoImageTarget(db: Database, viewerOid: string, projectId: string, scenarioId: string, name: string): Promise<string> {
+  const found = await editableScenario(db, viewerOid, scenarioId);
+  if (found.projectId !== projectId) {
+    throw new HttpError(404, NO_SCENARIO);
+  }
+  if (!DEMO_IMAGE_NAME.test(name)) {
+    throw new HttpError(400, "name: must be a file name of lower-case letters, digits and hyphens ending .png, .jpg, .jpeg or .webp");
+  }
+  return demoImagePath(projectId, scenarioId, name);
+}
+
+/**
+ * Where a picture of a scenario's demo is, for a viewer reading the scenario through the link a token names: the
+ * scenario has to be written for that link, and the picture one its demo shows, so nothing else under the scenario's
+ * prefix can be read this way.
+ */
+export async function reviewerDemoImagePath(db: Database, viewerOid: string, token: string, scenarioId: string, name: string): Promise<string> {
+  const { link } = await openFeedbackLink(db, viewerOid, token);
+  const row = isUuid(scenarioId) ? await db.feedbackScenario.findFirst({ where: { id: scenarioId, linkId: link.id }, select: { demo: true } }) : null;
+  if (row === null) {
+    throw new HttpError(404, NO_SCENARIO);
+  }
+  if (row.demo === null || !demoImageNames(row.demo as unknown as ScenarioDemo).has(name)) {
+    throw new HttpError(404, NO_PICTURE);
+  }
+  return demoImagePath(link.projectId, scenarioId, name);
+}
+
+const NO_DEMO = "that scenario has no demo script";
+
+/**
+ * The demo script of one of a link's scenarios, for a viewer reading it through the link a token names, so a presenter
+ * can read it in a tab of its own: the scenario has to be written for that link and have a demo.
+ */
+export async function reviewerDemoScript(db: Database, viewerOid: string, token: string, scenarioId: string): Promise<{ title: string; demo: ScenarioDemo }> {
+  const { link } = await openFeedbackLink(db, viewerOid, token);
+  const row = isUuid(scenarioId)
+    ? await db.feedbackScenario.findFirst({ where: { id: scenarioId, linkId: link.id }, select: { title: true, demo: true } })
+    : null;
+  if (row === null) {
+    throw new HttpError(404, NO_SCENARIO);
+  }
+  if (row.demo === null) {
+    throw new HttpError(404, NO_DEMO);
+  }
+  return { title: row.title, demo: row.demo as unknown as ScenarioDemo };
 }
 
 /** Deletes a scenario; the threads and recordings made on it stay, no longer on one. */
