@@ -4,13 +4,24 @@
  */
 
 /**
- * The one comparison the hub can run: CaTH on AAT against pip on test, the service it replaces. A run's Job reaches
- * only these, and the engine's fixtures and set-up skill are written for them, so a verification is not offered others.
+ * The one comparison the hub can run: CaTH on AAT against pip on test, the service it replaces, and the identity
+ * providers their sign-ins pass through (CaTH's AAT IDAM, pip test's perftest IDAM). The engine's fixtures and set-up
+ * skill are written for these services, so a verification is not offered others.
  */
 export const COMPARISON = {
   reference: { name: "pip", url: "https://pip-frontend.test.platform.hmcts.net" },
-  target: { name: "CaTH", url: "https://cath.aat.platform.hmcts.net" }
+  target: { name: "CaTH", url: "https://cath.aat.platform.hmcts.net" },
+  signInOrigins: [
+    "https://hmcts-access.aat.platform.hmcts.net",
+    "https://idam-web-public.aat.platform.hmcts.net",
+    "https://hmcts-access.perftest.platform.hmcts.net",
+    "https://idam-web-public.perftest.platform.hmcts.net"
+  ]
 } as const;
+
+export function isComparisonSignIn(origin: string): boolean {
+  return (COMPARISON.signInOrigins as readonly string[]).includes(origin);
+}
 
 /** How much of the service a run checks unless asked otherwise: ui-baseline's `--all`, `--ticket`, `--list-type`, `--route` and `--journey`. */
 export const SCOPES = ["all", "ticket", "list-type", "route", "journey"] as const;

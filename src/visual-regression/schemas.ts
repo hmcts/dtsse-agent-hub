@@ -14,7 +14,7 @@ import {
   MIN_RETENTION_DAYS
 } from "./limits.ts";
 import { RUN_KINDS } from "./run.ts";
-import { COMPARISON, isSignInOrigin, SCOPES, scopeValueProblem } from "./verification.ts";
+import { COMPARISON, isComparisonSignIn, isSignInOrigin, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
  * Request bodies of visual regression verifications, for `parse` from `src/agent-api/http.ts`. In snake_case like the
@@ -40,7 +40,8 @@ const signInOrigins = boundedArray(
     .trim()
     .max(MAX_SERVICE_URL)
     .refine(isSignInOrigin, "must be an https address with no path, such as https://idam-web-public.aat.platform.hmcts.net")
-    .transform((value) => new URL(value).origin),
+    .transform((value) => new URL(value).origin)
+    .refine(isComparisonSignIn, `must be one of ${COMPARISON.signInOrigins.join(", ")}`),
   MAX_SIGN_IN_ORIGINS,
   { message: `at most ${MAX_SIGN_IN_ORIGINS} sign-in services` }
 ).transform((origins) => [...new Set(origins)]);

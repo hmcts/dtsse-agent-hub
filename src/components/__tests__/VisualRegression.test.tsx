@@ -174,12 +174,13 @@ describe("the new verification wizard", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/^Ticket is not in the shape a check takes/);
   });
 
-  it("should compare CaTH AAT against pip test, with no address to enter", () => {
+  it("should compare CaTH AAT against pip test through their IDAMs, with no address to enter", () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
 
-    expect(screen.queryByRole("textbox", { name: /address/i })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /address|sign-in/i })).toBeNull();
     expect(screen.getByText("pip, https://pip-frontend.test.platform.hmcts.net")).toBeTruthy();
     expect(screen.getByText("CaTH, https://cath.aat.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText(/^https:\/\/hmcts-access\.aat\.platform\.hmcts\.net, .*idam-web-public\.perftest\.platform\.hmcts\.net$/)).toBeTruthy();
   });
 
   it("should create the verification from all three steps and link to it", async () => {
@@ -187,9 +188,6 @@ describe("the new verification wizard", () => {
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "  CaTH release 4 " } });
     fireEvent.click(screen.getByLabelText("One list type"));
     fireEvent.change(screen.getByLabelText("List type"), { target: { value: "CIVIL_DAILY_CAUSE_LIST" } });
-    fireEvent.change(screen.getByLabelText("Sign-in services (optional)"), {
-      target: { value: " https://idam-web-public.aat.platform.hmcts.net \n\nhttps://hmcts-access.aat.platform.hmcts.net" }
-    });
     await click("Next");
     expect(heading()).toBe("Step 2 of 3: People and settings");
     fireEvent.change(screen.getByLabelText("Keep runs for (days)"), { target: { value: "14" } });
@@ -197,7 +195,6 @@ describe("the new verification wizard", () => {
     expect(heading()).toBe("Step 3 of 3: Check and create");
     expect(screen.getByText("CaTH, https://cath.aat.platform.hmcts.net")).toBeTruthy();
     expect(screen.getByText("List type: CIVIL_DAILY_CAUSE_LIST")).toBeTruthy();
-    expect(screen.getByText("https://idam-web-public.aat.platform.hmcts.net, https://hmcts-access.aat.platform.hmcts.net")).toBeTruthy();
 
     await click("Create verification");
 
@@ -207,25 +204,17 @@ describe("the new verification wizard", () => {
       target_url: "https://cath.aat.platform.hmcts.net",
       scope: "list-type",
       scope_value: "CIVIL_DAILY_CAUSE_LIST",
-      sign_in_origins: ["https://idam-web-public.aat.platform.hmcts.net", "https://hmcts-access.aat.platform.hmcts.net"],
+      sign_in_origins: [
+        "https://hmcts-access.aat.platform.hmcts.net",
+        "https://idam-web-public.aat.platform.hmcts.net",
+        "https://hmcts-access.perftest.platform.hmcts.net",
+        "https://idam-web-public.perftest.platform.hmcts.net"
+      ],
       member_oids: [],
       retention_days: 14
     });
     expect(heading()).toBe("Verification started");
     expect(screen.getByRole("link", { name: "Go to verification" }).getAttribute("href")).toBe("/assistant/visual-regression/v1");
-  });
-
-  it("should not go on with a sign-in service that is not an https address without a path", async () => {
-    render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
-    fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "CaTH release 4" } });
-    fireEvent.change(screen.getByLabelText("Sign-in services (optional)"), { target: { value: "https://idam-web-public.aat.platform.hmcts.net/login" } });
-
-    await click("Next");
-
-    expect(heading()).toBe("Step 1 of 3: Verification");
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Enter each sign-in service as an address starting https:// with no path, not https://idam-web-public.aat.platform.hmcts.net/login"
-    );
   });
 
   it("should keep every answer and say why when the create is refused", async () => {
@@ -316,7 +305,12 @@ describe("a verification's page", () => {
         target_url: "https://cath.aat.platform.hmcts.net",
         scope: "journey",
         scope_value: "subscription-basket",
-        sign_in_origins: ["https://idam-web-public.aat.platform.hmcts.net"],
+        sign_in_origins: [
+          "https://hmcts-access.aat.platform.hmcts.net",
+          "https://idam-web-public.aat.platform.hmcts.net",
+          "https://hmcts-access.perftest.platform.hmcts.net",
+          "https://idam-web-public.perftest.platform.hmcts.net"
+        ],
         retention_days: 30
       }
     });

@@ -104,6 +104,7 @@ describe("verificationSettingsBody", () => {
     ["an http address", ["http://idam.example.com"]],
     ["an address with a path", ["https://idam-web-public.aat.platform.hmcts.net/login"]],
     ["an address with a query", ["https://idam-web-public.aat.platform.hmcts.net/?x=1"]],
+    ["an identity provider the comparison does not sign in through", ["https://login.microsoftonline.com"]],
     ["more than five", ["a", "b", "c", "d", "e", "f"].map((host) => `https://${host}.example.com`)]
   ])("should refuse sign-in services when one is %s", (_case, origins) => {
     expect(() => parse(verificationSettingsBody, { ...SETTINGS, sign_in_origins: origins })).toThrow(/^sign_in_origins/);

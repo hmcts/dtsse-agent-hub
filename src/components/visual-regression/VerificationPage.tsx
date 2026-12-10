@@ -155,8 +155,7 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
   const [name, setName] = useState(verification.name);
   const [check, setCheck] = useState<CheckDraft>({
     scope: verification.scope,
-    scopeValue: verification.scopeValue ?? "",
-    signInOrigins: verification.signInOrigins.join("\n")
+    scopeValue: verification.scopeValue ?? ""
   });
   const [retention, setRetention] = useState(String(verification.retentionDays));
   const [busy, setBusy] = useState(false);

@@ -178,8 +178,6 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
             <dd>{name.trim()}</dd>
             <dt className="text-asst-muted">Checks</dt>
             <dd>{scopeText(check.scope, check.scope === "all" ? null : check.scopeValue.trim())}</dd>
-            <dt className="text-asst-muted">Sign-in services</dt>
-            <dd className="break-all">{checkInput(check).sign_in_origins.join(", ") || "None"}</dd>
             <dt className="text-asst-muted">Team</dt>
             <dd>{people.length === 0 ? "Just you" : people.map((person) => person.name).join(", ")}</dd>
             <dt className="text-asst-muted">Runs kept for</dt>
