@@ -1051,18 +1051,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@hmcts-cft/cloud-native-platform@npm:2.3.0":
-  version: 2.3.0
-  resolution: "@hmcts-cft/cloud-native-platform@npm:2.3.0"
+"@hmcts-cft/cloud-native-platform@npm:2.3.2":
+  version: 2.3.2
+  resolution: "@hmcts-cft/cloud-native-platform@npm:2.3.2"
   dependencies:
     "@azure/identity": "npm:^4.2.1"
     "@azure/keyvault-secrets": "npm:^4.7.0"
-    applicationinsights: "npm:3.15.0"
-    js-yaml: "npm:^4.1.0"
+    applicationinsights: "npm:3.17.1"
+    js-yaml: "npm:^5.0.0"
   peerDependencies:
     config: ^3.3.12 || ^4.0.0
     express: ^5.1.0
-  checksum: 10c0/3ce8c8b245f547072882dc8344e677b29d101bc751288137b2ece907efd3d899577a1134814ac6f6815193e99543bc66dc307fd353e70ce0c29299e2861e58ec
+  checksum: 10c0/1ab05e0f8c260524532fa64f240373e55c9d92f13146410cf0c0aa2a9ecb782931468e9daa78e57d330c4c7f8bcb6aa4b320c1c71d2be5dcff5976e125f504eb
   languageName: node
   linkType: hard
 
@@ -3896,10 +3896,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"argparse@npm:^2.0.1":
-  version: 2.0.1
-  resolution: "argparse@npm:2.0.1"
-  checksum: 10c0/c5640c2d89045371c7cedd6a70212a04e360fd34d6edeae32f6952c63949e3525ea77dbec0289d8213a99bbaeab5abfa860b5c12cf88a2e6cf8106e90dd27a7e
+"argparse@npm:^3.0.3":
+  version: 3.0.4
+  resolution: "argparse@npm:3.0.4"
+  checksum: 10c0/845346e39e677b46f8558cece7c8dad1f7045f8b86af33356d8565b26a16940bf770a14a51d6da40ce76554a141e0e95b514d055d1da17a2f1b42df7d523fa0f
   languageName: node
   linkType: hard
 
@@ -4679,7 +4679,7 @@ __metadata:
     "@azure/keyvault-secrets": "npm:4.12.0"
     "@azure/storage-blob": "npm:12.34.0"
     "@biomejs/biome": "npm:2.6.10"
-    "@hmcts-cft/cloud-native-platform": "npm:2.3.0"
+    "@hmcts-cft/cloud-native-platform": "npm:2.3.2"
     "@hmcts-cft/notify-tools": "npm:0.1.0"
     "@playwright/test": "npm:1.64.1"
     "@prisma/adapter-pg": "npm:7.10.1"
@@ -5974,14 +5974,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-yaml@npm:^4.1.0":
-  version: 4.3.2
-  resolution: "js-yaml@npm:4.3.2"
+"js-yaml@npm:^5.0.0":
+  version: 5.5.1
+  resolution: "js-yaml@npm:5.5.1"
   dependencies:
-    argparse: "npm:^2.0.1"
+    argparse: "npm:^3.0.3"
   bin:
-    js-yaml: bin/js-yaml.js
-  checksum: 10c0/dedd34c2e8fef1d504687f1bc94ed0ee1311a1f78770fa2800352c6d59c635ccf555009d74e9afe529ae62199da2b1ccef30e53dc84dcd8d2d8187c22574bc97
+    js-yaml: bin/js-yaml.mjs
+  checksum: 10c0/bfbb271056717cbdea2a49a2be9ea3bb427cc92c75848bf7982d64c59982f9355c8dae4b40b32ef475c6ae6f35d7e5383719ac8075d39e48d99e97c2ebc72a84
   languageName: node
   linkType: hard
 
