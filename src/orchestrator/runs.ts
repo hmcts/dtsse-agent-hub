@@ -179,6 +179,13 @@ function errorText(error: unknown, token: string): string {
   return fitted(withoutSecrets(describeError(error), [token]));
 }
 
+/** The run's token, which its Job carries in the runner's environment, or none when there is no Job to read it from. */
+function tokenOf(job: Job | undefined): string[] {
+  const template = job?.spec?.template as { spec?: { containers?: { env?: { name: string; value?: string }[] }[] } } | undefined;
+  const token = template?.spec?.containers?.[0]?.env?.find((entry) => entry.name === "RUN_TOKEN")?.value;
+  return token === undefined || token === "" ? [] : [token];
+}
+
 /** An error cut to the length the hub keeps, since it refuses a longer one. */
 function fitted(text: string): string {
   const trimmed = text.trim() || "unknown error";
@@ -215,12 +222,14 @@ async function settle({ kube, hub, log }: RunsDeps, run: RunningRun, job: Job | 
     return false;
   }
   if (verdict.act === "end") {
-    // The running list is read before the Jobs, so a runner that ended its run in between looks like one that could not.
-    // A Job's failure message is Kubernetes' and can be long; one the hub refused would be sent again every pass.
-    if (!(await hub.endRun(run.id, { status: verdict.status, error: fitted(verdict.error) }))) {
+    // A Job's failure message is Kubernetes', which may quote the Job and so the run's token, and can be long; one the
+    // hub refused would be sent again every pass. The running list is read before the Jobs, so a runner that ended its
+    // run in between looks like one that could not.
+    const error = fitted(withoutSecrets(verdict.error, tokenOf(job)));
+    if (!(await hub.endRun(run.id, { status: verdict.status, error }))) {
       return false;
     }
-    log("warn", "ended a visual regression run its runner could not", { run: run.id, status: verdict.status, error: verdict.error });
+    log("warn", "ended a visual regression run its runner could not", { run: run.id, status: verdict.status, error });
     return true;
   }
   return false;

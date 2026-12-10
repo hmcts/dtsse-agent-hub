@@ -370,6 +370,19 @@ describe("reconcileRuns", () => {
     expect(t.ended[0]?.body.status).toBe("interrupted");
   });
 
+  it("should take the run's token out of a Job's failure message before the hub or the log sees it", async () => {
+    // Arrange
+    const failing = { ...runJob(RUNNER, claimed()), status: failed("PodFailurePolicy", "container runner with RUN_TOKEN=ahr_secret-token failed") };
+    const t = setup({ active: true, runs: [], running: [running()] }, [failing]);
+
+    // Act
+    await t.pass();
+
+    // Assert
+    expect(t.ended[0]?.body.error).not.toContain("ahr_secret-token");
+    expect(JSON.stringify(t.logs)).not.toContain("ahr_secret-token");
+  });
+
   it("should start an orphaned Job's grace again once this cluster holds the lease again", async () => {
     // Arrange
     const t = setup({ active: true, runs: [], running: [] }, [job(OTHER)]);
