@@ -153,11 +153,6 @@ describe("the new verification wizard", () => {
     });
   }
 
-  function services(): void {
-    fireEvent.change(screen.getByLabelText("Address of the reference service"), { target: { value: "https://pip-frontend.test.platform.hmcts.net" } });
-    fireEvent.change(screen.getByLabelText("Address of the new service"), { target: { value: "https://cath.aat.platform.hmcts.net" } });
-  }
-
   it("should refuse to go on without a name", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
 
@@ -170,7 +165,6 @@ describe("the new verification wizard", () => {
   it("should refuse a narrowed scope with a value a check would not take", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Ticket 743" } });
-    services();
     fireEvent.click(screen.getByLabelText("One ticket's pages"));
     fireEvent.change(screen.getByLabelText("Ticket"), { target: { value: "VIBE-743" } });
 
@@ -180,22 +174,17 @@ describe("the new verification wizard", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/^Ticket is not in the shape a check takes/);
   });
 
-  it("should refuse an address the server would not take, before going on", async () => {
+  it("should compare CaTH AAT against pip test, with no address to enter", () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
-    fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Release 4" } });
-    services();
-    fireEvent.change(screen.getByLabelText("Address of the new service"), { target: { value: "https://user:pass@cath.example.com" } });
 
-    await click("Next");
-
-    expect(heading()).toBe("Step 1 of 3: Verification");
-    expect(screen.getByRole("alert").textContent).toMatch(/^Enter the new service's address/);
+    expect(screen.queryByRole("textbox", { name: /address/i })).toBeNull();
+    expect(screen.getByText("pip, https://pip-frontend.test.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText("CaTH, https://cath.aat.platform.hmcts.net")).toBeTruthy();
   });
 
   it("should create the verification from all three steps and link to it", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "  CaTH release 4 " } });
-    services();
     fireEvent.click(screen.getByLabelText("One list type"));
     fireEvent.change(screen.getByLabelText("List type"), { target: { value: "CIVIL_DAILY_CAUSE_LIST" } });
     fireEvent.change(screen.getByLabelText("Sign-in services (optional)"), {
@@ -206,7 +195,7 @@ describe("the new verification wizard", () => {
     fireEvent.change(screen.getByLabelText("Keep runs for (days)"), { target: { value: "14" } });
     await click("Next");
     expect(heading()).toBe("Step 3 of 3: Check and create");
-    expect(screen.getByText("https://cath.aat.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText("CaTH, https://cath.aat.platform.hmcts.net")).toBeTruthy();
     expect(screen.getByText("List type: CIVIL_DAILY_CAUSE_LIST")).toBeTruthy();
     expect(screen.getByText("https://idam-web-public.aat.platform.hmcts.net, https://hmcts-access.aat.platform.hmcts.net")).toBeTruthy();
 
@@ -229,7 +218,6 @@ describe("the new verification wizard", () => {
   it("should not go on with a sign-in service that is not an https address without a path", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "CaTH release 4" } });
-    services();
     fireEvent.change(screen.getByLabelText("Sign-in services (optional)"), { target: { value: "https://idam-web-public.aat.platform.hmcts.net/login" } });
 
     await click("Next");
@@ -244,7 +232,6 @@ describe("the new verification wizard", () => {
     create.mockResolvedValue({ ok: false, error: "someone named has not used the hub yet, so cannot be added" });
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
     fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "CaTH release 4" } });
-    services();
     await click("Next");
     await click("Next");
 

@@ -22,12 +22,11 @@ describe("createVerificationBody", () => {
     });
   });
 
-  it("should keep both addresses, a narrowed scope, a team and a retention", () => {
+  it("should keep a narrowed scope, a team and a retention", () => {
     expect(
       parse(createVerificationBody, {
         name: "PR 812",
-        reference_url: ` ${PIP} `,
-        target_url: " https://cath-pr-812.preview.platform.hmcts.net ",
+        ...SERVICES,
         scope: "list-type",
         scope_value: " CIVIL_DAILY_CAUSE_LIST ",
         sign_in_origins: [` https://idam-web-public.aat.platform.hmcts.net/ `, "https://IDAM-web-public.aat.platform.hmcts.net"],
@@ -37,7 +36,7 @@ describe("createVerificationBody", () => {
     ).toEqual({
       name: "PR 812",
       referenceUrl: PIP,
-      targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
+      targetUrl: CATH,
       scope: "list-type",
       scopeValue: "CIVIL_DAILY_CAUSE_LIST",
       signInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"],
@@ -55,11 +54,11 @@ describe("createVerificationBody", () => {
 
   it.each([
     ["is blank", "   "],
-    ["is not https", "http://cath.example.com"],
-    ["carries a password", "https://a:b@cath.example.com"]
-  ])("should refuse an address that %s", (_, address) => {
-    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, target_url: address })).toThrow("target_url: must be an https address");
-    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, reference_url: address })).toThrow("reference_url: must be an https address");
+    ["is another service", "https://cath-pr-812.preview.platform.hmcts.net"],
+    ["is not https", "http://cath.aat.platform.hmcts.net"]
+  ])("should refuse an address that %s, since only CaTH AAT against pip test is compared", (_, address) => {
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, target_url: address })).toThrow(`target_url: must be ${CATH}`);
+    expect(() => parse(createVerificationBody, { name: "n", ...SERVICES, reference_url: address })).toThrow(`reference_url: must be ${PIP}`);
   });
 
   it("should refuse a narrowed scope with nothing named, or named in a shape a check refuses", () => {
@@ -87,14 +86,13 @@ describe("verificationSettingsBody", () => {
     expect(
       parse(verificationSettingsBody, {
         ...SETTINGS,
-        target_url: "https://cath-pr-812.preview.platform.hmcts.net",
         scope: "journey",
         scope_value: "subscription-basket"
       })
     ).toEqual({
       name: "Release 4",
       referenceUrl: PIP,
-      targetUrl: "https://cath-pr-812.preview.platform.hmcts.net",
+      targetUrl: CATH,
       scope: "journey",
       scopeValue: "subscription-basket",
       signInOrigins: [],

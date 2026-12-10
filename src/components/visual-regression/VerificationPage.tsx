@@ -154,8 +154,6 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
   const archived = verification.archivedAt !== null;
   const [name, setName] = useState(verification.name);
   const [check, setCheck] = useState<CheckDraft>({
-    referenceUrl: verification.referenceUrl,
-    targetUrl: verification.targetUrl,
     scope: verification.scope,
     scopeValue: verification.scopeValue ?? "",
     signInOrigins: verification.signInOrigins.join("\n")

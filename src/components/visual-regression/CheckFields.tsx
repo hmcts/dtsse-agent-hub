@@ -10,21 +10,20 @@ import {
   MAX_VERIFICATION_NAME,
   MIN_RETENTION_DAYS
 } from "@/visual-regression/limits";
-import { isServiceUrl, isSignInOrigin, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
+import { COMPARISON, isSignInOrigin, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
 
 /**
- * The two services a verification compares, how much of them, and the identity providers its sign-ins pass through,
- * as the wizard and the settings tab both ask. The sign-in services are one address to a line.
+ * How much of the two services a verification compares, and the identity providers its sign-ins pass through, as the
+ * wizard and the settings tab both ask. The services are always `COMPARISON`'s. The sign-in services are one address
+ * to a line.
  */
 export interface CheckDraft {
-  referenceUrl: string;
-  targetUrl: string;
   scope: Scope;
   scopeValue: string;
   signInOrigins: string;
 }
 
-export const EMPTY_CHECK: CheckDraft = { referenceUrl: "", targetUrl: "", scope: "all", scopeValue: "", signInOrigins: "" };
+export const EMPTY_CHECK: CheckDraft = { scope: "all", scopeValue: "", signInOrigins: "" };
 
 function lines(text: string): string[] {
   return text
@@ -33,19 +32,8 @@ function lines(text: string): string[] {
     .filter((line) => line !== "");
 }
 
-function addressProblem(value: string, which: string): string | null {
-  const url = value.trim();
-  return url !== "" && url.length <= MAX_SERVICE_URL && isServiceUrl(url)
-    ? null
-    : `Enter the ${which}'s address, starting https:// and with no user name or password`;
-}
-
 /** Why the draft cannot be saved, in the words the form shows, or null when it can. The server checks the same. */
 export function checkProblem(draft: CheckDraft): string | null {
-  const address = addressProblem(draft.referenceUrl, "reference service") ?? addressProblem(draft.targetUrl, "new service");
-  if (address !== null) {
-    return address;
-  }
   const origins = lines(draft.signInOrigins);
   if (origins.length > MAX_SIGN_IN_ORIGINS) {
     return `Give at most ${MAX_SIGN_IN_ORIGINS} sign-in services`;
@@ -76,40 +64,27 @@ export function checkInput(draft: CheckDraft): {
   sign_in_origins: string[];
 } {
   return {
-    reference_url: draft.referenceUrl.trim(),
-    target_url: draft.targetUrl.trim(),
+    reference_url: COMPARISON.reference.url,
+    target_url: COMPARISON.target.url,
     scope: draft.scope,
     scope_value: draft.scope === "all" ? null : draft.scopeValue.trim(),
     sign_in_origins: lines(draft.signInOrigins)
   };
 }
 
-function AddressField({
-  id,
-  label,
-  hint,
-  value,
-  disabled,
-  onChange
-}: Readonly<{ id: string; label: string; hint: string; value: string; disabled: boolean; onChange: (value: string) => void }>) {
+/** The services every verification compares, which the hub offers no choice of yet. */
+export function Comparison() {
   return (
-    <div className="flex flex-col gap-1 text-[13px]">
-      <label htmlFor={id}>{label}</label>
-      <p id={`${id}-hint`} className="text-xs text-asst-faint">
-        {hint}
-      </p>
-      <input
-        id={id}
-        type="url"
-        inputMode="url"
-        placeholder="https://"
-        value={value}
-        disabled={disabled}
-        aria-describedby={`${id}-hint`}
-        onChange={(event) => onChange(event.target.value)}
-        className={`${FIELD} max-w-md`}
-      />
-    </div>
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[13px]">
+      <dt className="text-asst-muted">Reference service</dt>
+      <dd className="break-all">
+        {COMPARISON.reference.name}, {COMPARISON.reference.url}
+      </dd>
+      <dt className="text-asst-muted">New service</dt>
+      <dd className="break-all">
+        {COMPARISON.target.name}, {COMPARISON.target.url}
+      </dd>
+    </dl>
   );
 }
 
@@ -117,22 +92,7 @@ export function CheckFields({ draft, onChange, disabled = false }: Readonly<{ dr
   const ids = useId();
   return (
     <div className="flex flex-col gap-4">
-      <AddressField
-        id={`${ids}-reference`}
-        label="Address of the reference service"
-        hint="The service that is right, such as the one being replaced. Baselines are recorded from it."
-        value={draft.referenceUrl}
-        disabled={disabled}
-        onChange={(referenceUrl) => onChange({ ...draft, referenceUrl })}
-      />
-      <AddressField
-        id={`${ids}-target`}
-        label="Address of the new service"
-        hint="Where each run checks it, such as its AAT address or a pull request's preview."
-        value={draft.targetUrl}
-        disabled={disabled}
-        onChange={(targetUrl) => onChange({ ...draft, targetUrl })}
-      />
+      <Comparison />
       <fieldset className="flex flex-col gap-2 text-[13px]">
         <legend className="mb-1">What to check</legend>
         {SCOPES.map((scope) => (

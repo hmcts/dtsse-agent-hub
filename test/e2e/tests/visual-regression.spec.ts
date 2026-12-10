@@ -35,8 +35,6 @@ test.describe("visual regression tool @regression", () => {
 
     const name = `E2E ${unique("verification")}`;
     await page.getByLabel("Verification name").fill(name);
-    await page.getByLabel("Address of the reference service").fill("https://pip-frontend.test.platform.hmcts.net");
-    await page.getByLabel("Address of the new service").fill("https://cath.aat.platform.hmcts.net");
     await page.getByLabel("One list type").check();
     await page.getByRole("textbox", { name: "List type" }).fill("CIVIL_DAILY_CAUSE_LIST");
     await page.getByRole("button", { name: "Next", exact: true }).click();

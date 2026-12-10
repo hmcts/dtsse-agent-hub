@@ -14,7 +14,7 @@ import {
   MIN_RETENTION_DAYS
 } from "./limits.ts";
 import { RUN_KINDS } from "./run.ts";
-import { isServiceUrl, isSignInOrigin, SCOPES, scopeValueProblem } from "./verification.ts";
+import { COMPARISON, isSignInOrigin, SCOPES, scopeValueProblem } from "./verification.ts";
 
 /**
  * Request bodies of visual regression verifications, for `parse` from `src/agent-api/http.ts`. In snake_case like the
@@ -26,7 +26,9 @@ const retentionDays = z.number().int().min(MIN_RETENTION_DAYS).max(MAX_RETENTION
 const oid = z.string().trim().min(1).max(64);
 
 /** A service's https address, with a host and no user name or password. */
-const serviceUrl = z.string().trim().max(MAX_SERVICE_URL).refine(isServiceUrl, "must be an https address");
+/** Widened back to a string once checked, since stored verifications from before the comparison was fixed hold others. */
+const referenceUrl = z.literal(COMPARISON.reference.url, { error: `must be ${COMPARISON.reference.url}` }).transform((url): string => url);
+const targetUrl = z.literal(COMPARISON.target.url, { error: `must be ${COMPARISON.target.url}` }).transform((url): string => url);
 
 /**
  * The identity providers a sign-in may pass through on its way back to a service, as origins, each once. A sign-in's
@@ -72,8 +74,8 @@ const memberOids = boundedArray(oid, MAX_MEMBERS, { message: `at most ${MAX_MEMB
 export const createVerificationBody = z
   .strictObject({
     name,
-    reference_url: serviceUrl,
-    target_url: serviceUrl,
+    reference_url: referenceUrl,
+    target_url: targetUrl,
     scope: scope.optional(),
     scope_value: scopeValue.nullable().optional(),
     sign_in_origins: signInOrigins.optional(),
@@ -97,8 +99,8 @@ export type CreateVerificationInput = z.output<typeof createVerificationBody>;
 export const verificationSettingsBody = z
   .strictObject({
     name,
-    reference_url: serviceUrl,
-    target_url: serviceUrl,
+    reference_url: referenceUrl,
+    target_url: targetUrl,
     scope,
     scope_value: scopeValue.nullable(),
     sign_in_origins: signInOrigins,

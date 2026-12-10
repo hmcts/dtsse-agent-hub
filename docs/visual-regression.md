@@ -30,7 +30,7 @@ the vault to grant the hub's identity Get (below).
 | Address | What it is |
 | --- | --- |
 | `/assistant/visual-regression` | The tool's landing page: "Visual regression tool", the way to start a verification, and the viewer's own and their team's. `?archived=1` lists the archived ones too |
-| `/assistant/visual-regression/new` | The wizard: the verification (its name, what it compares, the new service's address and what to check), the people and settings, and a last look. Nothing is saved until Create |
+| `/assistant/visual-regression/new` | The wizard: the verification (its name, what it checks and its sign-in services), the people and settings, and a last look. Nothing is saved until Create |
 | `/assistant/visual-regression/{id}` | One verification, `?tab=` `overview`, `setup`, `runs`, `people` or `settings` (the owner's alone). Not found for anyone off its team |
 | `/assistant/visual-regression/{id}/runs/{run id}` | One run: its status, progress while it runs, its summary, what went wrong, the end of its log and its report |
 | `/assistant/visual-regression/report/{run id}` | Hands a member of the team a ticket to the run's report, `https://<AGENT_HUB_VIEWER_HOST>/vr/<run id>/` (see the viewer in [`agent-api.md`](agent-api.md)) |
@@ -39,17 +39,16 @@ the vault to grant the hub's identity Get (below).
 
 | Field | What it is |
 | --- | --- |
-| Reference service | The https address of the service that is right, such as the one being replaced, which baselines are recorded from: `https://pip-frontend.test.platform.hmcts.net` to check CaTH against pip |
-| New service | The https address runs check, such as its AAT address or a pull request's preview. The owner can change either address |
+| Reference service | The service that is right, which baselines are recorded from: always pip test, `https://pip-frontend.test.platform.hmcts.net` |
+| New service | The service runs check: always CaTH AAT, `https://cath.aat.platform.hmcts.net`. CaTH against pip is the only comparison the hub runs, so `COMPARISON` in `src/visual-regression/verification.ts` fixes both addresses and the server refuses any other. A verification saved before keeps its addresses until its settings are next saved |
 | Scope | What a run checks unless asked otherwise: everything, or one ticket, list type, page or journey. Each value must have the shape ui-baseline's command line takes (`cli-input.ts`): a ticket is the cath-service GitHub issue number |
 | Sign-in services | Up to 5 https origins a sign-in may pass through on its way back to either service, such as `https://idam-web-public.aat.platform.hmcts.net`, which CaTH AAT and pip test both send people to from `/cft-login` |
 | Retention | 1–365 days a run's report is kept, 30 by default as ui-baseline's hosted runs are |
 
 ## Setting up a verification
 
-1. **Start it.** The sidebar's plus, or "Start a new verification" on the tool's page, opens the wizard. Name it, give
-   the reference service (the one that is right, such as pip test) and the new service (such as CaTH AAT), and say what
-   runs check: everything, or one ticket, list type, page or journey. If the services sign people in through an
+1. **Start it.** The sidebar's plus, or "Start a new verification" on the tool's page, opens the wizard. Name it and say
+   what runs check of CaTH AAT against pip test: everything, or one ticket, list type, page or journey. If the services sign people in through an
    identity provider on another host, as CaTH and pip do through IDAM, list it under sign-in services. Add the team, and
    how long runs' reports are kept.
 2. **Give it its secrets.** On the Set-up tab, under Secrets, add each value a sign-in needs: a test account's user name
