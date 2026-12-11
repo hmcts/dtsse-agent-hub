@@ -471,6 +471,19 @@ describe("ScenariosView epics and stories", () => {
     await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: true }));
   });
 
+  it("should close the replace confirmation when stories are imported from Jira while it is open", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" }));
+    expect(screen.getByRole("button", { name: "Confirm replacing 2 existing set-ups" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    await waitFor(() => expect(a.importStories).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm replacing 2 existing set-ups" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" })).toBeTruthy();
+  });
+
   it("should offer to rewrite the set-ups, only after a confirmation that names how many are replaced, when every story has one", async () => {
     const a = actions();
     render(<ScenariosView data={data()} actions={a} />);

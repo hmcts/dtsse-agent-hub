@@ -177,6 +177,7 @@ function Epic({
     const result = await call(work);
     setBusy(null);
     setConfirming(false);
+    setChoosing(false);
     if (result.ok) {
       setMessage(done === undefined ? null : { ok: true, text: done(result) });
       router.refresh();

@@ -267,7 +267,8 @@ describe("generationRequest", () => {
 
     expect(body).toContain('Write the set-ups for every story under the epic "Claims", Jira key HDPI-1');
     expect(body).not.toContain("that have none yet");
-    expect(body).toContain("replace the existing recipe with it");
+    expect(body).toContain("where a story already has a recipe, replace it with the new one");
+    expect(body).not.toContain("Do not keep the old recipe");
     expect(body).toContain('same "title" and "jiraKey"');
     expect(body).toContain("- HDPI-2");
   });
@@ -287,7 +288,7 @@ describe("generationRequest", () => {
   it("should not mention replacing set-ups when the epic is not rewritten", () => {
     const body = bodyOf({ input: input({ epic: { title: "Claims", jiraKey: null, stories: [{ title: "S", jiraKey: null, linkLabel: null }] } }) });
 
-    expect(body).not.toContain("replace the existing recipe");
+    expect(body).not.toContain("replace it with the new one");
   });
 
   it("should refuse an epic with no stories", () => {
