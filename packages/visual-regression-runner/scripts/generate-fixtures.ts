@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -7,20 +7,22 @@ import { pathToFileURL } from "node:url";
  * Excel converter makes of each Excel fixture, which a check publishes through CaTH's publication API, and the fixture
  * courts with their regions and jurisdictions, which a baseline uploads to pip and a check creates in CaTH.
  *
- * It runs inside a checkout of hmcts/cath-service at the commit the fixtures came from, with that checkout's own tsx,
- * which resolves CaTH's packages and their `.js` imports of TypeScript:
+ * It runs from the root of a checkout of hmcts/cath-service at the commit the fixtures came from, with that checkout's
+ * own tsx, which resolves CaTH's packages and their `.js` imports of TypeScript. The checkout is the working directory
+ * rather than an argument, so nothing it imports comes from a path anyone passes in:
  *
- *   <checkout>/node_modules/.bin/tsx scripts/generate-fixtures.ts <checkout>
+ *   cd <checkout> && node_modules/.bin/tsx <hub>/packages/visual-regression-runner/scripts/generate-fixtures.ts
  */
 
 const RUNNER = path.join(import.meta.dirname, "..");
 const DATA = path.join(RUNNER, "data");
 const OUT = path.join(DATA, "generated");
 
-const checkout = process.argv[2];
-if (!checkout) {
-  throw new Error("usage: generate-fixtures.ts <cath-service checkout>");
-}
+const checkout = process.cwd();
+const marker = path.join(checkout, "apps/ui-baseline/environments.json");
+await access(marker).catch(() => {
+  throw new Error(`run this from the root of a cath-service checkout: ${marker} is not there`);
+});
 
 const source = (relative: string) => pathToFileURL(path.join(checkout, relative)).href;
 const common = (await import(source("libs/list-types/common/src/index.ts"))) as {

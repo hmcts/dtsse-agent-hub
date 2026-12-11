@@ -98,7 +98,7 @@ git -C <cath-service> worktree add /tmp/cath-fixtures <commit>
 cd /tmp/cath-fixtures
 YARN_ENABLE_SCRIPTS=false yarn install
 yarn db:generate
-node_modules/.bin/tsx <hub>/packages/visual-regression-runner/scripts/generate-fixtures.ts /tmp/cath-fixtures
+node_modules/.bin/tsx <hub>/packages/visual-regression-runner/scripts/generate-fixtures.ts
 git -C <cath-service> worktree remove /tmp/cath-fixtures
 ```
 
