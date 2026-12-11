@@ -35,6 +35,7 @@ export interface ScenarioActions extends ScenarioFormActions {
     linkLabel?: unknown;
     sources?: unknown;
     groupId?: unknown;
+    rewrite?: unknown;
   }) => Promise<ActionResult<{ id: string }>>;
 }
 
@@ -159,9 +160,12 @@ function Epic({
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(group.title);
   const [confirming, setConfirming] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<"import" | "generate" | "other" | null>(null);
+  const [starting, setStarting] = useState<boolean | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const unsetUp = group.scenarios.filter((scenario) => scenario.recipe === null).length;
+  const setUp = group.scenarios.length - unsetUp;
 
   async function run<T extends object>(
     kind: "import" | "generate" | "other",
@@ -173,6 +177,7 @@ function Epic({
     const result = await call(work);
     setBusy(null);
     setConfirming(false);
+    setChoosing(false);
     if (result.ok) {
       setMessage(done === undefined ? null : { ok: true, text: done(result) });
       router.refresh();
@@ -182,15 +187,18 @@ function Epic({
     return result;
   }
 
-  async function generate(): Promise<void> {
+  async function generate(rewrite: boolean): Promise<void> {
     setBusy("generate");
+    setStarting(rewrite);
     setMessage(null);
-    const result = await call(() => actions.generate({ projectId, jiraKeys: [], stories: "", groupId: group.id }));
+    const result = await call(() => actions.generate({ projectId, jiraKeys: [], stories: "", groupId: group.id, rewrite }));
     if (result.ok) {
       router.push(`/assistant/${result.id}`);
       return;
     }
     setBusy(null);
+    setStarting(null);
+    setChoosing(false);
     setMessage({ ok: false, text: result.error });
   }
 
@@ -222,10 +230,17 @@ function Epic({
                 {busy === "import" ? "Importing…" : "Import stories from Jira"}
               </button>
             )}
-            {unsetUp === 0 || !canGenerate ? null : (
-              <button type="button" className={SECONDARY} disabled={busy !== null} aria-busy={busy === "generate"} onClick={() => void generate()}>
-                {busy === "generate" ? "Starting…" : "Write set-ups with the Assistant"}
-              </button>
+            {group.scenarios.length === 0 || !canGenerate ? null : (
+              <WriteSetUps
+                unsetUp={unsetUp}
+                setUp={setUp}
+                choosing={choosing}
+                busy={busy !== null}
+                starting={starting}
+                onAsk={() => setChoosing(true)}
+                onKeep={() => setChoosing(false)}
+                onStart={(rewrite) => void generate(rewrite)}
+              />
             )}
             <button type="button" className={SECONDARY} disabled={busy !== null} aria-expanded={renaming} onClick={() => setRenaming(!renaming)}>
               Rename
@@ -285,6 +300,61 @@ function Epic({
         )}
       </div>
     </details>
+  );
+}
+
+/**
+ * The epic's Assistant button. With stories still to do it writes just those, and once asked offers to rewrite the
+ * existing ones as well; with every story done it only rewrites, after a confirmation.
+ */
+function WriteSetUps({
+  unsetUp,
+  setUp,
+  choosing,
+  busy,
+  starting,
+  onAsk,
+  onKeep,
+  onStart
+}: Readonly<{
+  unsetUp: number;
+  setUp: number;
+  choosing: boolean;
+  busy: boolean;
+  starting: boolean | null;
+  onAsk: () => void;
+  onKeep: () => void;
+  onStart: (rewrite: boolean) => void;
+}>) {
+  if (setUp === 0) {
+    return (
+      <button type="button" className={SECONDARY} disabled={busy} aria-busy={starting === false} onClick={() => onStart(false)}>
+        {starting === false ? "Starting…" : "Write set-ups with the Assistant"}
+      </button>
+    );
+  }
+  const existing = plural(setUp, "existing set-up", "existing set-ups");
+  if (!choosing) {
+    return (
+      <button type="button" className={SECONDARY} disabled={busy} onClick={onAsk}>
+        {unsetUp === 0 ? "Rewrite set-ups with the Assistant" : "Write set-ups with the Assistant"}
+      </button>
+    );
+  }
+  return (
+    <>
+      {unsetUp === 0 ? null : (
+        <button type="button" className={SECONDARY} disabled={busy} aria-busy={starting === false} onClick={() => onStart(false)}>
+          {starting === false ? "Starting…" : `Write the ${plural(unsetUp, "missing set-up", "missing set-ups")}`}
+        </button>
+      )}
+      <button type="button" className={DANGER} disabled={busy} aria-busy={starting === true} onClick={() => onStart(true)}>
+        {starting === true ? "Starting…" : unsetUp === 0 ? `Confirm replacing ${existing}` : `Write the missing and replace ${existing}`}
+      </button>
+      <button type="button" className={SECONDARY} disabled={busy} onClick={onKeep}>
+        Keep
+      </button>
+    </>
   );
 }
 

@@ -49,27 +49,31 @@ export function parseLines<S extends z.ZodType>(schema: S, value: unknown): z.ou
   return result.data;
 }
 
-/** The epic a generation is scoped to, with the stories that have no set-up, which the Assistant reads from the project. */
-async function storiesWithoutSetUp(
+/**
+ * The epic a generation is scoped to, with the stories it writes set-ups for, which the Assistant reads from the project:
+ * those with no set-up, or every story when `rewrite` is set.
+ */
+async function epicToWrite(
   db: PrismaClient,
   viewerOid: string,
   projectId: string,
   groupId: string,
-  liveLinks: readonly { id: string; label: string }[]
+  liveLinks: readonly { id: string; label: string }[],
+  rewrite: boolean
 ): Promise<{ epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel?: string }[] } } | { error: string }> {
   const group = (await listScenarioGroups(db, viewerOid, projectId)).find((candidate) => candidate.id === groupId);
   if (group === undefined) {
     return { error: "that epic is not in this project" };
   }
   const stories = group.scenarios
-    .filter((scenario) => scenario.recipe === null)
+    .filter((scenario) => rewrite || scenario.recipe === null)
     .map((scenario) => ({
       title: scenario.title,
       ...(scenario.jiraKey === null ? {} : { jiraKey: scenario.jiraKey }),
       ...(nameableLink(scenario, liveLinks) ? { linkLabel: scenario.linkLabel } : {})
     }));
   if (stories.length === 0) {
-    return { error: "every story in that epic already has a set-up" };
+    return { error: rewrite ? "that epic has no stories" : "every story in that epic already has a set-up" };
   }
   return { epic: { title: group.title, ...(group.jiraKey === null ? {} : { jiraKey: group.jiraKey }), stories } };
 }
@@ -226,7 +230,8 @@ export function scenarioPatchFrom(patch: unknown): z.output<typeof updateScenari
 /** What a generation form gives, or the stories of the epic it is scoped to, as the fields `generateScenariosBody` takes. */
 function generationFields(
   input: { jiraKeys: unknown; stories: unknown; linkLabel?: unknown; sources?: unknown },
-  scoped: { epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel?: string }[] } } | null
+  scoped: { epic: { title: string; jiraKey?: string; stories: { title: string; jiraKey?: string; linkLabel?: string }[] } } | null,
+  rewrite: boolean
 ): Record<string, unknown> {
   const pasted = typeof input.stories === "string" ? input.stories : "";
   return {
@@ -234,7 +239,7 @@ function generationFields(
     stories: scoped === null ? pasted : "",
     ...(typeof input.linkLabel === "string" && input.linkLabel.trim() !== "" ? { linkLabel: input.linkLabel } : {}),
     sources: strings(input.sources),
-    ...(scoped === null ? {} : { epic: scoped.epic })
+    ...(scoped === null ? {} : { epic: { ...scoped.epic, rewrite } })
   };
 }
 
@@ -246,22 +251,30 @@ export interface PreparedGeneration {
 
 /**
  * Checks a generation form against the project and writes the message the Assistant is given, or says why it cannot be
- * done: scoped to an epic, the stories with no set-up are named and the Assistant reads them from the project.
+ * done: scoped to an epic, the stories to write set-ups for are named (those with none, or all of them with `rewrite`)
+ * and the Assistant reads them from the project.
  */
 export async function prepareGeneration(
   db: PrismaClient,
   viewerOid: string,
-  input: { projectId: unknown; jiraKeys: unknown; stories: unknown; linkLabel?: unknown; sources?: unknown; groupId?: unknown }
+  input: { projectId: unknown; jiraKeys: unknown; stories: unknown; linkLabel?: unknown; sources?: unknown; groupId?: unknown; rewrite?: unknown }
 ): Promise<{ ok: true; prepared: PreparedGeneration } | { ok: false; error: string }> {
   const projectId = text(input.projectId);
   const groupId = typeof input.groupId === "string" ? input.groupId : "";
+  if (input.rewrite !== undefined && typeof input.rewrite !== "boolean") {
+    throw new HttpError(400, "rewrite: must be true or false");
+  }
+  const rewrite = input.rewrite === true;
+  if (rewrite && groupId === "") {
+    throw new HttpError(400, "rewrite: needs an epic");
+  }
   const project = await getProject(db, viewerOid, projectId);
   const links = project.links.filter((link) => link.revokedAt === null);
-  const scoped = groupId === "" ? null : await storiesWithoutSetUp(db, viewerOid, projectId, groupId, links);
+  const scoped = groupId === "" ? null : await epicToWrite(db, viewerOid, projectId, groupId, links, rewrite);
   if (scoped !== null && "error" in scoped) {
     return { ok: false, error: scoped.error };
   }
-  const body = parseLines(generateScenariosBody, generationFields(input, scoped));
+  const body = parseLines(generateScenariosBody, generationFields(input, scoped, rewrite));
   if (!canEditFeedbackScenarios(project.access)) {
     throw new HttpError(403, "only the project's team can write its scenarios");
   }

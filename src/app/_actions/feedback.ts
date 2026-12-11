@@ -516,6 +516,7 @@ export async function generateFeedbackScenarios(input: {
   linkLabel?: unknown;
   sources?: unknown;
   groupId?: unknown;
+  rewrite?: unknown;
 }): Promise<ActionResult<{ id: string }>> {
   return await runAction<{ id: string }>("generate feedback scenarios", async () => {
     if (!feedbackEnabled()) {

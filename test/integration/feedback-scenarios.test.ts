@@ -154,6 +154,25 @@ describe("scenarios", () => {
     expect(await status(deleteScenario(prisma, ALICE.oid, id))).toBe(409);
   });
 
+  it("should clear the last run when an edit gives a different recipe, and keep it when the recipe is the same", async () => {
+    const project = await setUp();
+    await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A"));
+    const id = (await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios[0]?.id as string;
+    const ran = { lastRunStatus: "failed", lastRunAt: new Date("2026-01-01T00:00:00Z"), lastRunError: "boom" };
+    const lastRun = async () => {
+      const row = await prisma.feedbackScenario.findUniqueOrThrow({ where: { id } });
+      return { lastRunStatus: row.lastRunStatus, lastRunAt: row.lastRunAt, lastRunError: row.lastRunError };
+    };
+    await prisma.feedbackScenario.update({ where: { id }, data: ran });
+
+    await updateScenario(prisma, BOB.oid, id, { title: "A2" });
+    expect(await lastRun()).toEqual(ran);
+    await updateScenario(prisma, BOB.oid, id, { recipe: { start: RECIPE.start, steps: RECIPE.steps } });
+    expect(await lastRun()).toEqual(ran);
+    await updateScenario(prisma, BOB.oid, id, { recipe: { ...RECIPE, start: "/new" } });
+    expect(await lastRun()).toEqual({ lastRunStatus: null, lastRunAt: null, lastRunError: null });
+  });
+
   it("should update, move and delete a scenario", async () => {
     const project = await setUp();
     await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A", "B", "C"));
@@ -409,6 +428,39 @@ describe("importing without deleting", () => {
     expect(after.map((s) => [s.id, s.title, s.position, s.recipe === null])).toEqual([
       [before[0]?.id, "A", 0, false],
       [before[1]?.id, "B", 1, true]
+    ]);
+  });
+
+  it("should replace the recipe of a story that has one, in place, and clear its last run only when the recipe differs", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
+    await addScenarios(prisma, ALICE.oid, epic.id, [
+      { title: "A", jiraKey: "HDPI-2", story: "a", recipe: RECIPE },
+      { title: "B", jiraKey: "HDPI-3", story: "b", recipe: RECIPE }
+    ]);
+    const before = (await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios ?? [];
+    const ran = { lastRunStatus: "failed", lastRunAt: new Date("2026-01-01T00:00:00Z"), lastRunError: "boom" };
+    await prisma.feedbackScenario.updateMany({ where: { groupId: epic.id }, data: ran });
+    const NEW_RECIPE = { steps: [{ label: "Open", browser: [{ goto: "/new" }] }], start: "/new" };
+
+    const push = scenarioImportBody.parse({
+      groups: [
+        {
+          title: "Epic",
+          jiraKey: "HDPI-1",
+          scenarios: [
+            { title: "A", jiraKey: "HDPI-2", recipe: NEW_RECIPE },
+            { title: "B", jiraKey: "HDPI-3", recipe: { start: RECIPE.start, steps: RECIPE.steps } }
+          ]
+        }
+      ]
+    });
+    await replaceScenarios(prisma, ALICE.oid, project.id, push, { prune: false });
+
+    const rows = await prisma.feedbackScenario.findMany({ where: { groupId: epic.id }, orderBy: { position: "asc" } });
+    expect(rows.map((r) => [r.id, r.recipe, r.lastRunStatus, r.lastRunAt, r.lastRunError])).toEqual([
+      [before[0]?.id, NEW_RECIPE, null, null, null],
+      [before[1]?.id, RECIPE, ran.lastRunStatus, ran.lastRunAt, ran.lastRunError]
     ]);
   });
 
