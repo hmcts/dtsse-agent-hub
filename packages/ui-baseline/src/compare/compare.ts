@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { Box } from "../capture/boxes.ts";
 import { type AccessibilityFinding, checkAccessibility } from "./accessibility.ts";
 import { type AriaNode, type PageStructure, parseAria, structureOf } from "./aria.ts";
 import { type NormaliseContext, normalise } from "./normalise.ts";
+import { type ElementRef, locate, type Regions, readBoxes } from "./regions.ts";
 
 // Compares every capture in a source run (e.g. pip) with the capture of the same id, locale and
 // state in a target run (e.g. CaTH). Deterministic: each pair gets a verdict and a list of
@@ -106,13 +108,16 @@ function withFinding(pair: PairResult, finding: Finding): PairResult {
   return { ...pair, verdict: "differs", findings: [finding, ...pair.findings] };
 }
 
-function dedupe(findings: Finding[]): Finding[] {
-  const counts = new Map<string, { finding: Finding; count: number }>();
+function dedupe(findings: FindingAt[]): FindingAt[] {
+  const counts = new Map<string, { finding: FindingAt; count: number }>();
   for (const finding of findings) {
     const key = `${finding.category}|${finding.change}|${finding.detail}`;
     const entry = counts.get(key);
     if (entry) {
       entry.count++;
+      if (finding.at) {
+        entry.finding = { ...entry.finding, at: [...(entry.finding.at ?? []), ...finding.at] };
+      }
     } else {
       counts.set(key, { finding, count: 1 });
     }
@@ -122,10 +127,10 @@ function dedupe(findings: Finding[]): Finding[] {
 
 // A "missing" and an "extra" of the same kind whose words mostly overlap are one reworded item, which
 // is what a reviewer needs to judge: the before and the after side by side
-function pairReworded(findings: Finding[]): Finding[] {
-  const result: Finding[] = [];
+function pairReworded(findings: FindingAt[]): FindingAt[] {
+  const result: FindingAt[] = [];
   const extras = findings.filter((f) => f.change === "extra");
-  const used = new Set<Finding>();
+  const used = new Set<FindingAt>();
   for (const finding of findings) {
     if (finding.change === "extra") {
       continue;
@@ -141,7 +146,12 @@ function pairReworded(findings: Finding[]): Finding[] {
       .sort((a, b) => b.score - a.score)[0];
     if (match && match.score >= REWORD_SIMILARITY) {
       used.add(match.extra);
-      result.push({ category: finding.category, change: "reworded", detail: `${finding.detail} → ${match.extra.detail}` });
+      result.push({
+        category: finding.category,
+        change: "reworded",
+        detail: `${finding.detail} → ${match.extra.detail}`,
+        at: [...(finding.at ?? []), ...(match.extra.at ?? [])]
+      });
     } else {
       result.push(finding);
     }
@@ -238,7 +248,7 @@ async function comparePair(options: CompareOptions, sourceEntry: IndexEntry, tar
   const target = targetCapture.structure;
   const unorderedRows = options.unorderedRows?.includes(sourceEntry.id) ?? false;
 
-  const findings: Finding[] = [
+  const findings: FindingAt[] = [
     ...promotedText(source, target),
     ...compareHeadings(source, target),
     ...compareTables(source, target, unorderedRows),
@@ -258,12 +268,15 @@ async function comparePair(options: CompareOptions, sourceEntry: IndexEntry, tar
   // The same finding can occur several times on one page (e.g. a heading repeated per court)
   const unique = dedupe(pairReworded(findings));
   const differences = unique.filter((f) => !NOT_DECIDING.has(f.category));
+  // Where each finding is on the two screenshots, when either side recorded where things are
+  const boxes = { source: sourceCapture.boxes, target: targetCapture.boxes };
+  const located = unique.map(({ at, ...finding }): Finding => (at && (boxes.source || boxes.target) ? { ...finding, regions: locate(at, boxes) } : finding));
   return {
     id: sourceEntry.id,
     locale: sourceEntry.locale,
     state: sourceEntry.state,
     verdict: differences.length ? "differs" : "match",
-    findings: unique,
+    findings: located,
     ...(checkTarget ? { accessibility: await checkAccessibility(targetDir) } : {})
   };
 }
@@ -286,6 +299,7 @@ async function readCapture(dir: string): Promise<Capture> {
   const capturedMain = (meta.region ?? DEFAULT_REGION) === DEFAULT_REGION;
   const frame = capturedMain && existsSync(pageAria) ? withoutRegion(parseAria(await readFile(pageAria, "utf-8"))) : null;
   return {
+    boxes: await readBoxes(dir, (text) => normalise(text, context)),
     structure: structureOf(nodes.map((node) => normaliseNode(node, context))),
     frame: frame && structureOf(frame.map((node) => normaliseNode(node, context))),
     linkTargets: structureOf(nodes).links.map((link) => link.url),
@@ -315,8 +329,8 @@ function normaliseNode(node: AriaNode, context: NormaliseContext): AriaNode {
   };
 }
 
-function compareHeadings(source: PageStructure, target: PageStructure): Finding[] {
-  const findings: Finding[] = [];
+function compareHeadings(source: PageStructure, target: PageStructure): FindingAt[] {
+  const findings: FindingAt[] = [];
   // Each text's headings, in page order: two "Court" headings on one side and one on the other is a
   // difference, so headings are counted, not looked up by text
   const levelsByText = (structure: PageStructure) =>
@@ -326,31 +340,14 @@ function compareHeadings(source: PageStructure, target: PageStructure): Finding[
   const targetPlain = new Set(target.text);
   const sourcePlain = new Set(source.text);
   for (const [text, levels] of sourceLevels) {
-    const matched = targetLevels.get(text) ?? [];
-    if (!matched.length) {
-      const change = targetPlain.has(text) ? "heading-to-text" : "missing";
-      for (const level of levels) {
-        findings.push({ category: "heading", change, detail: `"${text}" (h${level})` });
-      }
-      continue;
-    }
-    for (let index = 0; index < Math.min(levels.length, matched.length); index++) {
-      if (levels[index] !== matched[index]) {
-        findings.push({ category: "heading", change: "level", detail: `"${text}" h${levels[index]} → h${matched[index]}` });
-      }
-    }
-    if (levels.length !== matched.length) {
-      findings.push({ category: "heading", change: "count", detail: `"${text}": ${levels.length} → ${matched.length} headings` });
-    }
+    findings.push(...headingDifferences(text, levels, targetLevels.get(text) ?? [], targetPlain.has(text)));
   }
-  for (const [text, levels] of targetLevels) {
-    // Text that became a heading is reported once, by promotedText
-    if (sourceLevels.has(text) || sourcePlain.has(text)) {
-      continue;
-    }
-    for (const level of levels) {
-      findings.push({ category: "heading", change: "extra", detail: `"${text}" (h${level})` });
-    }
+  // Text that became a heading is reported once, by promotedText
+  const extra = [...targetLevels].filter(([text]) => !(sourceLevels.has(text) || sourcePlain.has(text)));
+  for (const [text, levels] of extra) {
+    findings.push(
+      ...levels.map((level): FindingAt => ({ category: "heading", change: "extra", detail: `"${text}" (h${level})`, at: [inTarget("heading", text)] }))
+    );
   }
   const sourceH1 = source.headings.filter((h) => h.level === 1).length;
   const targetH1 = target.headings.filter((h) => h.level === 1).length;
@@ -360,74 +357,143 @@ function compareHeadings(source: PageStructure, target: PageStructure): Finding[
   return findings;
 }
 
-function compareTables(source: PageStructure, target: PageStructure, unorderedRows: boolean): Finding[] {
-  const findings: Finding[] = [];
-  if (source.tables.length !== target.tables.length) {
-    findings.push({ category: "table", change: "count", detail: `${source.tables.length} → ${target.tables.length} tables` });
+// How one text's headings on the source (levels, in page order) differ from the target's (matched)
+function headingDifferences(text: string, levels: number[], matched: number[], isTargetText: boolean): FindingAt[] {
+  if (!matched.length) {
+    const change = isTargetText ? "heading-to-text" : "missing";
+    const at = [inSource("heading", text), ...(isTargetText ? [inTarget("text", text)] : [])];
+    return levels.map((level) => ({ category: "heading", change, detail: `"${text}" (h${level})`, at }));
   }
+  const findings: FindingAt[] = [];
+  for (let index = 0; index < Math.min(levels.length, matched.length); index++) {
+    if (levels[index] !== matched[index]) {
+      findings.push({ category: "heading", change: "level", detail: `"${text}" h${levels[index]} → h${matched[index]}`, at: inBoth("heading", text) });
+    }
+  }
+  if (levels.length !== matched.length) {
+    findings.push({ category: "heading", change: "count", detail: `"${text}": ${levels.length} → ${matched.length} headings`, at: inBoth("heading", text) });
+  }
+  return findings;
+}
+
+function compareTables(source: PageStructure, target: PageStructure, unorderedRows: boolean): FindingAt[] {
+  const findings: FindingAt[] = [];
   const count = Math.min(source.tables.length, target.tables.length);
+  if (source.tables.length !== target.tables.length) {
+    // The tables one side has beyond the other's
+    const [side, tables] = source.tables.length > count ? (["source", source.tables] as const) : (["target", target.tables] as const);
+    const at = tables.slice(count).map((_, index): ElementRef => ({ side, role: "table", table: count + index }));
+    findings.push({ category: "table", change: "count", detail: `${source.tables.length} → ${target.tables.length} tables`, at });
+  }
   for (let t = 0; t < count; t++) {
-    const a = source.tables[t];
-    const b = target.tables[t];
-    const label = `table ${t + 1}`;
-    if (a.columns.join("|") !== b.columns.join("|")) {
-      const missing = a.columns.filter((c) => !b.columns.includes(c));
-      const extra = b.columns.filter((c) => !a.columns.includes(c));
+    findings.push(...compareTable(source.tables[t], target.tables[t], t, unorderedRows));
+  }
+  return findings;
+}
+
+type Table = PageStructure["tables"][number];
+
+// How the table at index t differs between the two sides: its columns, how many rows, and each row's cells
+function compareTable(a: Table, b: Table, t: number, unorderedRows: boolean): FindingAt[] {
+  const findings: FindingAt[] = [];
+  const label = `table ${t + 1}`;
+  if (a.columns.join("|") !== b.columns.join("|")) {
+    findings.push({ category: "table", change: "columns", at: inBoth("columns", undefined, t), detail: `${label}: ${columnsDetail(a.columns, b.columns)}` });
+  }
+  const rowsA = rowTexts(a, unorderedRows);
+  const rowsB = rowTexts(b, unorderedRows);
+  if (rowsA.length !== rowsB.length) {
+    findings.push({ category: "table", change: "rows", detail: `${label}: ${rowsA.length} → ${rowsB.length} rows`, at: inBoth("table", undefined, t) });
+  }
+  for (let r = 0; r < Math.min(rowsA.length, rowsB.length); r++) {
+    if (rowsA[r] !== rowsB[r]) {
       findings.push({
         category: "table",
-        change: "columns",
-        detail: `${label}: ${missing.length ? `missing ${missing.map((c) => `"${c}"`).join(", ")}` : ""}${missing.length && extra.length ? "; " : ""}${extra.length ? `extra ${extra.map((c) => `"${c}"`).join(", ")}` : ""}${!missing.length && !extra.length ? "same columns in a different order" : ""}`
+        change: "cells",
+        detail: `${label} row ${r + 1}: "${rowsA[r]}" → "${rowsB[r]}"`,
+        at: [inSource("row", rowsA[r], t), inTarget("row", rowsB[r], t)]
       });
-    }
-    const rowsA = unorderedRows ? [...a.rows].map((r) => r.join(" | ")).sort((a, b) => a.localeCompare(b)) : a.rows.map((r) => r.join(" | "));
-    const rowsB = unorderedRows ? [...b.rows].map((r) => r.join(" | ")).sort((a, b) => a.localeCompare(b)) : b.rows.map((r) => r.join(" | "));
-    if (rowsA.length !== rowsB.length) {
-      findings.push({ category: "table", change: "rows", detail: `${label}: ${rowsA.length} → ${rowsB.length} rows` });
-    }
-    for (let r = 0; r < Math.min(rowsA.length, rowsB.length); r++) {
-      if (rowsA[r] !== rowsB[r]) {
-        findings.push({ category: "table", change: "cells", detail: `${label} row ${r + 1}: "${rowsA[r]}" → "${rowsB[r]}"` });
-      }
     }
   }
   return findings;
 }
 
-function compareControls(source: PageStructure, target: PageStructure): Finding[] {
-  const findings: Finding[] = [];
+function columnsDetail(a: string[], b: string[]): string {
+  const quoted = (columns: string[]) => columns.map((c) => `"${c}"`).join(", ");
+  const missing = a.filter((c) => !b.includes(c));
+  const extra = b.filter((c) => !a.includes(c));
+  const parts = [missing.length ? `missing ${quoted(missing)}` : "", extra.length ? `extra ${quoted(extra)}` : ""].filter(Boolean);
+  return parts.length ? parts.join("; ") : "same columns in a different order";
+}
+
+// Each row as its cells' text, sorted when the page's rows have no meaningful order
+function rowTexts(table: Table, unorderedRows: boolean): string[] {
+  const rows = table.rows.map((r) => r.join(" | "));
+  return unorderedRows ? rows.sort((x, y) => x.localeCompare(y)) : rows;
+}
+
+function compareControls(source: PageStructure, target: PageStructure): FindingAt[] {
+  const findings: FindingAt[] = [];
   for (const control of target.controls) {
     if (!control.label) {
-      findings.push({ category: "form", change: "unlabelled", detail: `${control.role} has no accessible label` });
+      findings.push({ category: "form", change: "unlabelled", detail: `${control.role} has no accessible label`, at: [inTarget("control", "")] });
     }
   }
   const describe = (c: { role: string; label: string }) => `${c.role} "${c.label}"`;
-  return [...findings, ...countedDifferences("form", source.controls.map(describe), target.controls.map(describe), (item) => item)];
+  const labels = new Map([...source.controls, ...target.controls].map((c) => [describe(c), c.label]));
+  return [
+    ...findings,
+    ...countedDifferences(
+      "form",
+      source.controls.map(describe),
+      target.controls.map(describe),
+      (item) => item,
+      (item) => ({ role: "control", text: labels.get(item) })
+    )
+  ];
 }
 
-function compareNamed(category: string, a: string[], b: string[]): Finding[] {
-  return countedDifferences(category, a, b, (item) => `"${item}"`);
+function compareNamed(category: "button" | "link", a: string[], b: string[]): FindingAt[] {
+  return countedDifferences(
+    category,
+    a,
+    b,
+    (item) => `"${item}"`,
+    (item) => ({ role: category, text: item })
+  );
 }
 
 // Each item missing from or added to the target, and each the two have a different number of (three
 // "Remove" buttons in one and one in the other), in the order they first appear
-function countedDifferences(category: string, a: string[], b: string[], describe: (item: string) => string): Finding[] {
+function countedDifferences(
+  category: string,
+  a: string[],
+  b: string[],
+  describe: (item: string) => string,
+  elementOf: (item: string) => Omit<ElementRef, "side">
+): FindingAt[] {
   const count = (items: string[]) => items.reduce((counts, item) => counts.set(item, (counts.get(item) ?? 0) + 1), new Map<string, number>());
   const inA = count(a);
   const inB = count(b);
-  return [...new Set([...a, ...b])].flatMap((item): Finding[] => {
+  return [...new Set([...a, ...b])].flatMap((item): FindingAt[] => {
     const [ca, cb] = [inA.get(item) ?? 0, inB.get(item) ?? 0];
+    const element = elementOf(item);
     if (!cb) {
-      return [{ category, change: "missing", detail: describe(item) }];
+      return [{ category, change: "missing", detail: describe(item), at: [{ ...element, side: "source" }] }];
     }
     if (!ca) {
-      return [{ category, change: "extra", detail: describe(item) }];
+      return [{ category, change: "extra", detail: describe(item), at: [{ ...element, side: "target" }] }];
     }
-    return ca === cb ? [] : [{ category, change: "count", detail: `${describe(item)}: ${ca} → ${cb}` }];
+    const at: ElementRef[] = [
+      { ...element, side: "source" },
+      { ...element, side: "target" }
+    ];
+    return ca === cb ? [] : [{ category, change: "count", detail: `${describe(item)}: ${ca} → ${cb}`, at }];
   });
 }
 
 // Text that became a heading (or a heading that became text) is one change, reported once
-function promotedText(source: PageStructure, target: PageStructure): Finding[] {
+function promotedText(source: PageStructure, target: PageStructure): FindingAt[] {
   const targetHeadings = new Map(target.headings.map((h) => [h.text, h.level]));
   const sourceHeadingTexts = new Set(source.headings.map((h) => h.text));
   return source.text
@@ -435,12 +501,13 @@ function promotedText(source: PageStructure, target: PageStructure): Finding[] {
     .map((text) => ({
       category: "heading",
       change: "text-to-heading",
-      detail: `"${text}" is text in the source and an h${targetHeadings.get(text)} in the target`
+      detail: `"${text}" is text in the source and an h${targetHeadings.get(text)} in the target`,
+      at: [inSource("text", text), inTarget("heading", text)]
     }));
 }
 
-function compareText(a: string[], b: string[], source?: PageStructure, target?: PageStructure): Finding[] {
-  const findings: Finding[] = [];
+function compareText(a: string[], b: string[], source?: PageStructure, target?: PageStructure): FindingAt[] {
+  const findings: FindingAt[] = [];
   const count = (items: string[]) => items.reduce((counts, item) => counts.set(item, (counts.get(item) ?? 0) + 1), new Map<string, number>());
   // Text that moved into or out of a heading, link, button or label is reported by those checks. Only
   // as many occurrences are excused as the other side gained there: a paragraph and a link with the
@@ -470,22 +537,27 @@ function compareText(a: string[], b: string[], source?: PageStructure, target?: 
   const extraByLowerCase = new Map(extra.filter((x) => !textA.has(x)).map((x) => [x.toLowerCase(), x]));
   for (const item of missing) {
     if (textB.has(item)) {
-      findings.push({ category: "text", change: "count", detail: `"${item}": ${textA.get(item)} → ${textB.get(item)}` });
+      findings.push({ category: "text", change: "count", detail: `"${item}": ${textA.get(item)} → ${textB.get(item)}`, at: inBoth("text", item) });
       continue;
     }
     const recased = extraByLowerCase.get(item.toLowerCase());
     if (recased !== undefined) {
-      findings.push({ category: "text", change: "capitalisation", detail: `"${item}" → "${recased}"` });
+      findings.push({
+        category: "text",
+        change: "capitalisation",
+        detail: `"${item}" → "${recased}"`,
+        at: [inSource("text", item), inTarget("text", recased)]
+      });
       extraByLowerCase.delete(item.toLowerCase());
     } else {
-      findings.push({ category: "text", change: "missing", detail: `"${item}"` });
+      findings.push({ category: "text", change: "missing", detail: `"${item}"`, at: [inSource("text", item)] });
     }
   }
   for (const item of extra.filter((x) => textA.has(x))) {
-    findings.push({ category: "text", change: "count", detail: `"${item}": ${textA.get(item)} → ${textB.get(item)}` });
+    findings.push({ category: "text", change: "count", detail: `"${item}": ${textA.get(item)} → ${textB.get(item)}`, at: inBoth("text", item) });
   }
   for (const item of extraByLowerCase.values()) {
-    findings.push({ category: "text", change: "extra", detail: `"${item}"` });
+    findings.push({ category: "text", change: "extra", detail: `"${item}"`, at: [inTarget("text", item)] });
   }
   return findings;
 }
@@ -493,21 +565,31 @@ function compareText(a: string[], b: string[], source?: PageStructure, target?: 
 // Links, buttons, headings and controls outside the main region, by name. Where they lead is not
 // compared: their addresses carry each page's own path and query. Something that moved between the
 // main region and the frame (a back link, say) is already reported by the region's checks, so not here.
-function compareFrame(source: Capture, target: Capture): Finding[] {
+function compareFrame(source: Capture, target: Capture): FindingAt[] {
   if (!source.frame || !target.frame) {
     return [];
   }
+  const elements = new Map<string, Omit<ElementRef, "side">>();
+  const item = (label: string, element: Omit<ElementRef, "side">) => {
+    elements.set(label, { ...element, frame: true });
+    return label;
+  };
   const items = (structure: PageStructure) => [
-    ...structure.links.map((l) => `link "${l.text}"`),
-    ...structure.buttons.map((b) => `button "${b}"`),
-    ...structure.headings.map((h) => `h${h.level} "${h.text}"`),
-    ...structure.controls.map((c) => `${c.role} "${c.label}"`)
+    ...structure.links.map((l) => item(`link "${l.text}"`, { role: "link", text: l.text })),
+    ...structure.buttons.map((b) => item(`button "${b}"`, { role: "button", text: b })),
+    ...structure.headings.map((h) => item(`h${h.level} "${h.text}"`, { role: "heading", text: h.text })),
+    ...structure.controls.map((c) => item(`${c.role} "${c.label}"`, { role: "control", text: c.label }))
   ];
   const inSourceMain = new Set(items(source.structure));
   const inTargetMain = new Set(items(target.structure));
-  return countedDifferences("frame", items(source.frame), items(target.frame), (item) => item).filter(
-    (f) => !(f.change === "missing" && inTargetMain.has(f.detail)) && !(f.change === "extra" && inSourceMain.has(f.detail))
-  );
+  const [sourceItems, targetItems] = [items(source.frame), items(target.frame)];
+  return countedDifferences(
+    "frame",
+    sourceItems,
+    targetItems,
+    (label) => label,
+    (label) => elements.get(label) ?? { role: "text", frame: true }
+  ).filter((f) => !(f.change === "missing" && inTargetMain.has(f.detail)) && !(f.change === "extra" && inSourceMain.has(f.detail)));
 }
 
 function compareMeta(a: Capture["meta"], b: Capture["meta"]): Finding[] {
@@ -533,7 +615,7 @@ function compareMeta(a: Capture["meta"], b: Capture["meta"]): Finding[] {
 // says, for a source URL, the target's path (or, for another site, its origin and path). Links are
 // paired by text, in order, and forms by position; a target it cannot tell is not compared. Only
 // paths are compared, as query values are ids each app was seeded with differently.
-function compareTargets(source: Capture, target: Capture, expectedTarget: CompareOptions["expectedTarget"]): Finding[] {
+function compareTargets(source: Capture, target: Capture, expectedTarget: CompareOptions["expectedTarget"]): FindingAt[] {
   if (!expectedTarget || !source.pageUrl || !target.pageUrl) {
     return [];
   }
@@ -551,7 +633,7 @@ function compareTargets(source: Capture, target: Capture, expectedTarget: Compar
     const actual = /^https?:\/\//.test(expected) ? `${to.origin}${to.pathname}` : to.pathname;
     return actual === expected ? null : `${expected} → ${actual}`;
   };
-  const findings: Finding[] = [];
+  const findings: FindingAt[] = [];
   const targetLinks = Map.groupBy(
     target.structure.links.map((link, index) => ({ text: link.text, href: target.linkTargets[index] })),
     (link) => link.text
@@ -562,7 +644,7 @@ function compareTargets(source: Capture, target: Capture, expectedTarget: Compar
     seen.set(link.text, occurrence + 1);
     const wrong = leadsWrong(source.linkTargets[index], targetLinks.get(link.text)?.[occurrence]?.href ?? null);
     if (wrong) {
-      findings.push({ category: "link", change: "target", detail: `"${link.text}": ${wrong}` });
+      findings.push({ category: "link", change: "target", detail: `"${link.text}": ${wrong}`, at: inBoth("link", link.text) });
     }
   });
   source.meta.actions.forEach((action, index) => {
@@ -617,6 +699,18 @@ async function compareAxe(sourceDir: string, targetDir: string): Promise<Finding
   ];
 }
 
+function inSource(role: ElementRef["role"], text?: string, table?: number): ElementRef {
+  return { side: "source", role, ...(text === undefined ? {} : { text }), ...(table === undefined ? {} : { table }) };
+}
+
+function inTarget(role: ElementRef["role"], text?: string, table?: number): ElementRef {
+  return { ...inSource(role, text, table), side: "target" };
+}
+
+function inBoth(role: ElementRef["role"], text?: string, table?: number): ElementRef[] {
+  return [inSource(role, text, table), inTarget(role, text, table)];
+}
+
 async function readIndex(dir: string): Promise<IndexEntry[]> {
   const text = await readFile(path.join(dir, "index.jsonl"), "utf-8").catch(() => "");
   const entries = text
@@ -656,6 +750,14 @@ export interface Finding {
   category: string;
   change: string;
   detail: string;
+  // Where on each side's page.png the finding is, from the captures' boxes.json. Absent for a finding
+  // about the page as a whole, and when neither capture recorded where things are.
+  regions?: Regions;
+}
+
+// A finding as the checks make it: with the elements it is about, which are then located
+interface FindingAt extends Finding {
+  at?: ElementRef[];
 }
 
 export interface PairResult {
@@ -707,6 +809,7 @@ export interface CompareSummary {
 }
 
 interface Capture {
+  boxes: Box[] | null;
   structure: PageStructure;
   frame: PageStructure | null;
   // Each link's target as captured, in the order of structure.links

@@ -14,6 +14,8 @@ interface Capture {
   // null for a capture whose accessibility results were never recorded
   axe?: { id: string; impact: string | null; help: string; targets?: string[] }[] | null;
   provenance?: Record<string, unknown>;
+  // boxes.json's boxes, for a capture that recorded where things are
+  boxes?: object[];
 }
 
 const META = { title: "Find a court", lang: "en", forms: [] };
@@ -35,6 +37,9 @@ async function writeRun(dir: string, captures: Capture[], extraIndexLines: objec
     }
     if (capture.provenance) {
       await writeFile(path.join(captureDir, "provenance.json"), JSON.stringify(capture.provenance));
+    }
+    if (capture.boxes) {
+      await writeFile(path.join(captureDir, "boxes.json"), JSON.stringify({ scale: 1, width: 1280, height: 2000, boxes: capture.boxes }));
     }
   }
 }
@@ -870,5 +875,105 @@ describe("compareRuns, where links and forms lead", () => {
 
     // Assert
     expect(describeFindings(findings)).toEqual([]);
+  });
+});
+
+describe("compareRuns, where findings are on the screenshots", () => {
+  const box = (role: string, text: string, y: number, extra: object = {}) => ({ role, text, x: 10, y, width: 400, height: 30, ...extra });
+
+  it("should mark a missing heading on the source and an extra link on the target, when both captures recorded positions", async () => {
+    // Arrange
+    const source = {
+      aria: '- heading "Opening times" [level=2]\n- paragraph: Monday',
+      boxes: [box("heading", "Opening times", 100), box("text", "Monday", 140)]
+    };
+    const target = { aria: '- paragraph: Monday\n- link "Help":\n  - /url: /help', boxes: [box("text", "Monday", 100), box("link", "Help", 200)] };
+
+    // Act
+    const findings = await compareOne(source, target);
+
+    // Assert
+    expect(findings.find((f) => f.category === "heading")?.regions).toEqual({ source: [{ x: 10, y: 100, width: 400, height: 30 }], target: [] });
+    expect(findings.find((f) => f.category === "link")?.regions).toEqual({ source: [], target: [{ x: 10, y: 200, width: 400, height: 30 }] });
+  });
+
+  it("should mark a changed table row on both sides, by its table and text", async () => {
+    // Arrange
+    const table = (time: string) =>
+      `- table:\n  - rowgroup:\n    - row "Court Time":\n      - columnheader "Court"\n      - columnheader "Time"\n  - rowgroup:\n    - row:\n      - cell "Oxford"\n      - cell "${time}"`;
+    const source = { aria: table("10am"), boxes: [box("row", "Oxford | 10am", 300, { table: 0 }), box("row", "Oxford | 10am", 900, { table: 1 })] };
+    const target = { aria: table("11am"), boxes: [box("row", "Oxford | 11am", 320, { table: 0 })] };
+
+    // Act
+    const findings = await compareOne(source, target);
+
+    // Assert
+    expect(findings.find((f) => f.change === "cells")?.regions).toEqual({
+      source: [{ x: 10, y: 300, width: 400, height: 30 }],
+      target: [{ x: 10, y: 320, width: 400, height: 30 }]
+    });
+  });
+
+  it("should find text by what it is compared as, once seeded ids and the run's token are taken out", async () => {
+    // Arrange
+    const source = { aria: "- paragraph: Reference <ID>", boxes: [] };
+    const target = {
+      aria: "- paragraph: uib3f9a2c Oxford Combined Court Centre",
+      provenance: { source: { runToken: "uib3f9a2c" } },
+      boxes: [box("text", "uib3f9a2c Oxford Combined Court Centre", 120)]
+    };
+
+    // Act
+    const findings = await compareOne(source, target);
+
+    // Assert
+    expect(findings.find((f) => f.change === "extra")?.regions?.target).toEqual([{ x: 10, y: 120, width: 400, height: 30 }]);
+  });
+
+  it("should mark a frame finding only on the frame's elements", async () => {
+    // Arrange
+    const main = '- heading "Sign in" [level=1]';
+    const source = {
+      aria: main,
+      pageAria: `- banner:\n  - link "Cymraeg":\n    - /url: /?lng=cy\n- main:\n  ${main}`,
+      boxes: [box("link", "Cymraeg", 10, { frame: true }), box("link", "Cymraeg", 400)]
+    };
+    const target = { aria: main, pageAria: `- banner\n- main:\n  ${main}`, boxes: [] };
+
+    // Act
+    const findings = await compareOne(source, target);
+
+    // Assert
+    expect(findings.find((f) => f.category === "frame")?.regions).toEqual({ source: [{ x: 10, y: 10, width: 400, height: 30 }], target: [] });
+  });
+
+  it("should give no regions to a finding about the whole page, and none at all when neither capture recorded positions", async () => {
+    // Arrange
+    const source = { aria: '- heading "A" [level=1]', meta: { title: "One" } };
+    const target = { aria: '- heading "B" [level=1]', meta: { title: "Two" } };
+
+    // Act
+    const withoutBoxes = await compareOne(source, target);
+    const withBoxes = await compareOne({ ...source, boxes: [] }, target);
+
+    // Assert
+    expect(withoutBoxes.every((f) => f.regions === undefined)).toBe(true);
+    expect(withBoxes.find((f) => f.category === "page")?.regions).toBeUndefined();
+    expect(withBoxes.find((f) => f.category === "heading")?.regions).toEqual({ source: [], target: [] });
+  });
+
+  it("should keep the elements of both halves of a reworded finding", async () => {
+    // Arrange
+    const source = { aria: "- paragraph: Find a court or tribunal by name", boxes: [box("text", "Find a court or tribunal by name", 100)] };
+    const target = { aria: "- paragraph: Find a court or tribunal by its name", boxes: [box("text", "Find a court or tribunal by its name", 110)] };
+
+    // Act
+    const findings = await compareOne(source, target);
+
+    // Assert
+    expect(findings.find((f) => f.change === "reworded")?.regions).toEqual({
+      source: [{ x: 10, y: 100, width: 400, height: 30 }],
+      target: [{ x: 10, y: 110, width: 400, height: 30 }]
+    });
   });
 });

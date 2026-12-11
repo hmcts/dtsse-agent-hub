@@ -115,6 +115,21 @@ each seeded court and publication, which a check maps to CaTH's), `lists/`, `pag
 
 The hub's baselines are its own: they have no link to the ones cath-service's ui-baseline records in `cathsaaat`.
 
+### Marks on the screenshots
+
+A check's report marks each finding about something on the page where it is, on both screenshots of the pair, with a
+number that matches the finding in the list below them: dashed when only the reference has it (missing from the
+target), solid when only the target has it, dotted when it changed, and grey in the header, banners or footer. A
+number in the list scrolls to its mark, and a mark to its finding. Findings about the page as a whole (its title,
+language, form fields, axe results) have no mark; one that should have a mark but was not found, such as text split
+across several elements, is listed as "not located on the page".
+
+Marks come from `boxes.json`, which every capture writes beside `page.png`: where each heading, link, button, form
+control, table, row and run of text is, in `page.png`'s pixels. A finding is found there by its role and its text,
+after the same normalisation the comparison uses. Positions are never compared. A baseline recorded before captures
+wrote `boxes.json` shows the reference's screenshots unmarked, with a note saying why: record a new baseline to get
+marks on them. A journey's reference steps are thumbnails, so only the target's screenshot of a step is marked.
+
 ## A run, from Start to report
 
 ```mermaid

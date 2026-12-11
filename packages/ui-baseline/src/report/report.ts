@@ -26,6 +26,7 @@ import {
   tag,
   verdictTag
 } from "./html.ts";
+import type { Marking } from "./marks.ts";
 import { footerMeta, type ReportSections, reportPageContext } from "./report-page.ts";
 
 /**
@@ -191,10 +192,10 @@ function pageLocales(site: Site, id: string): string[] {
   return [...found].sort(byLocale);
 }
 
-function captureOf(site: Site, side: Side, id: string, locale: string, state: string, depth: number): string {
+function captureOf(site: Site, side: Side, id: string, locale: string, state: string, depth: number, marking?: Marking): string {
   const { label, colour } = SIDE[side];
   const rel = `${side}/pages/${id}/${locale}/${state}`;
-  return captureCard({ label, colour, dirOnDisk: path.join(site.data, rel), href: `data/${rel}`, depth });
+  return captureCard({ label, colour, dirOnDisk: path.join(site.data, rel), href: `data/${rel}`, depth, marking });
 }
 
 function rawDiffs(site: Site, id: string, locale: string): string {
@@ -278,10 +279,11 @@ function writePage(site: Site, area: Area, page: ReportPage): string[] {
   const locales = pageLocales(site, page.id);
   const checking = site.input.target !== null;
   const panels = locales.map((locale) => {
+    const result = checking ? pageResult(site, page.id, locale, DEFAULT_STATE) : null;
     const pair = checking
-      ? `${captureOf(site, "reference", page.id, locale, DEFAULT_STATE, 1)}${captureOf(site, "target", page.id, locale, DEFAULT_STATE, 1)}`
+      ? `${captureOf(site, "reference", page.id, locale, DEFAULT_STATE, 1, { result, side: "source", ids: locale })}${captureOf(site, "target", page.id, locale, DEFAULT_STATE, 1, { result, side: "target", ids: locale })}`
       : captureOf(site, "reference", page.id, locale, DEFAULT_STATE, 1);
-    const compared = checking ? `${findingsBlock(pageResult(site, page.id, locale, DEFAULT_STATE))}${rawDiffs(site, page.id, locale)}` : "";
+    const compared = checking ? `${findingsBlock(result, { ids: locale })}${rawDiffs(site, page.id, locale)}` : "";
     return { locale, html: `<div class="parity-pair">${pair}</div>${compared}${otherStates(site, page.id, locale)}` };
   });
   const heading = ariaHeading(path.join(site.data, "reference", "pages", page.id, locales[0] ?? "en", DEFAULT_STATE, "aria.yml"));
@@ -407,13 +409,16 @@ function journeyVerdict(compared: JourneyCompareResult | null): string {
   return `<div class="govuk-inset-text"><h3 class="govuk-heading-s">${tag("The target differs", "red")}</h3><ul class="govuk-list govuk-list--bullet">${findings.join("")}</ul></div>`;
 }
 
-function journeyCapture(site: Site, side: Side, id: string, locale: string, step: string, label: string): string {
+function journeyCapture(site: Site, side: Side, id: string, locale: string, step: string, label: string, marking?: Marking): string {
   const rel = `${side}/journeys/${id}/${locale}/${step}`;
-  return captureCard({ label, colour: SIDE[side].colour, dirOnDisk: path.join(site.data, rel), href: `data/${rel}`, depth: 1 });
+  return captureCard({ label, colour: SIDE[side].colour, dirOnDisk: path.join(site.data, rel), href: `data/${rel}`, depth: 1, marking });
 }
 
-/** The target's capture of the checkpoint a reference step reached, with how its page compares. */
-function targetStep(site: Site, id: string, locale: string, pair: JourneyCompareResult["steps"][number] | undefined): string {
+/**
+ * The target's capture of the checkpoint a reference step reached, with how its page compares. The
+ * reference's steps are thumbnails, so only the target's screenshot is marked.
+ */
+function targetStep(site: Site, id: string, locale: string, pair: JourneyCompareResult["steps"][number] | undefined, number: number): string {
   if (!site.input.compare?.journeys || !pair) {
     return "";
   }
@@ -421,9 +426,10 @@ function targetStep(site: Site, id: string, locale: string, pair: JourneyCompare
     return `<p class="govuk-body-s">${tag(SIDE.target.label, SIDE.target.colour)} did not reach this step</p>`;
   }
   const result = site.input.compare.journeys.pages.results.find((r) => r.id === id && r.locale === locale && r.state === pair.name) ?? null;
+  const ids = `${locale}-step${number}`;
   return `<details class="govuk-details parity-pages"><summary class="govuk-details__summary"><span class="govuk-details__summary-text">Target: ${esc(pair.target.path)}</span></summary><div class="govuk-details__text">${verdictTag(result)}
-    ${journeyCapture(site, "target", id, locale, pair.target.step, SIDE.target.label)}
-    ${findingsBlock(result)}</div></details>`;
+    ${journeyCapture(site, "target", id, locale, pair.target.step, SIDE.target.label, { result, side: "target", ids, sides: ["target"] })}
+    ${findingsBlock(result, { ids, sides: ["target"] })}</div></details>`;
 }
 
 function stepItem(site: Site, id: string, locale: string, step: JourneyStepRecord, index: number): string {
@@ -445,7 +451,7 @@ function stepItem(site: Site, id: string, locale: string, step: JourneyStepRecor
               <p class="govuk-body-s parity-files">${["aria.yml", "text.txt", "axe.json", "meta.json"].map((file) => `<a class="govuk-link" href="${base}/${file}">${file}</a>`).join(" · ")}</p>
             </div>
           </div>
-          ${targetStep(site, id, locale, pair)}
+          ${targetStep(site, id, locale, pair, index + 1)}
         </div></li>`;
 }
 

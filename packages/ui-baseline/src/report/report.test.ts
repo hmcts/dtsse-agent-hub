@@ -354,6 +354,44 @@ describe("writeReport for a check", () => {
     expect(await read("journeys.html")).toContain("Target differs");
   });
 
+  it("should mark a page's findings on both screenshots, and a journey step's on the target's alone", async () => {
+    // Arrange
+    const png = Buffer.alloc(24);
+    png.write("IHDR", 12, "latin1");
+    png.writeUInt32BE(1280, 16);
+    png.writeUInt32BE(2000, 20);
+    const boxes = JSON.stringify({ scale: 1, width: 1280, height: 2000, boxes: [] });
+    for (const dir of ["reference/pages/home/en/default", "target/pages/home/en/default", "target/journeys/basket/en/01-start"]) {
+      await mkdir(path.join(work, dir), { recursive: true });
+      await writeFile(path.join(work, dir, "page.png"), png);
+      await put(`${dir}/boxes.json`, boxes);
+    }
+    const rect = { x: 10, y: 100, width: 300, height: 40 };
+    const heading = { category: "heading", change: "level", detail: "Welcome", regions: { source: [rect], target: [rect] } };
+    const pages: CompareSummary = {
+      ...PAGE_COMPARE,
+      results: [{ id: "home", locale: "en", state: "default", verdict: "differs", findings: [heading] }]
+    };
+    const journeyPages = {
+      ...JOURNEY_COMPARE.pages,
+      results: [{ id: "basket", locale: "en", state: "start", verdict: "differs" as const, findings: [heading] }]
+    };
+    const journeys: JourneyCompareSummary = { ...JOURNEY_COMPARE, pages: journeyPages };
+
+    // Act
+    await writeReport(await check({ compare: { pages, journeys, files: null, filesDir: null } }));
+
+    // Assert
+    const home = await read("pages/home.html");
+    expect(home.match(/class="parity-shot parity-shot--marked"/g)).toHaveLength(2);
+    expect(home.match(/id="mark-en-1"/g)).toHaveLength(1);
+    expect(home).toContain('id="finding-en-1" href="#mark-en-1"');
+    const basket = await read("journeys/basket.html");
+    expect(basket.match(/class="parity-shot parity-shot--marked"/g)).toHaveLength(1);
+    expect(basket).toContain('id="mark-en-step1-1"');
+    expect(basket).toContain('id="finding-en-step1-1" href="#mark-en-step1-1"');
+  });
+
   it("should say a journey the reference could not finish stopped", async () => {
     // Arrange
     const input = await check();
