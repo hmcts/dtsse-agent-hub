@@ -7,7 +7,7 @@ import type { Box, BoxesFile } from "../capture/boxes.ts";
 const MAX_RECTS = 20;
 
 // A capture's boxes.json with its text normalised as the comparison normalised the page, or null
-// for a capture recorded before positions were
+// for a capture that has no boxes.json
 export async function readBoxes(dir: string, normaliseText: (text: string) => string): Promise<Box[] | null> {
   const file = await readFile(path.join(dir, "boxes.json"), "utf-8").catch(() => null);
   if (file === null) {

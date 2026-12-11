@@ -60,9 +60,15 @@ export function markedFindings(result: Pick<PairResult, "findings"> | null | und
     ...categories.flatMap((category) => differences.filter((f) => f.category === category)),
     ...result.findings.filter((f) => f.category === "frame")
   ];
-  return listed
-    .filter((f): f is Marked["finding"] => sides.some((side) => f.regions?.[side]?.length))
-    .map((finding, index) => ({ number: index + 1, finding, anchor: sides.find((side) => finding.regions[side].length) ?? "source" }));
+  const anchored = listed.filter(hasRegions).flatMap((finding) => {
+    const anchor = sides.find((side) => finding.regions[side].length);
+    return anchor ? [{ finding, anchor }] : [];
+  });
+  return anchored.map(({ finding, anchor }, index) => ({ number: index + 1, finding, anchor }));
+}
+
+function hasRegions(finding: Finding): finding is Marked["finding"] {
+  return finding.regions !== undefined;
 }
 
 /** The number a finding is marked with, or null when it is not marked. */

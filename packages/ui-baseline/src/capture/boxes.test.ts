@@ -59,6 +59,25 @@ describe("collectBoxes", () => {
     expect(result.boxes.filter((box) => box.text === "Not shown")).toHaveLength(0);
   });
 
+  it("should name a control by the elements it is labelled by, or by its own label, when it has no label element", () => {
+    // Arrange
+    document.body.innerHTML = `
+      <main>
+        <span id="day">Day</span><span id="month">month</span>
+        <input type="text" aria-labelledby="day month" data-rect="10,100,200,40">
+        <input type="text" aria-label="Year" data-rect="10,160,200,40">
+      </main>`;
+
+    // Act
+    const result = collectBoxes("main");
+
+    // Assert
+    expect(result.boxes.filter((box) => box.role === "control")).toEqual([
+      { role: "control", text: "Day month", x: 10, y: 100, width: 200, height: 40 },
+      { role: "control", text: "Year", x: 10, y: 160, width: 200, height: 40 }
+    ]);
+  });
+
   it("should record text only once, on the innermost element holding all of it, and not inside a named element", () => {
     // Arrange
     document.body.innerHTML = `

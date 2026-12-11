@@ -4,13 +4,13 @@ import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "playwright";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { recordBoxes } from "./boxes.ts";
+import { type BoxesFile, recordBoxes } from "./boxes.ts";
 import { capturePage, expandAll } from "./capture-page.ts";
 
 vi.mock("@axe-core/playwright", () => ({ AxeBuilder: vi.fn() }));
 vi.mock("./boxes.ts", () => ({ recordBoxes: vi.fn() }));
 
-const BOXES = { scale: 1, width: 1280, height: 900, boxes: [{ role: "heading", text: "Find a court", x: 15, y: 120, width: 600, height: 48 }] };
+const BOXES: BoxesFile = { scale: 1, width: 1280, height: 900, boxes: [{ role: "heading", text: "Find a court", x: 15, y: 120, width: 600, height: 48 }] };
 
 interface Overflowing {
   scrollWidth: number;
@@ -95,7 +95,7 @@ describe("capturePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal("document", fakeDocument());
-    vi.mocked(recordBoxes).mockResolvedValue(BOXES as never);
+    vi.mocked(recordBoxes).mockResolvedValue(BOXES);
     vi.stubGlobal("getComputedStyle", (element: { overflowX: string }) => ({ overflowX: element.overflowX }));
     vi.mocked(AxeBuilder).mockImplementation(function (this: unknown) {
       return {

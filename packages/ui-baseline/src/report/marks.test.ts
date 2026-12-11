@@ -45,6 +45,11 @@ describe("markedFindings", () => {
     expect(markNumber(marked, page)).toBeNull();
   });
 
+  it("should mark nothing when there is no result", () => {
+    // Act and Assert
+    expect(markedFindings(null)).toEqual([]);
+  });
+
   it("should leave out findings marked only on a side that is not drawn", () => {
     // Arrange
     const onlyReference = finding("heading", "missing", { source: [rect(100)], target: [] });
@@ -127,5 +132,15 @@ describe("screenshotSize", () => {
     // Act and Assert
     expect(screenshotSize(marked)).toEqual({ width: 1280, height: 2000 });
     expect(screenshotSize(unmarked)).toBeNull();
+  });
+
+  it("should give null when page.png is not a PNG", async () => {
+    // Arrange
+    const dir = await mkdtemp(path.join(tmpdir(), "marks-"));
+    await writeFile(path.join(dir, "page.png"), Buffer.alloc(24));
+    await writeFile(path.join(dir, "boxes.json"), JSON.stringify({ scale: 1, width: 1, height: 1, boxes: [] }));
+
+    // Act and Assert
+    expect(screenshotSize(dir)).toBeNull();
   });
 });
