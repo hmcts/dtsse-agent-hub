@@ -192,22 +192,26 @@ leftover's data from either service.
 | `cath_api_client_id` | `cath-bootstrap-aat` / `cath-service-api-client-id` |
 | `cath_api_client_secret` | `cath-bootstrap-aat` / `cath-service-api-client-secret` |
 | `cath_storage_connection_string` | `cath-bootstrap-aat` / `storageaccount-connection-string` (the `cathsaaat` account) |
-| `pip_tenant` | `pip-bootstrap-stg-kv` / `app-tenant` |
-| `pip_data_management_client_id` | `pip-bootstrap-stg-kv` / `app-pip-account-management-id` |
-| `pip_data_management_client_secret` | `pip-bootstrap-stg-kv` / `app-pip-account-management-pwd` |
-| `pip_data_management_scope` | `pip-bootstrap-stg-kv` / `app-pip-data-management-scope` |
-| `pip_account_management_client_id` | `pip-bootstrap-stg-kv` / `app-pip-publication-services-id` |
-| `pip_account_management_client_secret` | `pip-bootstrap-stg-kv` / `app-pip-publication-services-pwd` |
-| `pip_account_management_scope` | `pip-bootstrap-stg-kv` / `app-pip-account-management-scope` |
+| `pip_tenant` | `cath-bootstrap-aat` / `app-tenant`: `pip-ss-kv-stg` holds no tenant, and both apps are registered in the one HMCTS tenant |
+| `pip_data_management_client_id` | `pip-ss-kv-stg` / `app-pip-account-management-id` |
+| `pip_data_management_client_secret` | `pip-ss-kv-stg` / `app-pip-account-management-pwd` |
+| `pip_data_management_scope` | `pip-ss-kv-stg` / `app-pip-data-management-scope` |
+| `pip_account_management_client_id` | `pip-ss-kv-stg` / `app-pip-publication-services-id` |
+| `pip_account_management_client_secret` | `pip-ss-kv-stg` / `app-pip-publication-services-pwd` |
+| `pip_account_management_scope` | `pip-ss-kv-stg` / `app-pip-account-management-scope` |
 | `pip_storage_connection_string` | `pip-ss-kv-stg` / `shared-storageaccount-connection-string` (the `pipsssastg` account) |
 
 The pip clients follow ui-baseline's own mapping (`environments.json`, `aat.pip.api`): data management is called as the
-account management app, and account management as the publication services app.
+account management app, and account management as the publication services app. They come from pip's app vault,
+which pip already lets CFT Jenkins read the same way (`cft_jenkins_access` in hmcts/pip-shared-infrastructures'
+`tf-kv-access.tf`); its bootstrap vault, `pip-bootstrap-stg-kv`, holds the same clients but not the storage connection
+string.
 
 Each vault grants the hub's identity Get on its own terms, as it does the CFT Jenkins identity and a team's GitHub
 Actions app: an `azurerm_key_vault_access_policy` with secret permission Get for `dtsse-agent-hub-aat-mi` (object id
-`7295773f-900f-4309-bb10-9319a18cc426`) on `cath-bootstrap-aat`, `pip-bootstrap-stg-kv` and `pip-ss-kv-stg`, in the
-owning team's Terraform. Until all three have, every run fails at its spec with `the hub could not read the run's
+`7295773f-900f-4309-bb10-9319a18cc426`) on `cath-bootstrap-aat` and `pip-ss-kv-stg`, in the
+owning team's Terraform: CaTH's in hmcts/cath-service `infrastructure/keyvault-bootstrap.tf`, pip's beside
+`cft_jenkins_access` in hmcts/pip-shared-infrastructures `tf-kv-access.tf`, for staging alone. Until both have, every run fails at its spec with `the hub could not read the run's
 secrets: could not read <vault>/<secret>: the hub may not read it`, one for each secret refused. No value is ever in a
 message, a log or a page.
 

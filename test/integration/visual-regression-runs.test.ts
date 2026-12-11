@@ -5,6 +5,7 @@ import * as runJobRoute from "../../src/app/api/orchestrator/visual-regression-r
 import * as claimRunsRoute from "../../src/app/api/orchestrator/visual-regression-runs/claim/route.ts";
 import * as seedsRoute from "../../src/app/api/visual-regression-runs/[runId]/seeds/route.ts";
 import { decodeEvent, HUB_CHANNEL } from "../../src/realtime/events.ts";
+import { FIXED_SECRETS } from "../../src/visual-regression/fixed-secrets.ts";
 import {
   cancelRun,
   claimRuns,
@@ -638,7 +639,8 @@ describe("a run's runner", () => {
     });
     expect(spec.secrets.idam_user).toBe("value of cath-bootstrap-aat/cft-valid-test-account");
     expect(spec.secrets.pip_storage_connection_string).toBe("value of pip-ss-kv-stg/shared-storageaccount-connection-string");
-    expect(read).toHaveBeenCalledTimes(Object.keys(spec.secrets).length);
+    expect(read).toHaveBeenCalledTimes(new Set(Object.values(FIXED_SECRETS).map((ref) => `${ref.vault}/${ref.secret}`)).size);
+    expect(spec.secrets.pip_tenant).toBe(spec.secrets.cath_tenant);
     expect(spec).not.toHaveProperty("setup_version");
   });
 
@@ -647,7 +649,7 @@ describe("a run's runner", () => {
     const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
     await claimRuns(prisma, 10, T0);
     const read = vi.fn(async ({ vault, secret }: { vault: string; secret: string }) => {
-      if (vault === "pip-ss-kv-stg") {
+      if (secret === "shared-storageaccount-connection-string") {
         throw new Error(`could not read ${vault}/${secret}: the hub may not read it`);
       }
       return "hunter2";
