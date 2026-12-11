@@ -2,32 +2,22 @@
 
 import { useId } from "react";
 import { FIELD } from "@/components/feedback/dev/look";
-import { MAX_RETENTION_DAYS, MAX_SCOPE_VALUE, MAX_SERVICE_URL, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
-import { isServiceUrl, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
+import { MAX_RETENTION_DAYS, MAX_SCOPE_VALUE, MAX_VERIFICATION_NAME, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
+import { COMPARISON, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueProblem } from "@/visual-regression/verification";
 
-/** The two services a verification compares and how much of them, as the wizard and the settings tab both ask. */
+/**
+ * How much of the two services a verification compares, as the wizard and the settings tab both ask. The services and
+ * the sign-in services are always `COMPARISON`'s, which the server records, so neither is sent.
+ */
 export interface CheckDraft {
-  referenceUrl: string;
-  targetUrl: string;
   scope: Scope;
   scopeValue: string;
 }
 
-export const EMPTY_CHECK: CheckDraft = { referenceUrl: "", targetUrl: "", scope: "all", scopeValue: "" };
-
-function addressProblem(value: string, which: string): string | null {
-  const url = value.trim();
-  return url !== "" && url.length <= MAX_SERVICE_URL && isServiceUrl(url)
-    ? null
-    : `Enter the ${which}'s address, starting https:// and with no user name or password`;
-}
+export const EMPTY_CHECK: CheckDraft = { scope: "all", scopeValue: "" };
 
 /** Why the draft cannot be saved, in the words the form shows, or null when it can. The server checks the same. */
 export function checkProblem(draft: CheckDraft): string | null {
-  const address = addressProblem(draft.referenceUrl, "reference service") ?? addressProblem(draft.targetUrl, "new service");
-  if (address !== null) {
-    return address;
-  }
   if (draft.scope === "all") {
     return null;
   }
@@ -42,41 +32,25 @@ export function checkProblem(draft: CheckDraft): string | null {
 }
 
 /** The draft as the actions take it. */
-export function checkInput(draft: CheckDraft): { reference_url: string; target_url: string; scope: Scope; scope_value: string | null } {
-  return {
-    reference_url: draft.referenceUrl.trim(),
-    target_url: draft.targetUrl.trim(),
-    scope: draft.scope,
-    scope_value: draft.scope === "all" ? null : draft.scopeValue.trim()
-  };
+export function checkInput(draft: CheckDraft): { scope: Scope; scope_value: string | null } {
+  return { scope: draft.scope, scope_value: draft.scope === "all" ? null : draft.scopeValue.trim() };
 }
 
-function AddressField({
-  id,
-  label,
-  hint,
-  value,
-  disabled,
-  onChange
-}: Readonly<{ id: string; label: string; hint: string; value: string; disabled: boolean; onChange: (value: string) => void }>) {
+/** The services every verification compares and their sign-in services, which the hub offers no choice of. */
+export function Comparison() {
   return (
-    <div className="flex flex-col gap-1 text-[13px]">
-      <label htmlFor={id}>{label}</label>
-      <p id={`${id}-hint`} className="text-xs text-asst-faint">
-        {hint}
-      </p>
-      <input
-        id={id}
-        type="url"
-        inputMode="url"
-        placeholder="https://"
-        value={value}
-        disabled={disabled}
-        aria-describedby={`${id}-hint`}
-        onChange={(event) => onChange(event.target.value)}
-        className={`${FIELD} max-w-md`}
-      />
-    </div>
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[13px]">
+      <dt className="text-asst-muted">Reference service</dt>
+      <dd className="break-all">
+        {COMPARISON.reference.name}, {COMPARISON.reference.url}
+      </dd>
+      <dt className="text-asst-muted">New service</dt>
+      <dd className="break-all">
+        {COMPARISON.target.name}, {COMPARISON.target.url}
+      </dd>
+      <dt className="text-asst-muted">Sign-in services</dt>
+      <dd className="break-all">{COMPARISON.signInOrigins.join(", ")}</dd>
+    </dl>
   );
 }
 
@@ -84,22 +58,7 @@ export function CheckFields({ draft, onChange, disabled = false }: Readonly<{ dr
   const ids = useId();
   return (
     <div className="flex flex-col gap-4">
-      <AddressField
-        id={`${ids}-reference`}
-        label="Address of the reference service"
-        hint="The service that is right, such as the one being replaced. Baselines are recorded from it."
-        value={draft.referenceUrl}
-        disabled={disabled}
-        onChange={(referenceUrl) => onChange({ ...draft, referenceUrl })}
-      />
-      <AddressField
-        id={`${ids}-target`}
-        label="Address of the new service"
-        hint="Where each run checks it, such as its AAT address or a pull request's preview."
-        value={draft.targetUrl}
-        disabled={disabled}
-        onChange={(targetUrl) => onChange({ ...draft, targetUrl })}
-      />
+      <Comparison />
       <fieldset className="flex flex-col gap-2 text-[13px]">
         <legend className="mb-1">What to check</legend>
         {SCOPES.map((scope) => (

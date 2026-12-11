@@ -198,13 +198,13 @@ export type FeedbackUploadInput = z.output<typeof feedbackUploadBody>;
 
 export const completeFeedbackRecordingBody = z.strictObject({ duration_ms: offsetMs }).transform((body) => ({ durationMs: body.duration_ms }));
 
-const varName = z
+export const varName = z
   .string()
   .max(60)
   .regex(VAR_NAME, "must start with a letter and hold only letters, digits and _")
   .refine((name) => !isBuiltin(name), "is a built-in name and cannot be declared or captured");
 const selector = z.string().trim().min(1).max(500);
-const templated = z.string().max(4000);
+export const templated = z.string().max(4000);
 
 const regexSource = z
   .string()
@@ -219,7 +219,7 @@ const regexSource = z
     }
   }, "must be a valid regular expression");
 
-const browserAction = z.union([
+export const browserAction = z.union([
   z.strictObject({ goto: templated.min(1) }),
   z.strictObject({ fill: selector, value: templated }),
   z.strictObject({ check: selector }),
@@ -245,7 +245,7 @@ const capture = z
   })
   .refine((value) => [value.url, value.text, value.json].filter((source) => source !== undefined).length === 1, "give exactly one of url, text and json");
 
-const recipeStep = z
+export const recipeStep = z
   .strictObject({
     label: z.string().trim().min(1).max(120),
     http: httpStep.optional(),

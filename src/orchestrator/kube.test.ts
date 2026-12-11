@@ -143,6 +143,12 @@ describe("createKube", () => {
     expect(JSON.parse(seen[0]!.body)).toMatchObject({ propagationPolicy: "Background" });
   });
 
+  it("should delete a Job in the foreground, through the batch API, when asked to", async () => {
+    expect(await kube().delete("jobs", "visual-regression-1", "Foreground")).toBe(true);
+    expect(seen[0]).toMatchObject({ method: "DELETE", url: "/apis/batch/v1/namespaces/virtual-agents/jobs/visual-regression-1" });
+    expect(JSON.parse(seen[0]!.body)).toMatchObject({ propagationPolicy: "Foreground" });
+  });
+
   it("should say it deleted nothing when the resource was already gone", async () => {
     answer = reply(404, { message: "gone" });
 

@@ -1,0 +1,23 @@
+{
+  "name": "@hmcts-cft/visual-regression-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Job that runs one visual regression run for the hub: plays its set-up, captures and compares with @hmcts-cft/ui-baseline, uploads the report and always plays its clean-up.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "yarn run -T tsc -p tsconfig.json --noEmit",
+    "test": "yarn run -T vitest run",
+    "test:coverage": "yarn run -T vitest run --coverage"
+  },
+  "dependencies": {
+    "@hmcts-cft/scenario-runner": "workspace:*",
+    "@hmcts-cft/ui-baseline": "workspace:*",
+    "playwright": "1.64.1",
+    "zod": "4.6.7"
+  }
+}

@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { parse } from "@/agent-api/http";
 import { prisma } from "@/store/prisma";
 import { requireViewer } from "@/viewer/current";
-import { createVerificationBody, verificationMembersBody, verificationSettingsBody } from "@/visual-regression/schemas";
+import { cancelRun, type RunView, startRun } from "@/visual-regression/run-store";
+import { createVerificationBody, startRunBody, verificationMembersBody, verificationSettingsBody } from "@/visual-regression/schemas";
 import {
   archiveVerification,
   createVerification,
@@ -18,9 +19,9 @@ import {
 import { type ActionResult, runAction, text } from "@/web/action";
 
 /**
- * Setting a visual regression verification up, and its team and settings. Each re-reads the viewer; who may do which
- * is the store's, through `src/access/rules.ts`. Every write revalidates the Assistant's layout, since each changes a
- * row of the sidebar as well as the verification's own pages.
+ * Setting a visual regression verification up: its team and settings, and starting and cancelling its
+ * runs. Each re-reads the viewer; who may do which is the store's, through `src/access/rules.ts`. Every write
+ * revalidates the Assistant's layout, since each changes a row of the sidebar as well as the verification's own pages.
  */
 
 export async function createVisualRegressionVerification(input: unknown): Promise<ActionResult<{ verification: VerificationView }>> {
@@ -85,5 +86,25 @@ export async function pinVisualRegressionVerification(input: { verificationId: u
     await pinVerification(prisma, viewer.oid, text(input.verificationId), input.pinned);
     revalidatePath("/assistant", "layout");
     return { ok: true };
+  });
+}
+
+/** Queues a baseline or a check; the orchestrator starts it once the verification has nothing else running. */
+export async function startVisualRegressionRun(input: { verificationId: unknown; run: unknown }): Promise<ActionResult<{ run: RunView }>> {
+  return await runAction<{ run: RunView }>("start visual regression run", async () => {
+    const viewer = await requireViewer();
+    const body = parse(startRunBody, input.run);
+    const run = await startRun(prisma, viewer.oid, text(input.verificationId), body);
+    revalidatePath("/assistant", "layout");
+    return { ok: true, run };
+  });
+}
+
+export async function cancelVisualRegressionRun(input: { verificationId: unknown; runId: unknown }): Promise<ActionResult<{ run: RunView }>> {
+  return await runAction<{ run: RunView }>("cancel visual regression run", async () => {
+    const viewer = await requireViewer();
+    const run = await cancelRun(prisma, viewer.oid, text(input.verificationId), text(input.runId));
+    revalidatePath("/assistant", "layout");
+    return { ok: true, run };
   });
 }

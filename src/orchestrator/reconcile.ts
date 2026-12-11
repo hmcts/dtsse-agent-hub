@@ -4,6 +4,7 @@ import { type Claim, type ClaimedAgent, type Hub, HubError, type Lease, type Obs
 import { type Kind, type Kube, KubeError, type Pod, type Resource, type StatefulSet } from "./kube.ts";
 import { describeError, type Log, redacting, withoutSecrets } from "./log.ts";
 import { carriedOver, exposedPorts, ID_LABEL, ingress, MANAGED_BY, MANAGED_SELECTOR, podName, runsPodOf, service, statefulSet } from "./manifests.ts";
+import { reconcileRuns } from "./runs.ts";
 import type { OrchestratorSettings } from "./settings.ts";
 
 /**
@@ -48,6 +49,8 @@ export interface ReconcileState {
   standby?: string | null;
   /** Set once the API server has refused this orchestrator a read of Services or Ingresses, so that is logged once. */
   exposureForbidden?: boolean;
+  /** When each visual regression Job was first seen with no running run, for `reconcileRuns`. */
+  orphanedJobs?: Map<string, number>;
 }
 
 export interface PassResult {
@@ -60,7 +63,7 @@ export interface PassResult {
 }
 
 export function initialState(): ReconcileState {
-  return { passes: 0, watching: new Map() };
+  return { passes: 0, watching: new Map(), orphanedJobs: new Map() };
 }
 
 /**
@@ -111,7 +114,7 @@ function owned(resource: Resource, id?: string): boolean {
   return tags["app.kubernetes.io/managed-by"] === MANAGED_BY && (id === undefined || tags[ID_LABEL] === id);
 }
 
-const KIND_NAMES: Record<Kind, string> = { statefulsets: "StatefulSet", pods: "Pod", services: "Service", ingresses: "Ingress" };
+const KIND_NAMES: Record<Kind, string> = { statefulsets: "StatefulSet", pods: "Pod", services: "Service", ingresses: "Ingress", jobs: "Job" };
 
 async function ownedResource<K extends Kind>(kube: Kube, kind: K, name: string, id: string) {
   const found = await kube.get(kind, name);
@@ -410,6 +413,21 @@ export async function reconcilePass(deps: ReconcileDeps, state: ReconcileState):
     const checked = await checkWatched(deps, state, watch, now());
     result.reported += checked === "reported" ? 1 : 0;
     result.errors += checked === "failed" ? 1 : 0;
+  }
+
+  if (deps.settings.runner !== null) {
+    // Runs are a pass's second job: failing at them leaves the agents' work, done above, standing.
+    try {
+      state.orphanedJobs ??= new Map();
+      const runs = await reconcileRuns({ ...deps, runner: deps.settings.runner, cluster: deps.settings.cluster, now, orphanedSince: state.orphanedJobs });
+      result.claimed += runs.started;
+      result.reported += runs.ended;
+      result.errors += runs.errors;
+      result.orphans += runs.orphans;
+    } catch (error) {
+      result.errors += 1;
+      deps.log("error", "visual regression runs failed", { error: describeError(error) });
+    }
   }
 
   await sweepIfDue(deps, state, result, false);
