@@ -168,9 +168,10 @@ export function groupBy<T>(items: readonly T[], key: (item: T) => string): [stri
  */
 function findingItem(finding: Finding, numbered: Numbering | null): string {
   const number = numbered ? markNumber(numbered.marked, finding) : null;
+  const frameClass = finding.category === "frame" ? " parity-mark-number--frame" : "";
   const mark =
     numbered && number
-      ? `<a class="parity-mark-number${finding.category === "frame" ? " parity-mark-number--frame" : ""}" id="finding-${esc(numbered.ids)}-${number}" href="#mark-${esc(numbered.ids)}-${number}"><span class="govuk-visually-hidden">Mark </span>${number}</a> `
+      ? `<a class="parity-mark-number${frameClass}" id="finding-${esc(numbered.ids)}-${number}" href="#mark-${esc(numbered.ids)}-${number}"><span class="govuk-visually-hidden">Mark </span>${number}</a> `
       : "";
   const unplaced = numbered && notLocated(finding, numbered.sides) ? ` <span class="govuk-hint parity-inline-hint">(not located on the page)</span>` : "";
   return `${mark}<span class="parity-change">${change(finding)}</span> ${esc(finding.detail)}${unplaced}`;
@@ -185,10 +186,10 @@ export function differencesBlock(result: PairResult, numbered: Numbering | null 
     return `<div class="govuk-panel parity-outcome parity-outcome--ok"><p class="govuk-panel__body">Matches the reference after normalisation${note}</p></div>${after}`;
   }
   const rows = groupBy(differences, (f) => f.category)
-    .map(
-      ([category, items]) =>
-        `<tr class="govuk-table__row"><td class="govuk-table__cell parity-category">${categoryTag(category)}</td><td class="govuk-table__cell"><ul class="govuk-list parity-findings">${items.map((f) => `<li>${findingItem(f, numbered)}</li>`).join("")}</ul></td></tr>`
-    )
+    .map(([category, items]) => {
+      const list = items.map((f) => `<li>${findingItem(f, numbered)}</li>`).join("");
+      return `<tr class="govuk-table__row"><td class="govuk-table__cell parity-category">${categoryTag(category)}</td><td class="govuk-table__cell"><ul class="govuk-list parity-findings">${list}</ul></td></tr>`;
+    })
     .join("");
   const inheritedLine = inherited.length
     ? `<p class="govuk-body-s">${categoryTag("axe-inherited")} ${inherited.map((f) => esc(f.detail.split(":")[0])).join(", ")}</p>`

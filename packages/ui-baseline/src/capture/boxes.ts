@@ -4,7 +4,7 @@ import type { Page } from "playwright";
 // buttons, form controls, tables, table rows and runs of text in the region, and the headings,
 // links, buttons and controls around it (the frame). The comparison looks a finding up here by role
 // and text to mark it on the screenshot; it never compares positions.
-export async function recordBoxes(page: Page, region: string): Promise<BoxesFile> {
+export function recordBoxes(page: Page, region: string): Promise<BoxesFile> {
   return page.evaluate(collectBoxes, region);
 }
 
@@ -54,6 +54,26 @@ export function collectBoxes(regionSelector: string): BoxesFile {
         );
       }
       return at.collapse(control.getAttribute("aria-label")) || at.collapse((control as HTMLInputElement).labels?.[0]?.textContent);
+    },
+    table(table: HTMLTableElement, index: number) {
+      at.add(table, { role: "table", table: index });
+      for (const row of table.querySelectorAll("tr")) {
+        const cells = [...row.cells];
+        // As the accessibility tree has it: a row of column headers names the columns
+        const inHead = row.parentElement?.tagName === "THEAD";
+        const isHeader = cells.length > 0 && cells.every((cell) => cell.tagName === "TH" && (inHead || cell.getAttribute("scope") === "col"));
+        at.add(row, { role: isHeader ? "columns" : "row", table: index, text: cells.map((cell) => at.collapse(cell.textContent)).join(" | ") });
+      }
+    },
+    // Text is the innermost element that holds it all, outside the elements above, which are found by name
+    text(element: Element) {
+      const text = at.collapse(element.textContent);
+      const named = element.closest(NAMED) !== null;
+      const tooLong = text.length > MAX_TEXT_LENGTH;
+      const inChild = [...element.children].some((child) => at.collapse(child.textContent) === text);
+      if (text && !named && !tooLong && !inChild) {
+        at.add(element, { role: "text", text });
+      }
     }
   };
 
@@ -74,29 +94,11 @@ export function collectBoxes(regionSelector: string): BoxesFile {
   }
 
   if (regionElement) {
-    [...regionElement.querySelectorAll("table")].forEach((table, index) => {
-      at.add(table, { role: "table", table: index });
-      for (const row of table.querySelectorAll("tr")) {
-        const cells = [...row.cells];
-        // As the accessibility tree has it: a row of column headers names the columns
-        const inHead = row.parentElement?.tagName === "THEAD";
-        const isHeader = cells.length > 0 && cells.every((cell) => cell.tagName === "TH" && (inHead || cell.getAttribute("scope") === "col"));
-        at.add(row, { role: isHeader ? "columns" : "row", table: index, text: cells.map((cell) => at.collapse(cell.textContent)).join(" | ") });
-      }
-    });
-    // Text is the innermost element that holds it all, outside the elements above, which are found by name
+    for (const [index, table] of [...regionElement.querySelectorAll("table")].entries()) {
+      at.table(table, index);
+    }
     for (const element of regionElement.querySelectorAll(TEXT)) {
-      if (element.closest(NAMED)) {
-        continue;
-      }
-      const text = at.collapse(element.textContent);
-      if (!text || text.length > MAX_TEXT_LENGTH) {
-        continue;
-      }
-      if ([...element.children].some((child) => at.collapse(child.textContent) === text)) {
-        continue;
-      }
-      at.add(element, { role: "text", text });
+      at.text(element);
     }
   }
 

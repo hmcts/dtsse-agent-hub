@@ -340,37 +340,38 @@ function compareHeadings(source: PageStructure, target: PageStructure): FindingA
   const targetPlain = new Set(target.text);
   const sourcePlain = new Set(source.text);
   for (const [text, levels] of sourceLevels) {
-    const matched = targetLevels.get(text) ?? [];
-    if (!matched.length) {
-      const change = targetPlain.has(text) ? "heading-to-text" : "missing";
-      const at = [inSource("heading", text), ...(change === "heading-to-text" ? [inTarget("text", text)] : [])];
-      for (const level of levels) {
-        findings.push({ category: "heading", change, detail: `"${text}" (h${level})`, at });
-      }
-      continue;
-    }
-    for (let index = 0; index < Math.min(levels.length, matched.length); index++) {
-      if (levels[index] !== matched[index]) {
-        findings.push({ category: "heading", change: "level", detail: `"${text}" h${levels[index]} → h${matched[index]}`, at: inBoth("heading", text) });
-      }
-    }
-    if (levels.length !== matched.length) {
-      findings.push({ category: "heading", change: "count", detail: `"${text}": ${levels.length} → ${matched.length} headings`, at: inBoth("heading", text) });
-    }
+    findings.push(...headingDifferences(text, levels, targetLevels.get(text) ?? [], targetPlain.has(text)));
   }
-  for (const [text, levels] of targetLevels) {
-    // Text that became a heading is reported once, by promotedText
-    if (sourceLevels.has(text) || sourcePlain.has(text)) {
-      continue;
-    }
-    for (const level of levels) {
-      findings.push({ category: "heading", change: "extra", detail: `"${text}" (h${level})`, at: [inTarget("heading", text)] });
-    }
+  // Text that became a heading is reported once, by promotedText
+  const extra = [...targetLevels].filter(([text]) => !(sourceLevels.has(text) || sourcePlain.has(text)));
+  for (const [text, levels] of extra) {
+    findings.push(
+      ...levels.map((level): FindingAt => ({ category: "heading", change: "extra", detail: `"${text}" (h${level})`, at: [inTarget("heading", text)] }))
+    );
   }
   const sourceH1 = source.headings.filter((h) => h.level === 1).length;
   const targetH1 = target.headings.filter((h) => h.level === 1).length;
   if (sourceH1 !== targetH1) {
     findings.push({ category: "heading", change: "h1-count", detail: `${sourceH1} → ${targetH1} level-1 headings` });
+  }
+  return findings;
+}
+
+// How one text's headings on the source (levels, in page order) differ from the target's (matched)
+function headingDifferences(text: string, levels: number[], matched: number[], isTargetText: boolean): FindingAt[] {
+  if (!matched.length) {
+    const change = isTargetText ? "heading-to-text" : "missing";
+    const at = [inSource("heading", text), ...(isTargetText ? [inTarget("text", text)] : [])];
+    return levels.map((level) => ({ category: "heading", change, detail: `"${text}" (h${level})`, at }));
+  }
+  const findings: FindingAt[] = [];
+  for (let index = 0; index < Math.min(levels.length, matched.length); index++) {
+    if (levels[index] !== matched[index]) {
+      findings.push({ category: "heading", change: "level", detail: `"${text}" h${levels[index]} → h${matched[index]}`, at: inBoth("heading", text) });
+    }
+  }
+  if (levels.length !== matched.length) {
+    findings.push({ category: "heading", change: "count", detail: `"${text}": ${levels.length} → ${matched.length} headings`, at: inBoth("heading", text) });
   }
   return findings;
 }
@@ -385,36 +386,50 @@ function compareTables(source: PageStructure, target: PageStructure, unorderedRo
     findings.push({ category: "table", change: "count", detail: `${source.tables.length} → ${target.tables.length} tables`, at });
   }
   for (let t = 0; t < count; t++) {
-    const a = source.tables[t];
-    const b = target.tables[t];
-    const label = `table ${t + 1}`;
-    if (a.columns.join("|") !== b.columns.join("|")) {
-      const missing = a.columns.filter((c) => !b.columns.includes(c));
-      const extra = b.columns.filter((c) => !a.columns.includes(c));
+    findings.push(...compareTable(source.tables[t], target.tables[t], t, unorderedRows));
+  }
+  return findings;
+}
+
+type Table = PageStructure["tables"][number];
+
+// How the table at index t differs between the two sides: its columns, how many rows, and each row's cells
+function compareTable(a: Table, b: Table, t: number, unorderedRows: boolean): FindingAt[] {
+  const findings: FindingAt[] = [];
+  const label = `table ${t + 1}`;
+  if (a.columns.join("|") !== b.columns.join("|")) {
+    findings.push({ category: "table", change: "columns", at: inBoth("columns", undefined, t), detail: `${label}: ${columnsDetail(a.columns, b.columns)}` });
+  }
+  const rowsA = rowTexts(a, unorderedRows);
+  const rowsB = rowTexts(b, unorderedRows);
+  if (rowsA.length !== rowsB.length) {
+    findings.push({ category: "table", change: "rows", detail: `${label}: ${rowsA.length} → ${rowsB.length} rows`, at: inBoth("table", undefined, t) });
+  }
+  for (let r = 0; r < Math.min(rowsA.length, rowsB.length); r++) {
+    if (rowsA[r] !== rowsB[r]) {
       findings.push({
         category: "table",
-        change: "columns",
-        at: inBoth("columns", undefined, t),
-        detail: `${label}: ${missing.length ? `missing ${missing.map((c) => `"${c}"`).join(", ")}` : ""}${missing.length && extra.length ? "; " : ""}${extra.length ? `extra ${extra.map((c) => `"${c}"`).join(", ")}` : ""}${!missing.length && !extra.length ? "same columns in a different order" : ""}`
+        change: "cells",
+        detail: `${label} row ${r + 1}: "${rowsA[r]}" → "${rowsB[r]}"`,
+        at: [inSource("row", rowsA[r], t), inTarget("row", rowsB[r], t)]
       });
-    }
-    const rowsA = unorderedRows ? [...a.rows].map((r) => r.join(" | ")).sort((a, b) => a.localeCompare(b)) : a.rows.map((r) => r.join(" | "));
-    const rowsB = unorderedRows ? [...b.rows].map((r) => r.join(" | ")).sort((a, b) => a.localeCompare(b)) : b.rows.map((r) => r.join(" | "));
-    if (rowsA.length !== rowsB.length) {
-      findings.push({ category: "table", change: "rows", detail: `${label}: ${rowsA.length} → ${rowsB.length} rows`, at: inBoth("table", undefined, t) });
-    }
-    for (let r = 0; r < Math.min(rowsA.length, rowsB.length); r++) {
-      if (rowsA[r] !== rowsB[r]) {
-        findings.push({
-          category: "table",
-          change: "cells",
-          detail: `${label} row ${r + 1}: "${rowsA[r]}" → "${rowsB[r]}"`,
-          at: [inSource("row", rowsA[r], t), inTarget("row", rowsB[r], t)]
-        });
-      }
     }
   }
   return findings;
+}
+
+function columnsDetail(a: string[], b: string[]): string {
+  const quoted = (columns: string[]) => columns.map((c) => `"${c}"`).join(", ");
+  const missing = a.filter((c) => !b.includes(c));
+  const extra = b.filter((c) => !a.includes(c));
+  const parts = [missing.length ? `missing ${quoted(missing)}` : "", extra.length ? `extra ${quoted(extra)}` : ""].filter(Boolean);
+  return parts.length ? parts.join("; ") : "same columns in a different order";
+}
+
+// Each row as its cells' text, sorted when the page's rows have no meaningful order
+function rowTexts(table: Table, unorderedRows: boolean): string[] {
+  const rows = table.rows.map((r) => r.join(" | "));
+  return unorderedRows ? rows.sort((x, y) => x.localeCompare(y)) : rows;
 }
 
 function compareControls(source: PageStructure, target: PageStructure): FindingAt[] {

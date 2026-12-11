@@ -126,7 +126,8 @@ export function marksSvg(options: { size: { width: number; height: number }; mar
         const box = `x="${r.x - PADDING}" y="${r.y - PADDING}" width="${r.width + 2 * PADDING}" height="${r.height + 2 * PADDING}" rx="8" fill="none" vector-effect="non-scaling-stroke"`;
         // A white halo under the outline, so it shows on a dark header as well as a white page
         const halo = `<rect ${box} stroke="#fff" stroke-opacity="0.85" stroke-width="${width + 3}"/>`;
-        return `${halo}<rect${id} ${box} stroke="${colour}" stroke-width="${width}"${dashes ? ` stroke-dasharray="${dashes}"` : ""}/>`;
+        const dasharray = dashes ? ` stroke-dasharray="${dashes}"` : "";
+        return `${halo}<rect${id} ${box} stroke="${colour}" stroke-width="${width}"${dasharray}/>`;
       });
       // The number sits beside the outline, to its left where there is room and otherwise to its
       // right, so it covers as little of the page as it can
