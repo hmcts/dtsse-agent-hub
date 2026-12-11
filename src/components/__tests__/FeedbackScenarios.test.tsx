@@ -486,6 +486,52 @@ describe("ScenariosView epics and stories", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
   });
 
+  it("should show Starting on the missing set-ups button alone, and disable every button, when it was the one clicked", async () => {
+    const a = actions();
+    a.generate.mockReturnValue(new Promise(() => {}));
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write the 1 missing set-up" }));
+
+    const starting = await screen.findByRole("button", { name: "Starting…" });
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    const replace = screen.getByRole("button", { name: "Write the missing and replace 2 existing set-ups" }) as HTMLButtonElement;
+    expect(replace.getAttribute("aria-busy")).toBe("false");
+    expect(replace.disabled).toBe(true);
+    expect((starting as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("should show Starting on the replace button alone, and disable every button, when it was the one clicked", async () => {
+    const a = actions();
+    a.generate.mockReturnValue(new Promise(() => {}));
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write the missing and replace 2 existing set-ups" }));
+
+    const starting = await screen.findByRole("button", { name: "Starting…" });
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    const missing = screen.getByRole("button", { name: "Write the 1 missing set-up" }) as HTMLButtonElement;
+    expect(missing.getAttribute("aria-busy")).toBe("false");
+    expect(missing.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("should show Starting on the confirm button, when every story has a set-up and replacing is confirmed", async () => {
+    const a = actions();
+    a.generate.mockReturnValue(new Promise(() => {}));
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm replacing 2 existing set-ups" }));
+
+    const starting = await screen.findByRole("button", { name: "Starting…" });
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    expect((starting as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("should offer no Assistant button when the epic has no stories or the project has no live link", () => {
     const base = data();
     const empty = { ...base, groups: [{ id: "g2", title: "Empty epic", jiraKey: null, position: 0, scenarios: [] }] };

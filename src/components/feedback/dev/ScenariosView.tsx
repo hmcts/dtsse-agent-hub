@@ -162,6 +162,7 @@ function Epic({
   const [confirming, setConfirming] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState<"import" | "generate" | "other" | null>(null);
+  const [starting, setStarting] = useState<boolean | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const unsetUp = group.scenarios.filter((scenario) => scenario.recipe === null).length;
   const setUp = group.scenarios.length - unsetUp;
@@ -187,6 +188,7 @@ function Epic({
 
   async function generate(rewrite: boolean): Promise<void> {
     setBusy("generate");
+    setStarting(rewrite);
     setMessage(null);
     const result = await call(() => actions.generate({ projectId, jiraKeys: [], stories: "", groupId: group.id, rewrite }));
     if (result.ok) {
@@ -194,6 +196,7 @@ function Epic({
       return;
     }
     setBusy(null);
+    setStarting(null);
     setChoosing(false);
     setMessage({ ok: false, text: result.error });
   }
@@ -232,7 +235,7 @@ function Epic({
                 setUp={setUp}
                 choosing={choosing}
                 busy={busy !== null}
-                starting={busy === "generate"}
+                starting={starting}
                 onAsk={() => setChoosing(true)}
                 onKeep={() => setChoosing(false)}
                 onStart={(rewrite) => void generate(rewrite)}
@@ -317,15 +320,15 @@ function WriteSetUps({
   setUp: number;
   choosing: boolean;
   busy: boolean;
-  starting: boolean;
+  starting: boolean | null;
   onAsk: () => void;
   onKeep: () => void;
   onStart: (rewrite: boolean) => void;
 }>) {
   if (setUp === 0) {
     return (
-      <button type="button" className={SECONDARY} disabled={busy} aria-busy={starting} onClick={() => onStart(false)}>
-        {starting ? "Starting…" : "Write set-ups with the Assistant"}
+      <button type="button" className={SECONDARY} disabled={busy} aria-busy={starting === false} onClick={() => onStart(false)}>
+        {starting === false ? "Starting…" : "Write set-ups with the Assistant"}
       </button>
     );
   }
@@ -340,12 +343,12 @@ function WriteSetUps({
   return (
     <>
       {unsetUp === 0 ? null : (
-        <button type="button" className={SECONDARY} disabled={busy} aria-busy={starting} onClick={() => onStart(false)}>
-          {starting ? "Starting…" : `Write the ${plural(unsetUp, "missing set-up", "missing set-ups")}`}
+        <button type="button" className={SECONDARY} disabled={busy} aria-busy={starting === false} onClick={() => onStart(false)}>
+          {starting === false ? "Starting…" : `Write the ${plural(unsetUp, "missing set-up", "missing set-ups")}`}
         </button>
       )}
-      <button type="button" className={DANGER} disabled={busy} onClick={() => onStart(true)}>
-        {unsetUp === 0 ? `Confirm replacing ${existing}` : `Write the missing and replace ${existing}`}
+      <button type="button" className={DANGER} disabled={busy} aria-busy={starting === true} onClick={() => onStart(true)}>
+        {starting === true ? "Starting…" : unsetUp === 0 ? `Confirm replacing ${existing}` : `Write the missing and replace ${existing}`}
       </button>
       <button type="button" className={SECONDARY} disabled={busy} onClick={onKeep}>
         Keep

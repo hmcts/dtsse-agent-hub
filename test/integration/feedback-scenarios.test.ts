@@ -154,6 +154,25 @@ describe("scenarios", () => {
     expect(await status(deleteScenario(prisma, ALICE.oid, id))).toBe(409);
   });
 
+  it("should clear the last run when an edit gives a different recipe, and keep it when the recipe is the same", async () => {
+    const project = await setUp();
+    await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A"));
+    const id = (await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios[0]?.id as string;
+    const ran = { lastRunStatus: "failed", lastRunAt: new Date("2026-01-01T00:00:00Z"), lastRunError: "boom" };
+    const lastRun = async () => {
+      const row = await prisma.feedbackScenario.findUniqueOrThrow({ where: { id } });
+      return { lastRunStatus: row.lastRunStatus, lastRunAt: row.lastRunAt, lastRunError: row.lastRunError };
+    };
+    await prisma.feedbackScenario.update({ where: { id }, data: ran });
+
+    await updateScenario(prisma, BOB.oid, id, { title: "A2" });
+    expect(await lastRun()).toEqual(ran);
+    await updateScenario(prisma, BOB.oid, id, { recipe: { start: RECIPE.start, steps: RECIPE.steps } });
+    expect(await lastRun()).toEqual(ran);
+    await updateScenario(prisma, BOB.oid, id, { recipe: { ...RECIPE, start: "/new" } });
+    expect(await lastRun()).toEqual({ lastRunStatus: null, lastRunAt: null, lastRunError: null });
+  });
+
   it("should update, move and delete a scenario", async () => {
     const project = await setUp();
     await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A", "B", "C"));

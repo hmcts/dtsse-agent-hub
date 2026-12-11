@@ -28,7 +28,7 @@ const jiraKeys = boundedArray(jiraKey, MAX_JIRA_KEYS, {
   message: `at most ${MAX_JIRA_KEYS} Jira keys`
 }).default([]);
 
-/** A story with no set-up yet, named by its Jira key or else its title, and the link it is tried on. */
+/** A story to write a set-up for, named by its Jira key or else its title, and the link it is tried on. */
 const setUpStory = z.strictObject({ title: z.string().min(1).max(MAX_SCENARIO_TITLE), jiraKey: jiraKey.optional(), linkLabel: z.string().optional() });
 
 /**

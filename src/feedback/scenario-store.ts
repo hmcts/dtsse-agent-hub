@@ -232,8 +232,7 @@ export async function replaceScenarios(
     const scenarioKey = (group: { title: string; jiraKey: string | null }, scenario: { title: string; jiraKey: string | null }) =>
       scenario.jiraKey === null ? `title:${groupKey(group)}\n${scenario.title}` : `jira:${scenario.jiraKey}`;
     const storedRecipes = new Map(existing.flatMap((group) => group.scenarios.map((scenario) => [scenario.id, scenario.recipe] as const)));
-    const rerun = (id: string, recipe: Prisma.InputJsonValue | undefined) =>
-      recipe !== undefined && !isDeepStrictEqual(storedRecipes.get(id), recipe) ? { lastRunStatus: null, lastRunAt: null, lastRunError: null } : {};
+    const rerun = (id: string, recipe: Prisma.InputJsonValue | undefined) => clearedRun(storedRecipes.get(id), recipe);
     const groupsByKey = new Map<string, string>();
     const scenariosByKey = new Map<string, string>();
     for (const group of existing) {
@@ -354,12 +353,19 @@ async function editableScenario(db: Database, viewerOid: string, id: string): Pr
   return { projectId, groupId };
 }
 
-/** Changes the fields of the scenario that `patch` gives. */
+/** The columns that forget the last run, for a write that gives a recipe other than the stored one. */
+function clearedRun(stored: unknown, recipe: Prisma.InputJsonValue | undefined) {
+  return recipe !== undefined && !isDeepStrictEqual(stored, recipe) ? { lastRunStatus: null, lastRunAt: null, lastRunError: null } : {};
+}
+
+/** Changes the fields of the scenario that `patch` gives; a different recipe clears the last run. */
 export async function updateScenario(prisma: PrismaClient, viewerOid: string, id: string, patch: UpdateScenarioInput): Promise<ScenarioView> {
   const { projectId } = await editableScenario(prisma, viewerOid, id);
   return await whileThere(
     () =>
       prisma.$transaction(async (tx) => {
+        const recipe = patch.recipe === undefined ? undefined : json(patch.recipe);
+        const stored = recipe === undefined ? null : await tx.feedbackScenario.findUnique({ where: { id }, select: { recipe: true } });
         const row = await tx.feedbackScenario.update({
           where: { id },
           data: {
@@ -368,8 +374,9 @@ export async function updateScenario(prisma: PrismaClient, viewerOid: string, id
             story: patch.story,
             background: patch.background,
             acceptanceCriteria: patch.acceptanceCriteria === undefined ? undefined : json(patch.acceptanceCriteria),
-            recipe: patch.recipe === undefined ? undefined : json(patch.recipe),
-            updatedAt: new Date()
+            recipe,
+            updatedAt: new Date(),
+            ...clearedRun(stored?.recipe, recipe)
           },
           select: SCENARIO_SELECT
         });

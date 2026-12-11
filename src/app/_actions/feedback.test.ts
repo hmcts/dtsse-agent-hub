@@ -648,7 +648,7 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     expect(request.body).not.toContain("replace the existing recipe");
   });
 
-  it("should refuse a rewrite that is not a boolean, and one with no epic", async () => {
+  it("should refuse the generation when rewrite is not a boolean or there is no epic", async () => {
     scenarioStore.listScenarioGroups.mockResolvedValue([group([story({})])]);
 
     await expect(actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: "yes" })).resolves.toEqual({
@@ -662,7 +662,7 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     expect(startConversation).not.toHaveBeenCalled();
   });
 
-  it("should refuse a rewrite of an epic with no stories", async () => {
+  it("should refuse the generation when the epic has no stories to rewrite", async () => {
     scenarioStore.listScenarioGroups.mockResolvedValue([group([])]);
 
     expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: true })).toEqual({
