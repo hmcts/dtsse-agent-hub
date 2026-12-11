@@ -64,7 +64,7 @@ async function read<T extends JiraEpicResult | JiraIssueResult>(
   key: string,
   after?: string
 ): Promise<Read<T>> {
-  const response = after === undefined ? await lookup(kind, key) : await lookup(kind, key, after);
+  const response = await lookup(kind, key, after);
   if (response.status !== "done") {
     return { ok: false, error: lookupFailure(response) };
   }
@@ -72,19 +72,26 @@ async function read<T extends JiraEpicResult | JiraIssueResult>(
   return found === undefined || !("key" in found) || found.key !== key ? { ok: false, error: lookupFailure(response) } : { ok: true, value: found as T };
 }
 
+/** An epic read in full, or as far as it could be: `incomplete` when a later page could not be read, which importing again can put right. */
+export type EpicRead = JiraEpicResult & { incomplete?: boolean };
+
+/** An epic and the first page of its stories, for when the stories themselves are not wanted. */
+export const readEpicFirstPage = (lookup: JiraLookup, key: string) => read<EpicRead>(lookup, "jira_epic", key);
+
 /**
  * An epic with all its stories, read a page at a time for as long as the pod gives a token to resume from. A pod that
  * cannot page never gives one, and a pod that gives one it cannot be resumed from, or past `MAX_EPIC_PAGES`, leaves
- * the epic `truncated` with the stories read so far.
+ * the epic `truncated` with the stories read so far. A later page that cannot be read leaves it `incomplete` instead.
  */
-export async function readEpic(lookup: JiraLookup, key: string): Promise<Read<JiraEpicResult>> {
-  const first = await read<JiraEpicResult>(lookup, "jira_epic", key);
+export async function readEpic(lookup: JiraLookup, key: string): Promise<Read<EpicRead>> {
+  const first = await read<EpicRead>(lookup, "jira_epic", key);
   if (!first.ok) {
     return first;
   }
   const { next: firstNext, ...epic } = first.value;
   const stories = [...epic.stories];
   let truncated = epic.truncated === true;
+  let incomplete = false;
   let next = firstNext;
   const seen = new Set<string>();
   for (let pages = 1; next !== undefined; pages++) {
@@ -95,14 +102,14 @@ export async function readEpic(lookup: JiraLookup, key: string): Promise<Read<Ji
     seen.add(next);
     const page = await read<JiraEpicResult>(lookup, "jira_epic", key, next).catch((): Read<JiraEpicResult> => ({ ok: false, error: "" }));
     if (!page.ok) {
-      truncated = true;
+      incomplete = true;
       break;
     }
     stories.push(...page.value.stories);
     truncated ||= page.value.truncated === true;
     next = page.value.next;
   }
-  return { ok: true, value: { ...epic, stories, ...(truncated ? { truncated } : {}) } };
+  return { ok: true, value: { ...epic, stories, ...(truncated ? { truncated } : {}), ...(incomplete ? { incomplete } : {}) } };
 }
 
 export const readIssue = (lookup: JiraLookup, key: string) => read<JiraIssueResult>(lookup, "jira_issue", key);

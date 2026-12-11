@@ -286,10 +286,16 @@ export function parseIssue(stdout: string): JiraIssueFound | null {
 
 /**
  * An epic and one page of its stories from the two answers. Stories are kept in the order Jira gave, from the one `after`
- * (the token a previous page ended with) names, until `MAX_EPIC_STORIES` or the answer's size is reached. `next` is the
- * token to read the rest from, exactly after the last story kept, and is left out when nothing remains.
+ * (the token a previous page ended with) names, until `MAX_EPIC_STORIES` or the answer's size is reached. With `paging`,
+ * `next` is the token to read the rest from, exactly after the last story kept, and is left out when nothing remains.
+ * Stories that remain when no token can be given, or when the caller cannot take one, leave the page `truncated`.
  */
-export function parseEpic(epic: JiraIssueFound, storiesStdout: string, after: string | null = null): JiraEpicFound | null {
+export function parseEpic(
+  epic: Pick<JiraIssueFound, "key" | "summary">,
+  storiesStdout: string,
+  after: string | null = null,
+  paging = true
+): JiraEpicFound | null {
   let issues: unknown;
   let pageInfo: Record<string, unknown> | null;
   try {
@@ -318,11 +324,9 @@ export function parseEpic(epic: JiraIssueFound, storiesStdout: string, after: st
     taken++;
   }
   const nextCursor = pageInfo?.hasNextPage === true && typeof pageInfo.nextCursor === "string" ? pageInfo.nextCursor : null;
-  let next: string | null = null;
-  if (taken < issues.length) {
-    next = `${taken}:${resume.cursor}`;
-  } else if (nextCursor !== null && RESUME_TOKEN_RE.test(`0:${nextCursor}`)) {
-    next = `0:${nextCursor}`;
-  }
-  return { key: epic.key, summary: epic.summary, stories, ...(next === null || next.length > MAX_RESUME_TOKEN ? {} : { next }) };
+  const cutShort = taken < issues.length;
+  const candidate = cutShort ? `${taken}:${resume.cursor}` : nextCursor === null ? null : `0:${nextCursor}`;
+  const next = paging && candidate !== null && parseResumeToken(candidate) !== null ? candidate : null;
+  const more = cutShort || pageInfo?.hasNextPage === true;
+  return { key: epic.key, summary: epic.summary, stories, ...(next !== null ? { next } : more ? { truncated: true } : {}) };
 }

@@ -246,10 +246,32 @@ describe("parseEpic", () => {
     expect(epic).not.toHaveProperty("truncated");
   });
 
-  it("should give no token on the last page, or for a cursor that could not be sent back", () => {
-    expect(parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: false, nextCursor: "Q3Vyc29yMg==" }))).not.toHaveProperty("next");
-    expect(parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: true }))).not.toHaveProperty("next");
-    expect(parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: true, nextCursor: "a b;" }))).not.toHaveProperty("next");
+  it("should give no token and no truncation on the last page", () => {
+    const epic = parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: false, nextCursor: "Q3Vyc29yMg==" }));
+
+    expect(epic).not.toHaveProperty("next");
+    expect(epic).not.toHaveProperty("truncated");
+  });
+
+  it("should say the epic is truncated when stories remain that no token can be given for", () => {
+    for (const pageInfo of [{ hasNextPage: true }, { hasNextPage: true, nextCursor: "a b;" }, { hasNextPage: true, nextCursor: "A".repeat(2000) }]) {
+      const epic = parseEpic(EPIC, storiesOutput(3, "As a clerk", pageInfo));
+
+      expect(epic).not.toHaveProperty("next");
+      expect(epic?.truncated).toBe(true);
+    }
+  });
+
+  it("should answer one page with truncated, and no token, for a caller that cannot page", () => {
+    const epic = parseEpic(EPIC, storiesOutput(MAX_EPIC_STORIES + 1), null, false);
+    const more = parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: true, nextCursor: "Q3Vyc29yMg==" }), null, false);
+
+    expect(epic?.stories).toHaveLength(MAX_EPIC_STORIES);
+    expect(epic).not.toHaveProperty("next");
+    expect(epic?.truncated).toBe(true);
+    expect(more).not.toHaveProperty("next");
+    expect(more?.truncated).toBe(true);
+    expect(parseEpic(EPIC, storiesOutput(3), null, false)).not.toHaveProperty("truncated");
   });
 
   it("should stop at the most stories kept and resume at the one after, from the page's own cursor", () => {
