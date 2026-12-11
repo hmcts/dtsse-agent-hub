@@ -560,8 +560,9 @@ export type JiraStoryFound = {
 };
 
 /**
- * An epic and one page of its stories in Jira's order. `next` is the opaque token to ask for the rest with, and is
- * absent when nothing remains; `truncated` is the older pod's way of saying it has more than one answer carries.
+ * An epic and one page of its stories in Jira's order. `next` is the opaque token to ask for the rest with, given only
+ * to a frame that carries `after` and absent when nothing remains; `truncated` is set when stories remain and no `next`
+ * is given: the frame has no `after`, or no token can be given.
  */
 export type JiraEpicFound = { key: string; summary: string; stories: JiraStoryFound[]; next?: string; truncated?: boolean };
 

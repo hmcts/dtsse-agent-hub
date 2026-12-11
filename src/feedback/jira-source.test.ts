@@ -92,7 +92,7 @@ describe("readEpic over several pages", () => {
     results: [{ ...EPIC, stories: stories.map(story), ...(next === undefined ? {} : { next }) }]
   });
 
-  it("should ask for each page from the token the one before gave, and join the stories into one epic", async () => {
+  it("should join the stories into one epic when each page is asked for from the token the one before gave", async () => {
     const lookup = vi
       .fn<JiraLookup>()
       .mockResolvedValueOnce(page([1, 2], "2:a"))
@@ -109,7 +109,7 @@ describe("readEpic over several pages", () => {
     ]);
   });
 
-  it("should read one page and no more from a pod that gives no token, as an older pod does", async () => {
+  it("should read one page and no more when the pod gives no token", async () => {
     const lookup = vi.fn<JiraLookup>().mockResolvedValue({ status: "done", results: [{ ...EPIC, stories: [story(1)], truncated: true }] });
 
     expect(await readEpic(lookup, "HDPI-1")).toEqual({ ok: true, value: { ...EPIC, stories: [story(1)], truncated: true } });
@@ -130,7 +130,7 @@ describe("readEpic over several pages", () => {
     expect(await readEpic(refused, "HDPI-1")).toEqual({ ok: true, value: { ...EPIC, stories: [story(1)], incomplete: true } });
   });
 
-  it("should read only the first page for readEpicFirstPage, token or not", async () => {
+  it("should read only the first page when readEpicFirstPage is used, token or not", async () => {
     const lookup = vi.fn<JiraLookup>().mockResolvedValue(page([1], "1:a"));
 
     expect(await readEpicFirstPage(lookup, "HDPI-1")).toMatchObject({ ok: true, value: { summary: EPIC.summary } });
@@ -141,7 +141,7 @@ describe("readEpic over several pages", () => {
     expect(await readEpic(vi.fn<JiraLookup>().mockResolvedValue({ status: "timeout" }), "HDPI-1")).toMatchObject({ ok: false });
   });
 
-  it("should stop at a repeated token, and at the most pages, and say the epic is cut", async () => {
+  it("should say the epic is cut when a token repeats or the most pages is reached", async () => {
     const same = vi.fn<JiraLookup>().mockResolvedValue(page([1], "1:a"));
     const endless = vi.fn<JiraLookup>().mockImplementation(async (_kind, _key, after) => page([1], `${Number(after?.split(":")[0] ?? 0) + 1}:a`));
 

@@ -50,7 +50,7 @@ describe("jiraLookupFor", () => {
     expect(waitForLookup).toHaveBeenCalledWith(db, hub, "lk1", { timeoutMs: JIRA_DETAIL_WAIT_MS });
   });
 
-  it("should ask for the page of an epic's stories that the token names", async () => {
+  it("should ask for the page the token names when an epic is looked up with one", async () => {
     askLookup.mockResolvedValue({ lookupId: "lk2", virtualAgentId: "va1" });
     waitForLookup.mockResolvedValue({ status: "done", results: [] });
 

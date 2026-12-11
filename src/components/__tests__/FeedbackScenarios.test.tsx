@@ -481,7 +481,7 @@ describe("ScenariosView epics and stories", () => {
     expect((await screen.findByRole("status")).textContent).toBe("No stories were updated or added. The epic has more stories than can be imported at once.");
   });
 
-  it("should say Jira could not be read for the rest, and to import again, not that the epic is too big", async () => {
+  it("should say Jira could not be read for the rest, and to import again, when a later page fails", async () => {
     const a = actions();
     a.importStories.mockResolvedValueOnce({ ok: true, added: 3, updated: 0, skipped: 0, left: 0, truncated: false, incomplete: true });
     render(<ScenariosView data={data()} actions={a} />);

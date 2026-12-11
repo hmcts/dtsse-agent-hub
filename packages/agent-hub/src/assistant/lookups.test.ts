@@ -744,7 +744,7 @@ describe("runLookup for a Jira epic or issue", () => {
     expect(unknown).toEqual({ error: "failed", detail: "Jira could not be read just now." });
   });
 
-  it("should read a further page of an epic from the token, and pass only its cursor to twg", async () => {
+  it("should read a further page of an epic from the token and pass only its cursor to twg when the frame has after", async () => {
     const d = deps({
       "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" },
       "jira workitem query": { code: 0, stdout: STORIES_OUTPUT, stderr: "" }
@@ -756,7 +756,7 @@ describe("runLookup for a Jira epic or issue", () => {
     expect(d.run).toHaveBeenCalledWith("twg", expect.arrayContaining(["--after=Q3Vyc29y"]), { env: {}, timeoutMs: 22000 });
   });
 
-  it("should read only the stories of a later page, and answer them under the epic's key", async () => {
+  it("should read only the stories and answer them under the epic's key when the page is after the first", async () => {
     const d = deps({ "jira workitem query": { code: 0, stdout: STORIES_OUTPUT, stderr: "" } });
 
     const answer = await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1", after: "0:Q3Vyc29y" }));
@@ -766,7 +766,7 @@ describe("runLookup for a Jira epic or issue", () => {
     expect(d.run).not.toHaveBeenCalledWith("twg", expect.arrayContaining(["get"]), expect.anything());
   });
 
-  it("should not answer a token to a frame that has no after, whatever remains", async () => {
+  it("should not answer a token when the frame has no after, whatever remains", async () => {
     const more = JSON.stringify({ data: { issues: [{ key: "HDPI-2", summary: "Second" }] }, pageInfo: { hasNextPage: true, nextCursor: "TmV4dA==" } });
     const d = deps({
       "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" },
@@ -781,7 +781,7 @@ describe("runLookup for a Jira epic or issue", () => {
     expect(current).toMatchObject({ results: [{ next: "0:TmV4dA==" }] });
   });
 
-  it("should answer failed when the token skips more than the page holds nothing of, and not ask for a page of another kind", async () => {
+  it("should answer failed when the token skips more than the page holds, and ignore after when the kind is not an epic", async () => {
     const d = deps({ "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" } });
 
     expect(await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1", after: "0:" }))).toEqual({
@@ -791,7 +791,7 @@ describe("runLookup for a Jira epic or issue", () => {
     expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_issue", query: "HDPI-1", after: "1:abc" })?.after).toBeNull();
   });
 
-  it("should keep a resume token only when it is one, and drop the frame otherwise", () => {
+  it("should drop the frame when its after is not a resume token", () => {
     const epic = { lookup_id: LOOKUP, kind: "jira_epic", query: "HDPI-1" };
 
     expect(parseLookupFrame({ ...epic, after: "12:Q3Vyc29y" })?.after).toBe("12:Q3Vyc29y");

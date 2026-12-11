@@ -714,7 +714,7 @@ describe("the epic and story actions", () => {
     expect(jiraLookup).not.toHaveBeenCalled();
   });
 
-  it("should read every page of an epic before adding its stories once", async () => {
+  it("should add the stories once when every page of the epic has been read", async () => {
     jiraLookup
       .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
       .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[1]] }] });
@@ -750,7 +750,7 @@ describe("the epic and story actions", () => {
     expect(scenarioStore.refreshScenarios.mock.calls[0]?.[3]).toHaveLength(2);
   });
 
-  it("should read only the first page of an epic whose stories are not imported, for its title", async () => {
+  it("should read only the first page when the epic is added without importing its stories", async () => {
     jiraLookup.mockResolvedValue({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] });
 
     await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: false });
@@ -759,7 +759,7 @@ describe("the epic and story actions", () => {
     expect(scenarioStore.addScenarioGroup.mock.calls[0]?.[4]).toEqual([]);
   });
 
-  it("should import the stories read and say the rest could not be, when a later page fails", async () => {
+  it("should import the stories read and say the rest could not be read when a later page fails", async () => {
     jiraLookup
       .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
       .mockResolvedValueOnce({ status: "timeout" });
@@ -770,7 +770,7 @@ describe("the epic and story actions", () => {
     expect(scenarioStore.addScenarioGroup.mock.calls[0]?.[4]).toHaveLength(1);
   });
 
-  it("should say the stories were cut when a pod without paging stopped at the first page", async () => {
+  it("should say the stories were cut when a pod without paging stops at the first page", async () => {
     answer([{ ...EPIC, stories, truncated: true }]);
 
     expect(await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true })).toMatchObject({ imported: { truncated: true } });

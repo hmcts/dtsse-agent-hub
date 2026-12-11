@@ -2532,7 +2532,7 @@ describe("atlassian lookups", () => {
     expect(await prisma.assistantLookup.count()).toBe(0);
   });
 
-  it("should send a further page of an epic only to a pod that claims jira-epic-paging, with the token", async () => {
+  it("should send a further page of an epic with the token when the pod claims jira-epic-paging", async () => {
     await answeringAssistant(["lookups", "jira-lookups"]);
     const question = { viewerOid: ALICE.oid, kind: "jira_epic" as const, query: "HDPI-1", space: null, after: "2:Q3Vyc29y", signIn: false };
 

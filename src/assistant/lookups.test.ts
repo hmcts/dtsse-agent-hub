@@ -212,7 +212,7 @@ describe("the Jira epic and issue lookups", () => {
     expect(checkResults("jira_issue", [{ ...ISSUE, key: "hdpi-2" }])).toBeUndefined();
   });
 
-  it("should accept a resume token for the next page, and refuse an empty or an over-long one", () => {
+  it("should accept a resume token for the next page and refuse it when it is empty or over-long", () => {
     expect(checkResults("jira_epic", [{ ...EPIC, next: "3:Q3Vyc29y" }])).toEqual([{ ...EPIC, next: "3:Q3Vyc29y" }]);
     expect(checkResults("jira_epic", [{ ...EPIC, next: "" }])).toBeUndefined();
     expect(checkResults("jira_epic", [{ ...EPIC, next: "x".repeat(2001) }])).toBeUndefined();

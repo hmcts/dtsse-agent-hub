@@ -323,7 +323,7 @@ export function parseEpic(
     }
     taken++;
   }
-  const nextCursor = pageInfo?.hasNextPage === true && typeof pageInfo.nextCursor === "string" ? pageInfo.nextCursor : null;
+  const nextCursor = pageInfo?.hasNextPage === true && typeof pageInfo.nextCursor === "string" && pageInfo.nextCursor !== "" ? pageInfo.nextCursor : null;
   const cutShort = taken < issues.length;
   const candidate = cutShort ? `${taken}:${resume.cursor}` : nextCursor === null ? null : `0:${nextCursor}`;
   const next = paging && candidate !== null && parseResumeToken(candidate) !== null ? candidate : null;
