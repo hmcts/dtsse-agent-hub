@@ -1,0 +1,29 @@
+[
+  {
+    "venue": "Venue A",
+    "judges": "Judge A",
+    "hearingTime": "10:30am",
+    "caseReferenceNumber": "1234",
+    "caseTitle": "Case title A",
+    "hearingType": "Hearing type A",
+    "additionalInformation": "This is additional information"
+  },
+  {
+    "venue": "Venue B",
+    "judges": "Judge B",
+    "hearingTime": "11am",
+    "caseReferenceNumber": "4567",
+    "caseTitle": "Case title B",
+    "hearingType": "Hearing type B",
+    "additionalInformation": "This is additional information"
+  },
+  {
+    "venue": "Venue C",
+    "judges": "Judge C",
+    "hearingTime": "11:30am",
+    "caseReferenceNumber": "5678",
+    "caseTitle": "Case title C",
+    "hearingType": "Hearing type C",
+    "additionalInformation": "This is additional information"
+  }
+]
