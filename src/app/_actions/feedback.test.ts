@@ -685,8 +685,8 @@ describe("the epic and story actions", () => {
 
     const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-1", importStories: true });
 
-    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 2, updated: 0, skipped: 0, left: 0, truncated: false } });
-    expect(jiraLookup).toHaveBeenCalledWith("jira_epic", "HDPI-1");
+    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 2, updated: 0, skipped: 0, left: 0, truncated: false, incomplete: false } });
+    expect(jiraLookup).toHaveBeenCalledWith("jira_epic", "HDPI-1", undefined);
     expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Claims", jiraKey: "HDPI-1" }, [
       { title: "Start", jiraKey: "HDPI-2", story: "As a landlord", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] },
       { title: "Pay", jiraKey: "HDPI-3", story: "Pay", acceptanceCriteria: [] }
@@ -700,7 +700,7 @@ describe("the epic and story actions", () => {
 
     const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true });
 
-    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 1, updated: 0, skipped: 0, left: 1, truncated: false } });
+    expect(result).toEqual({ ok: true, id: "g9", imported: { added: 1, updated: 0, skipped: 0, left: 1, truncated: false, incomplete: false } });
   });
 
   it("should keep the typed name and read nothing from Jira when the box is not ticked", async () => {
@@ -712,6 +712,69 @@ describe("the epic and story actions", () => {
 
     expect(scenarioStore.addScenarioGroup).toHaveBeenCalledWith({}, "alice-oid", "p1", { title: "Mine", jiraKey: "HDPI-1" }, []);
     expect(jiraLookup).not.toHaveBeenCalled();
+  });
+
+  it("should add the stories once when every page of the epic has been read", async () => {
+    jiraLookup
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[1]] }] });
+
+    const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true });
+
+    expect(result).toMatchObject({ imported: { truncated: false } });
+    expect(jiraLookup.mock.calls).toEqual([
+      ["jira_epic", "HDPI-1", undefined],
+      ["jira_epic", "HDPI-1", "1:a"]
+    ]);
+    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledTimes(1);
+    expect(scenarioStore.addScenarioGroup.mock.calls[0]?.[4]).toHaveLength(2);
+  });
+
+  it("should refresh the epic once with the stories of every page when importing again", async () => {
+    scenarioStore.scenarioGroupDetails.mockResolvedValue({ jiraKey: "HDPI-1" });
+    scenarioStore.refreshScenarios.mockResolvedValue({ added: 2, updated: 0, skipped: 0, left: 0 });
+    jiraLookup
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[1]] }] });
+
+    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({
+      ok: true,
+      added: 2,
+      updated: 0,
+      skipped: 0,
+      left: 0,
+      truncated: false,
+      incomplete: false
+    });
+    expect(scenarioStore.refreshScenarios).toHaveBeenCalledTimes(1);
+    expect(scenarioStore.refreshScenarios.mock.calls[0]?.[3]).toHaveLength(2);
+  });
+
+  it("should read only the first page when the epic is added without importing its stories", async () => {
+    jiraLookup.mockResolvedValue({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] });
+
+    await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: false });
+
+    expect(jiraLookup).toHaveBeenCalledTimes(1);
+    expect(scenarioStore.addScenarioGroup.mock.calls[0]?.[4]).toEqual([]);
+  });
+
+  it("should import the stories read and say the rest could not be read when a later page fails", async () => {
+    jiraLookup
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
+      .mockResolvedValueOnce({ status: "timeout" });
+
+    const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true });
+
+    expect(result).toMatchObject({ imported: { truncated: false, incomplete: true } });
+    expect(scenarioStore.addScenarioGroup.mock.calls[0]?.[4]).toHaveLength(1);
+  });
+
+  it("should say the stories were cut when a pod without paging stops at the first page", async () => {
+    answer([{ ...EPIC, stories, truncated: true }]);
+
+    expect(await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true })).toMatchObject({ imported: { truncated: true } });
+    expect(jiraLookup).toHaveBeenCalledTimes(1);
   });
 
   it("should say the stories were cut when Jira has more than one read can carry", async () => {
@@ -747,7 +810,15 @@ describe("the epic and story actions", () => {
     answer([{ ...EPIC, stories }]);
     scenarioStore.refreshScenarios.mockResolvedValue({ added: 1, updated: 3, skipped: 1, left: 0 });
 
-    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: true, added: 1, updated: 3, skipped: 1, left: 0, truncated: false });
+    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({
+      ok: true,
+      added: 1,
+      updated: 3,
+      skipped: 1,
+      left: 0,
+      truncated: false,
+      incomplete: false
+    });
     expect(scenarioStore.refreshScenarios).toHaveBeenCalledWith({}, "alice-oid", "g1", [
       { title: "Start", jiraKey: "HDPI-2", story: "As a landlord", acceptanceCriteria: [{ title: "AC1", gherkin: "Given x" }] },
       { title: "Pay", jiraKey: "HDPI-3", story: "Pay", acceptanceCriteria: [] }
@@ -818,7 +889,7 @@ describe("the epic and story actions", () => {
       ok: true,
       story: { jiraKey: "HDPI-2", title: "Start", story: "As a landlord", acceptanceCriteria: [], epicKey: "HDPI-1" }
     });
-    expect(jiraLookup).toHaveBeenCalledWith("jira_issue", "HDPI-2");
+    expect(jiraLookup).toHaveBeenCalledWith("jira_issue", "HDPI-2", undefined);
   });
 
   it("should refuse to fetch a story for someone off the team, for a bad link, and when Jira cannot be read", async () => {

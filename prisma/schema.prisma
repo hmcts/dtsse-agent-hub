@@ -1081,6 +1081,8 @@ model AssistantLookup {
   spaceKey       String?   @map("space_key")
   /// For a github_project lookup: the owner whose Projects to search.
   githubOwner    String?   @map("github_owner")
+  /// For a jira_epic lookup: the pod's token for the page of stories to read, absent for the first.
+  after          String?
   signIn         Boolean   @default(false) @map("sign_in")
   /// pending, done or failed.
   status         String    @default("pending")

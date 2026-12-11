@@ -5,7 +5,7 @@ import type { PrismaClient } from "../store/prisma.ts";
 import type { ActionResult } from "../web/action.ts";
 import { text } from "../web/action.ts";
 import { jiraLookupFor } from "./jira-lookup-store.ts";
-import { jiraKeyFrom, readEpic, readIssue, storyFromJira } from "./jira-source.ts";
+import { jiraKeyFrom, readEpic, readEpicFirstPage, readIssue, storyFromJira } from "./jira-source.ts";
 import { nameableLink } from "./scenario-export.ts";
 import { generateScenariosBody, generationRequest, inputsOf } from "./scenario-generation.ts";
 import { listScenarioSecretNames } from "./scenario-run-store.ts";
@@ -83,6 +83,8 @@ export interface StoriesAdded {
   /** Stories that were new but would not fit in the epic or the project, which the team can import again after making room. */
   left: number;
   truncated: boolean;
+  /** Jira could not be read for the rest of the epic's stories, so importing again would add them. */
+  incomplete: boolean;
 }
 
 /** Reads an epic's stories from Jira as the viewer, refreshes those already in the epic and adds the new ones, as many as fit. */
@@ -92,7 +94,7 @@ async function importStories(db: PrismaClient, viewerOid: string, groupId: strin
     return { ok: false, error: epic.error };
   }
   const counts = await refreshScenarios(db, viewerOid, groupId, epic.value.stories.map(storyFromJira));
-  return { ok: true, ...counts, truncated: epic.value.truncated === true };
+  return { ok: true, ...counts, truncated: epic.value.truncated === true, incomplete: epic.value.incomplete === true };
 }
 
 /** The Jira key a typed link or key names: none when nothing was typed, or the error to show when it is not one. */
@@ -123,14 +125,17 @@ export async function addEpic(
   const typed = typeof input.title === "string" && input.title.trim() !== "" ? input.title : undefined;
   const body = parseLines(addScenarioGroupBody, { ...(typed === undefined ? {} : { title: typed }), ...(key === undefined ? {} : { jiraKey: key }) });
   const wantStories = key !== undefined && input.importStories === true;
-  const read = key !== undefined && (wantStories || body.title === undefined) ? await readEpic(jiraLookupFor(db, viewerOid), key) : null;
+  const read =
+    key !== undefined && (wantStories || body.title === undefined)
+      ? await (wantStories ? readEpic : readEpicFirstPage)(jiraLookupFor(db, viewerOid), key)
+      : null;
   if (read !== null && !read.ok) {
     return { ok: false, error: read.error };
   }
   const epic = read?.ok ? read.value : null;
   const stories = wantStories && epic !== null ? epic.stories.map(storyFromJira) : [];
   const { id, ...counts } = await addScenarioGroup(db, viewerOid, projectId, { ...body, title: (body.title ?? epic?.summary) as string }, stories);
-  return { ok: true, id, imported: wantStories ? { updated: 0, ...counts, truncated: epic?.truncated === true } : null };
+  return { ok: true, id, imported: wantStories ? { updated: 0, ...counts, truncated: epic?.truncated === true, incomplete: epic?.incomplete === true } : null };
 }
 
 /** Brings the stories of an epic that has a Jira key up to date with Jira, adding new ones; it can be run again. */

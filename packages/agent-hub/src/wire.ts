@@ -559,8 +559,12 @@ export type JiraStoryFound = {
   status: string | null;
 };
 
-/** An epic and its stories in Jira's order; `truncated` when it has more than one answer carries. */
-export type JiraEpicFound = { key: string; summary: string; stories: JiraStoryFound[]; truncated?: boolean };
+/**
+ * An epic and one page of its stories in Jira's order. `next` is the opaque token to ask for the rest with, given only
+ * to a frame that carries `after` and absent when nothing remains; `truncated` is set when stories remain and no `next`
+ * is given: the frame has no `after`, or no token can be given.
+ */
+export type JiraEpicFound = { key: string; summary: string; stories: JiraStoryFound[]; next?: string; truncated?: boolean };
 
 /** One issue a lookup read. */
 export type JiraIssueFound = JiraStoryFound & { type: string; parent_key: string | null };

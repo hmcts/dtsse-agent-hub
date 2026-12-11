@@ -24,7 +24,7 @@ export interface ScenarioFormActions {
 /** What importing an epic's stories came to, in a sentence for a status line. */
 export function importedText(counts: StoriesAdded): string {
   const added = plural(counts.added, "story", "stories");
-  const untouched = counts.skipped === 0 && counts.left === 0 && !counts.truncated;
+  const untouched = counts.skipped === 0 && counts.left === 0 && !counts.truncated && !counts.incomplete;
   let head = untouched ? "Nothing changed in Jira" : "No stories were updated or added";
   if (counts.updated > 0) {
     head = `Updated ${plural(counts.updated, "story", "stories")}${counts.added > 0 ? ` and added ${counts.added}` : ""} from Jira`;
@@ -33,13 +33,14 @@ export function importedText(counts: StoriesAdded): string {
   }
   const skipped = counts.skipped === 0 ? "" : `; ${counts.skipped} ${counts.skipped === 1 ? "was" : "were"} already in another epic`;
   const left = counts.left === 0 ? "" : ` ${plural(counts.left, "story", "stories")} did not fit in the epic or the project; make room, then import again.`;
-  const cut = counts.truncated ? " The epic has more stories than could be read at once; import again for the rest." : "";
-  return `${head}${skipped}.${left}${cut}`;
+  const cut = counts.truncated ? " The epic has more stories than can be imported at once." : "";
+  const unread = counts.incomplete ? " Jira could not be read for the rest of the epic's stories; import again to add them." : "";
+  return `${head}${skipped}.${left}${cut}${unread}`;
 }
 
 /** What importing into a newly created epic came to: it has nothing to update, so an empty import is said plainly. */
 function newEpicImportedText(counts: StoriesAdded): string {
-  if (counts.added === 0 && counts.updated === 0 && counts.left === 0 && !counts.truncated) {
+  if (counts.added === 0 && counts.updated === 0 && counts.left === 0 && !counts.truncated && !counts.incomplete) {
     return counts.skipped === 0
       ? "No stories were found in Jira."
       : `Its ${plural(counts.skipped, "story", "stories")} ${counts.skipped === 1 ? "is" : "are"} already in other epics.`;
