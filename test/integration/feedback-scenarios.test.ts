@@ -412,6 +412,39 @@ describe("importing without deleting", () => {
     ]);
   });
 
+  it("should replace the recipe of a story that has one, in place, and clear its last run only when the recipe differs", async () => {
+    const project = await setUp();
+    const epic = await addScenarioGroup(prisma, ALICE.oid, project.id, { title: "Epic", jiraKey: "HDPI-1" });
+    await addScenarios(prisma, ALICE.oid, epic.id, [
+      { title: "A", jiraKey: "HDPI-2", story: "a", recipe: RECIPE },
+      { title: "B", jiraKey: "HDPI-3", story: "b", recipe: RECIPE }
+    ]);
+    const before = (await listScenarioGroups(prisma, ALICE.oid, project.id))[0]?.scenarios ?? [];
+    const ran = { lastRunStatus: "failed", lastRunAt: new Date("2026-01-01T00:00:00Z"), lastRunError: "boom" };
+    await prisma.feedbackScenario.updateMany({ where: { groupId: epic.id }, data: ran });
+    const NEW_RECIPE = { steps: [{ label: "Open", browser: [{ goto: "/new" }] }], start: "/new" };
+
+    const push = scenarioImportBody.parse({
+      groups: [
+        {
+          title: "Epic",
+          jiraKey: "HDPI-1",
+          scenarios: [
+            { title: "A", jiraKey: "HDPI-2", recipe: NEW_RECIPE },
+            { title: "B", jiraKey: "HDPI-3", recipe: { start: RECIPE.start, steps: RECIPE.steps } }
+          ]
+        }
+      ]
+    });
+    await replaceScenarios(prisma, ALICE.oid, project.id, push, { prune: false });
+
+    const rows = await prisma.feedbackScenario.findMany({ where: { groupId: epic.id }, orderBy: { position: "asc" } });
+    expect(rows.map((r) => [r.id, r.recipe, r.lastRunStatus, r.lastRunAt, r.lastRunError])).toEqual([
+      [before[0]?.id, NEW_RECIPE, null, null, null],
+      [before[1]?.id, RECIPE, ran.lastRunStatus, ran.lastRunAt, ran.lastRunError]
+    ]);
+  });
+
   it("should add what is new after what is there, and keep a recipe an import without one leaves out, even when pruning", async () => {
     const project = await setUp();
     await replaceScenarios(prisma, ALICE.oid, project.id, importOf("A"));

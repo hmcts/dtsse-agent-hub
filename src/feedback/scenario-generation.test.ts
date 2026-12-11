@@ -12,8 +12,13 @@ import {
 
 const NOW = new Date("2026-11-30T10:00:00.000Z");
 
-function input(over: Partial<GenerateScenariosInput> = {}): GenerateScenariosInput {
-  return { jiraKeys: [], stories: "", linkLabel: null, sources: [], epic: null, ...over };
+type EpicInput = NonNullable<GenerateScenariosInput["epic"]>;
+
+function input(
+  over: Partial<Omit<GenerateScenariosInput, "epic">> & { epic?: (Omit<EpicInput, "rewrite"> & { rewrite?: boolean }) | null } = {}
+): GenerateScenariosInput {
+  const { epic, ...rest } = over;
+  return { jiraKeys: [], stories: "", linkLabel: null, sources: [], ...rest, epic: epic === undefined || epic === null ? null : { rewrite: false, ...epic } };
 }
 
 function request(over: Partial<Parameters<typeof generationRequest>[0]> = {}) {
@@ -255,6 +260,36 @@ describe("generationRequest", () => {
     expect(made).toEqual({ error: expect.stringContaining("remove unused secrets or links") });
   });
 
+  it("should tell the assistant to replace the existing set-ups and name every story, when the epic is rewritten", () => {
+    const body = bodyOf({
+      input: input({ epic: { title: "Claims", jiraKey: "HDPI-1", rewrite: true, stories: [{ title: "A story", jiraKey: "HDPI-2", linkLabel: null }] } })
+    });
+
+    expect(body).toContain('Write the set-ups for every story under the epic "Claims", Jira key HDPI-1');
+    expect(body).not.toContain("that have none yet");
+    expect(body).toContain("replace the existing recipe with it");
+    expect(body).toContain('same "title" and "jiraKey"');
+    expect(body).toContain("- HDPI-2");
+  });
+
+  it("should send the assistant to get every story, when a rewrite's list is not complete", () => {
+    const stories = Array.from({ length: 100 }, (_, i) => ({ title: `${i} ${"t".repeat(190)}`, jiraKey: null, linkLabel: null }));
+    const made = request({
+      secretNames: Array.from({ length: 300 }, (_, i) => `SECRET_${i}_${"x".repeat(60)}`),
+      input: input({ epic: { title: "Claims", jiraKey: null, rewrite: true, stories } })
+    });
+
+    const body = "body" in made ? made.body : "";
+    expect(body).toContain("do every story in that epic, whether or not it is listed here");
+    expect(body).not.toContain("has no `recipe`, whether");
+  });
+
+  it("should not mention replacing set-ups when the epic is not rewritten", () => {
+    const body = bodyOf({ input: input({ epic: { title: "Claims", jiraKey: null, stories: [{ title: "S", jiraKey: null, linkLabel: null }] } }) });
+
+    expect(body).not.toContain("replace the existing recipe");
+  });
+
   it("should refuse an epic with no stories", () => {
     expect(generateScenariosBody.safeParse({ epic: { title: "Claims", stories: [] } }).success).toBe(false);
   });
@@ -273,6 +308,6 @@ describe("generationRequest", () => {
   it("should take an epic without a key in the request body", () => {
     const parsed = generateScenariosBody.parse({ epic: { title: "Claims", stories: [{ title: "S" }] } });
 
-    expect(parsed.epic).toEqual({ title: "Claims", jiraKey: null, stories: [{ title: "S", jiraKey: null, linkLabel: null }] });
+    expect(parsed.epic).toEqual({ title: "Claims", jiraKey: null, rewrite: false, stories: [{ title: "S", jiraKey: null, linkLabel: null }] });
   });
 });

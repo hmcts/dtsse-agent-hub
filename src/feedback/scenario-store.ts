@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { canEditFeedbackScenarios } from "../access/rules.ts";
 import { HttpError } from "../agent-api/http.ts";
 import { isUuid } from "../agents/ids.ts";
@@ -168,7 +169,7 @@ async function checkProjectLimits(tx: Database, projectId: string): Promise<void
  * A scenario's `linkLabel` names one of the project's live links; without one it is written for the first. Refused
  * whole, with nothing changed, for a label no live link has or more than one does. Answers how many of each it holds.
  *
- * A scenario the import gives no recipe keeps the one it has. With `prune: false`, which the Assistant's pod uses so
+ * A scenario the import gives no recipe keeps the one it has; one given a different recipe has its last run cleared. With `prune: false`, which the Assistant's pod uses so
  * that a push of some of the stories cannot delete the rest, nothing is deleted and matched rows keep their place and
  * every field the import leaves out (story, background, acceptance criteria, recipe, link): only what the import
  * names is written, and what is new goes after what is there, within the project's limits. A new scenario needs its story.
@@ -218,12 +219,21 @@ export async function replaceScenarios(
 
     const existing = await tx.feedbackScenarioGroup.findMany({
       where: { projectId },
-      select: { id: true, title: true, jiraKey: true, position: true, scenarios: { select: { id: true, title: true, jiraKey: true, position: true } } },
+      select: {
+        id: true,
+        title: true,
+        jiraKey: true,
+        position: true,
+        scenarios: { select: { id: true, title: true, jiraKey: true, position: true, recipe: true } }
+      },
       orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }]
     });
     const groupKey = (group: { title: string; jiraKey: string | null }) => (group.jiraKey === null ? `title:${group.title}` : `jira:${group.jiraKey}`);
     const scenarioKey = (group: { title: string; jiraKey: string | null }, scenario: { title: string; jiraKey: string | null }) =>
       scenario.jiraKey === null ? `title:${groupKey(group)}\n${scenario.title}` : `jira:${scenario.jiraKey}`;
+    const storedRecipes = new Map(existing.flatMap((group) => group.scenarios.map((scenario) => [scenario.id, scenario.recipe] as const)));
+    const rerun = (id: string, recipe: Prisma.InputJsonValue | undefined) =>
+      recipe !== undefined && !isDeepStrictEqual(storedRecipes.get(id), recipe) ? { lastRunStatus: null, lastRunAt: null, lastRunError: null } : {};
     const groupsByKey = new Map<string, string>();
     const scenariosByKey = new Map<string, string>();
     for (const group of existing) {
@@ -284,7 +294,7 @@ export async function replaceScenarios(
           const data = { ...whole(), groupId, position };
           writes.push(() => tx.feedbackScenario.create({ data, select: { id: true } }));
         } else if (prune) {
-          const data = { ...whole(), groupId, position: index, updatedAt: new Date() };
+          const data = { ...whole(), groupId, position: index, updatedAt: new Date(), ...rerun(scenarioId, recipe) };
           writes.push(() => tx.feedbackScenario.update({ where: { id: scenarioId }, data, select: { id: true } }));
         } else {
           const data = {
@@ -295,7 +305,8 @@ export async function replaceScenarios(
             background: scenario.background,
             acceptanceCriteria: scenario.acceptanceCriteria === undefined ? undefined : json(scenario.acceptanceCriteria),
             recipe,
-            updatedAt: new Date()
+            updatedAt: new Date(),
+            ...rerun(scenarioId, recipe)
           };
           writes.push(() => tx.feedbackScenario.update({ where: { id: scenarioId }, data, select: { id: true } }));
         }

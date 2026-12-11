@@ -623,6 +623,54 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     expect(generation.recordGeneration).toHaveBeenCalledWith({}, "alice-oid", "p1", "conv-1", { jiraKeys: ["HDPI-9"], sources: [], linkLabel: null });
   });
 
+  it("should name every story and tell the assistant to replace the set-ups, when the epic is rewritten", async () => {
+    scenarioStore.listScenarioGroups.mockResolvedValue([
+      group([story({ id: "a", title: "Bare", jiraKey: "HDPI-2" }), story({ id: "c", title: "Done", jiraKey: "HDPI-3", recipe: { steps: [], start: "/" } })])
+    ]);
+
+    const result = await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: true });
+
+    expect(result).toEqual({ ok: true, id: "conv-1" });
+    const [[request]] = startConversation.mock.calls as [[{ body: string }]];
+    expect(request.body).toContain("- HDPI-2\n- HDPI-3");
+    expect(request.body).toContain("replace the existing recipe with it");
+  });
+
+  it("should name only the stories with no set-up, when rewrite is false", async () => {
+    scenarioStore.listScenarioGroups.mockResolvedValue([
+      group([story({ id: "a", title: "Bare", jiraKey: "HDPI-2" }), story({ id: "c", title: "Done", jiraKey: "HDPI-3", recipe: { steps: [], start: "/" } })])
+    ]);
+
+    await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: false });
+
+    const [[request]] = startConversation.mock.calls as [[{ body: string }]];
+    expect(request.body).not.toContain("HDPI-3");
+    expect(request.body).not.toContain("replace the existing recipe");
+  });
+
+  it("should refuse a rewrite that is not a boolean, and one with no epic", async () => {
+    scenarioStore.listScenarioGroups.mockResolvedValue([group([story({})])]);
+
+    await expect(actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: "yes" })).resolves.toEqual({
+      ok: false,
+      error: "rewrite: must be true or false"
+    });
+    await expect(actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "x", rewrite: true })).resolves.toEqual({
+      ok: false,
+      error: "rewrite: needs an epic"
+    });
+    expect(startConversation).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a rewrite of an epic with no stories", async () => {
+    scenarioStore.listScenarioGroups.mockResolvedValue([group([])]);
+
+    expect(await actions.generateFeedbackScenarios({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: true })).toEqual({
+      ok: false,
+      error: "that epic has no stories"
+    });
+  });
+
   it("should name every story of a large epic in one request that fits the message limit", async () => {
     const stories = Array.from({ length: 40 }, (_, n) => story({ id: `s${n}`, title: `Story ${n}`, jiraKey: `HDPI-${n + 100}`, story: "x".repeat(7000) }));
     scenarioStore.listScenarioGroups.mockResolvedValue([group(stories)]);
