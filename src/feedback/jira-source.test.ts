@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { JiraEpicResult, JiraIssueResult, LookupResponse } from "../assistant/lookups.ts";
+import { MAX_EPIC_PAGES } from "../assistant/lookups.ts";
 import { type JiraLookup, jiraKeyFrom, lookupFailure, readEpic, readIssue, storyFromJira } from "./jira-source.ts";
 
 describe("jiraKeyFrom", () => {
@@ -81,6 +82,66 @@ describe("readEpic and readIssue", () => {
 
     expect((await readIssue(none, "HDPI-2")).ok).toBe(false);
     expect((await readIssue(other, "HDPI-9")).ok).toBe(false);
+  });
+});
+
+describe("readEpic over several pages", () => {
+  const story = (n: number) => ({ key: `HDPI-${n}`, summary: `Story ${n}`, description: "", acceptance_criteria: [], status: null });
+  const page = (stories: number[], next?: string): LookupResponse => ({
+    status: "done",
+    results: [{ ...EPIC, stories: stories.map(story), ...(next === undefined ? {} : { next }) }]
+  });
+
+  it("should ask for each page from the token the one before gave, and join the stories into one epic", async () => {
+    const lookup = vi
+      .fn<JiraLookup>()
+      .mockResolvedValueOnce(page([1, 2], "2:a"))
+      .mockResolvedValueOnce(page([3], "0:b"))
+      .mockResolvedValueOnce(page([4]));
+
+    const read = await readEpic(lookup, "HDPI-1");
+
+    expect(read).toEqual({ ok: true, value: { ...EPIC, stories: [1, 2, 3, 4].map(story) } });
+    expect(lookup.mock.calls).toEqual([
+      ["jira_epic", "HDPI-1"],
+      ["jira_epic", "HDPI-1", "2:a"],
+      ["jira_epic", "HDPI-1", "0:b"]
+    ]);
+  });
+
+  it("should read one page and no more from a pod that gives no token, as an older pod does", async () => {
+    const lookup = vi.fn<JiraLookup>().mockResolvedValue({ status: "done", results: [{ ...EPIC, stories: [story(1)], truncated: true }] });
+
+    expect(await readEpic(lookup, "HDPI-1")).toEqual({ ok: true, value: { ...EPIC, stories: [story(1)], truncated: true } });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("should keep the stories read and say the epic is cut when a later page cannot be read", async () => {
+    const unsupported = vi
+      .fn<JiraLookup>()
+      .mockResolvedValueOnce(page([1], "1:a"))
+      .mockResolvedValueOnce({ status: "unsupported" });
+    const refused = vi
+      .fn<JiraLookup>()
+      .mockResolvedValueOnce(page([1], "1:a"))
+      .mockRejectedValueOnce(new Error("429"));
+
+    expect(await readEpic(unsupported, "HDPI-1")).toEqual({ ok: true, value: { ...EPIC, stories: [story(1)], truncated: true } });
+    expect(await readEpic(refused, "HDPI-1")).toEqual({ ok: true, value: { ...EPIC, stories: [story(1)], truncated: true } });
+  });
+
+  it("should fail when the first page cannot be read", async () => {
+    expect(await readEpic(vi.fn<JiraLookup>().mockResolvedValue({ status: "timeout" }), "HDPI-1")).toMatchObject({ ok: false });
+  });
+
+  it("should stop at a repeated token, and at the most pages, and say the epic is cut", async () => {
+    const same = vi.fn<JiraLookup>().mockResolvedValue(page([1], "1:a"));
+    const endless = vi.fn<JiraLookup>().mockImplementation(async (_kind, _key, after) => page([1], `${Number(after?.split(":")[0] ?? 0) + 1}:a`));
+
+    expect(await readEpic(same, "HDPI-1")).toMatchObject({ ok: true, value: { stories: [story(1), story(1)], truncated: true } });
+    expect(same).toHaveBeenCalledTimes(2);
+    expect(await readEpic(endless, "HDPI-1")).toMatchObject({ ok: true, value: { truncated: true } });
+    expect(endless).toHaveBeenCalledTimes(MAX_EPIC_PAGES);
   });
 });
 

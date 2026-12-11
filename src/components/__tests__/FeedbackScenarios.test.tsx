@@ -375,7 +375,7 @@ describe("ScenariosView epics and stories", () => {
       expect(a.addEpic).toHaveBeenCalledWith({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-7", importStories: true })
     );
     expect((await screen.findByRole("status")).textContent).toContain("Added 4 stories from Jira.");
-    expect(screen.getByRole("status").textContent).toContain("more stories than could be read at once");
+    expect(screen.getByRole("status").textContent).toContain("more stories than can be imported at once");
   });
 
   it("should not import when the box is cleared, and link a bad Jira value to its field", async () => {
@@ -478,9 +478,7 @@ describe("ScenariosView epics and stories", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
 
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "No stories were updated or added. The epic has more stories than could be read at once; import again for the rest."
-    );
+    expect((await screen.findByRole("status")).textContent).toBe("No stories were updated or added. The epic has more stories than can be imported at once.");
   });
 
   it("should say no stories were found when a new epic imports none, and when they are all in other epics", async () => {

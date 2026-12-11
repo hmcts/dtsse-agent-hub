@@ -1,4 +1,4 @@
-import type { JiraEpicResult, JiraIssueResult, JiraStoryAnswer, LookupKind, LookupResponse } from "../assistant/lookups.ts";
+import { type JiraEpicResult, type JiraIssueResult, type JiraStoryAnswer, type LookupKind, type LookupResponse, MAX_EPIC_PAGES } from "../assistant/lookups.ts";
 import { jiraKey } from "./jira-key.ts";
 import type { NewStory } from "./scenario-store.ts";
 
@@ -8,8 +8,8 @@ import type { NewStory } from "./scenario-store.ts";
  * lookup itself is passed in, so what asks the pod is one place (`jira-lookup-store.ts`).
  */
 
-/** Asks for one Jira issue, or an epic and its stories, by key, as the signed-in person. */
-export type JiraLookup = (kind: Extract<LookupKind, "jira_epic" | "jira_issue">, key: string) => Promise<LookupResponse>;
+/** Asks for one Jira issue, or an epic and a page of its stories (the one `after` is the pod's token for, else the first), by key, as the signed-in person. */
+export type JiraLookup = (kind: Extract<LookupKind, "jira_epic" | "jira_issue">, key: string, after?: string) => Promise<LookupResponse>;
 
 export type Read<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -58,8 +58,13 @@ export function lookupFailure(response: LookupResponse): string {
   }
 }
 
-async function read<T extends JiraEpicResult | JiraIssueResult>(lookup: JiraLookup, kind: "jira_epic" | "jira_issue", key: string): Promise<Read<T>> {
-  const response = await lookup(kind, key);
+async function read<T extends JiraEpicResult | JiraIssueResult>(
+  lookup: JiraLookup,
+  kind: "jira_epic" | "jira_issue",
+  key: string,
+  after?: string
+): Promise<Read<T>> {
+  const response = after === undefined ? await lookup(kind, key) : await lookup(kind, key, after);
   if (response.status !== "done") {
     return { ok: false, error: lookupFailure(response) };
   }
@@ -67,7 +72,38 @@ async function read<T extends JiraEpicResult | JiraIssueResult>(lookup: JiraLook
   return found === undefined || !("key" in found) || found.key !== key ? { ok: false, error: lookupFailure(response) } : { ok: true, value: found as T };
 }
 
-export const readEpic = (lookup: JiraLookup, key: string) => read<JiraEpicResult>(lookup, "jira_epic", key);
+/**
+ * An epic with all its stories, read a page at a time for as long as the pod gives a token to resume from. A pod that
+ * cannot page never gives one, and a pod that gives one it cannot be resumed from, or past `MAX_EPIC_PAGES`, leaves
+ * the epic `truncated` with the stories read so far.
+ */
+export async function readEpic(lookup: JiraLookup, key: string): Promise<Read<JiraEpicResult>> {
+  const first = await read<JiraEpicResult>(lookup, "jira_epic", key);
+  if (!first.ok) {
+    return first;
+  }
+  const { next: firstNext, ...epic } = first.value;
+  const stories = [...epic.stories];
+  let truncated = epic.truncated === true;
+  let next = firstNext;
+  const seen = new Set<string>();
+  for (let pages = 1; next !== undefined; pages++) {
+    if (pages >= MAX_EPIC_PAGES || seen.has(next)) {
+      truncated = true;
+      break;
+    }
+    seen.add(next);
+    const page = await read<JiraEpicResult>(lookup, "jira_epic", key, next).catch((): Read<JiraEpicResult> => ({ ok: false, error: "" }));
+    if (!page.ok) {
+      truncated = true;
+      break;
+    }
+    stories.push(...page.value.stories);
+    truncated ||= page.value.truncated === true;
+    next = page.value.next;
+  }
+  return { ok: true, value: { ...epic, stories, ...(truncated ? { truncated } : {}) } };
+}
 
 export const readIssue = (lookup: JiraLookup, key: string) => read<JiraIssueResult>(lookup, "jira_issue", key);
 

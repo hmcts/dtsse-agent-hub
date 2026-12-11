@@ -714,6 +714,41 @@ describe("the epic and story actions", () => {
     expect(jiraLookup).not.toHaveBeenCalled();
   });
 
+  it("should read every page of an epic before adding its stories once", async () => {
+    jiraLookup
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[1]] }] });
+
+    const result = await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true });
+
+    expect(result).toMatchObject({ imported: { truncated: false } });
+    expect(jiraLookup.mock.calls).toEqual([
+      ["jira_epic", "HDPI-1"],
+      ["jira_epic", "HDPI-1", "1:a"]
+    ]);
+    expect(scenarioStore.addScenarioGroup).toHaveBeenCalledTimes(1);
+    expect(scenarioStore.addScenarioGroup.mock.calls[0]?.[4]).toHaveLength(2);
+  });
+
+  it("should refresh the epic once with the stories of every page when importing again", async () => {
+    scenarioStore.scenarioGroupDetails.mockResolvedValue({ jiraKey: "HDPI-1" });
+    scenarioStore.refreshScenarios.mockResolvedValue({ added: 2, updated: 0, skipped: 0, left: 0 });
+    jiraLookup
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[0]], next: "1:a" }] })
+      .mockResolvedValueOnce({ status: "done", results: [{ ...EPIC, stories: [stories[1]] }] });
+
+    expect(await actions.importFeedbackEpicStories({ groupId: "g1" })).toEqual({ ok: true, added: 2, updated: 0, skipped: 0, left: 0, truncated: false });
+    expect(scenarioStore.refreshScenarios).toHaveBeenCalledTimes(1);
+    expect(scenarioStore.refreshScenarios.mock.calls[0]?.[3]).toHaveLength(2);
+  });
+
+  it("should say the stories were cut when a pod without paging stopped at the first page", async () => {
+    answer([{ ...EPIC, stories, truncated: true }]);
+
+    expect(await actions.addFeedbackEpic({ projectId: "p1", title: "", jira: "HDPI-1", importStories: true })).toMatchObject({ imported: { truncated: true } });
+    expect(jiraLookup).toHaveBeenCalledTimes(1);
+  });
+
   it("should say the stories were cut when Jira has more than one read can carry", async () => {
     answer([{ ...EPIC, stories, truncated: true }]);
 

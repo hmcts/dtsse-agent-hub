@@ -33,7 +33,7 @@ export function importedText(counts: StoriesAdded): string {
   }
   const skipped = counts.skipped === 0 ? "" : `; ${counts.skipped} ${counts.skipped === 1 ? "was" : "were"} already in another epic`;
   const left = counts.left === 0 ? "" : ` ${plural(counts.left, "story", "stories")} did not fit in the epic or the project; make room, then import again.`;
-  const cut = counts.truncated ? " The epic has more stories than could be read at once; import again for the rest." : "";
+  const cut = counts.truncated ? " The epic has more stories than can be imported at once." : "";
   return `${head}${skipped}.${left}${cut}`;
 }
 

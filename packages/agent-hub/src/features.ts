@@ -25,6 +25,7 @@ export type ClientFeature =
   | "github-lookups"
   | "item-templates"
   | "items"
+  | "jira-epic-paging"
   | "jira-lookups"
   | "lookups"
   | "memory-anon"
@@ -104,6 +105,10 @@ export type ClientFeature =
  * reading the issue (and an epic's stories) with `twg` as the owner. A client that claims only `lookups` drops a frame of
  * a kind it does not know, so the hub answers those two kinds `unsupported` for a pod that has not claimed this.
  *
+ * `jira-epic-paging` is claimed because a `jira_epic` `lookup` frame may carry `after`, a resume token, and the supervisor
+ * then answers the page of stories that follows it, with `next` when more remain. The hub asks for a further page only
+ * of a pod that claims this, so an older client keeps answering the first page alone.
+ *
  * `memory-anon` is claimed because the assistant supervisor reads its own container's memory cgroup and reports it,
  * including `anon_bytes` from `memory.stat`, which the hub's memory route requires and computes its low-memory
  * warning from. This is the name the current hub gates the Assistant section's size on, so that it can tell a pod that cannot
@@ -139,6 +144,7 @@ export const CLIENT_FEATURES: readonly ClientFeature[] = [
   "github-lookups",
   "item-templates",
   "items",
+  "jira-epic-paging",
   "jira-lookups",
   "lookups",
   "memory-anon",

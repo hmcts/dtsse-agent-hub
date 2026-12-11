@@ -99,7 +99,7 @@ const REJECTED_SIGN_IN = {
 const SIGNED_OUT = { code: 77, stdout: JSON.stringify({ ok: false, error: { code: "AUTH_REQUIRED", message: "authentication required." } }), stderr: "" };
 
 function frame(overrides: Partial<LookupFrame> = {}): LookupFrame {
-  return { lookup_id: LOOKUP, kind: "confluence_page", query: "case flags", space: null, owner: null, sign_in: false, ...overrides };
+  return { lookup_id: LOOKUP, kind: "confluence_page", query: "case flags", space: null, owner: null, after: null, sign_in: false, ...overrides };
 }
 
 /** The answers one runner gives to two lookups of `kind`, the second sent once the first is answered. */
@@ -734,9 +734,45 @@ describe("runLookup for a Jira epic or issue", () => {
     expect(unknown).toEqual({ error: "failed", detail: "Jira could not be read just now." });
   });
 
+  it("should read a further page of an epic from the token, and pass only its cursor to twg", async () => {
+    const d = deps({
+      "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" },
+      "jira workitem query": { code: 0, stdout: STORIES_OUTPUT, stderr: "" }
+    });
+
+    const answer = await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1", after: "0:Q3Vyc29y" }));
+
+    expect(answer).toMatchObject({ results: [{ stories: [{ key: "HDPI-2" }] }] });
+    expect(d.run).toHaveBeenCalledWith("twg", expect.arrayContaining(["--after=Q3Vyc29y"]), { env: {}, timeoutMs: 22000 });
+  });
+
+  it("should answer failed when the token skips more than the page holds nothing of, and not ask for a page of another kind", async () => {
+    const d = deps({ "jira workitem get": { code: 0, stdout: ISSUE_OUTPUT("Epic"), stderr: "" } });
+
+    expect(await runLookup(d, frame({ kind: "jira_epic", query: "HDPI-1", after: "0:" }))).toEqual({
+      error: "failed",
+      detail: "Jira could not be read just now."
+    });
+    expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_issue", query: "HDPI-1", after: "1:abc" })?.after).toBeNull();
+  });
+
+  it("should keep a resume token only when it is one, and drop the frame otherwise", () => {
+    const epic = { lookup_id: LOOKUP, kind: "jira_epic", query: "HDPI-1" };
+
+    expect(parseLookupFrame({ ...epic, after: "12:Q3Vyc29y" })?.after).toBe("12:Q3Vyc29y");
+    expect(parseLookupFrame({ ...epic, after: "0:" })?.after).toBe("0:");
+    expect(parseLookupFrame({ ...epic, after: null })?.after).toBeNull();
+    expect(parseLookupFrame(epic)?.after).toBeNull();
+    expect(parseLookupFrame({ ...epic, after: "Q3Vyc29y" })).toBeNull();
+    expect(parseLookupFrame({ ...epic, after: "1:a b" })).toBeNull();
+    expect(parseLookupFrame({ ...epic, after: "1:a;b" })).toBeNull();
+    expect(parseLookupFrame({ ...epic, after: `1:${"A".repeat(2000)}` })).toBeNull();
+    expect(parseLookupFrame({ ...epic, after: 3 })).toBeNull();
+  });
+
   it("should keep a lookup of these kinds only for a key, and never ask for a sign-in", () => {
     expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_epic", query: "HDPI-1", sign_in: true })).toEqual(
-      frame({ kind: "jira_epic", query: "HDPI-1", space: null, owner: null, sign_in: false })
+      frame({ kind: "jira_epic", query: "HDPI-1", space: null, owner: null, after: null, sign_in: false })
     );
     expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_issue", query: "hdpi 1" })).toBeNull();
     expect(parseLookupFrame({ lookup_id: LOOKUP, kind: "jira_issue", query: "HDPI-1; rm -rf" })).toBeNull();

@@ -46,8 +46,17 @@ describe("jiraLookupFor", () => {
 
     expect(await jiraLookupFor(db, "alice")("jira_issue", "HDPI-2")).toEqual({ status: "done", results: [] });
     expect(order).toEqual(["ready", "ask"]);
-    expect(askLookup).toHaveBeenCalledWith(db, { viewerOid: "alice", kind: "jira_issue", query: "HDPI-2", space: null, signIn: false });
+    expect(askLookup).toHaveBeenCalledWith(db, { viewerOid: "alice", kind: "jira_issue", query: "HDPI-2", space: null, after: null, signIn: false });
     expect(waitForLookup).toHaveBeenCalledWith(db, hub, "lk1", { timeoutMs: JIRA_DETAIL_WAIT_MS });
+  });
+
+  it("should ask for the page of an epic's stories that the token names", async () => {
+    askLookup.mockResolvedValue({ lookupId: "lk2", virtualAgentId: "va1" });
+    waitForLookup.mockResolvedValue({ status: "done", results: [] });
+
+    await jiraLookupFor(db, "alice")("jira_epic", "HDPI-1", "3:Q3Vyc29y");
+
+    expect(askLookup).toHaveBeenCalledWith(db, { viewerOid: "alice", kind: "jira_epic", query: "HDPI-1", space: null, after: "3:Q3Vyc29y", signIn: false });
   });
 
   it("should answer at once when the lookup is answered as it is asked", async () => {

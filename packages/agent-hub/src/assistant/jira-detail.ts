@@ -5,6 +5,10 @@ import type { JiraEpicFound, JiraIssueFound, JiraStoryFound } from "../wire.ts";
 
 export const JIRA_KEY_RE = /^[A-Z][A-Z0-9]+-\d+$/;
 export const MAX_EPIC_STORIES = 200;
+export const MAX_RESUME_TOKEN = 2000;
+// A page's resume token: how many of the stories of the page that starts at the cursor were already taken, then that
+// cursor, which twg gives as base64 and is empty for the first page.
+const RESUME_TOKEN_RE = /^(\d{1,4}):([A-Za-z0-9+/=_-]*)$/;
 const MAX_SUMMARY = 200;
 const MAX_STATUS = 100;
 const MAX_DESCRIPTION = 4000;
@@ -36,14 +40,22 @@ export function issueArgs(key: string): string[] {
   return ["jira", "workitem", "get", key, `--fields=${FIELDS}`, ...JSON_OUTPUT];
 }
 
-/** The `twg` arguments that read an epic's stories in Jira's rank order; one more than the most kept, to tell there are more. */
-export function storiesArgs(epicKey: string): string[] {
+/** What a resume token says: the cursor of the page to read and how many of its stories to pass over; null for one that is not a token. */
+export function parseResumeToken(token: string): { cursor: string; skip: number } | null {
+  const match = token.length > MAX_RESUME_TOKEN ? null : RESUME_TOKEN_RE.exec(token);
+  return match === null ? null : { skip: Number(match[1]), cursor: match[2] as string };
+}
+
+/** The `twg` arguments that read a page of an epic's stories in Jira's rank order, from the page `after` names (a resume token) or the first. */
+export function storiesArgs(epicKey: string, after: string | null = null): string[] {
+  const cursor = after === null ? "" : (parseResumeToken(after)?.cursor ?? "");
   return [
     "jira",
     "workitem",
     "query",
     `--jql=parent = ${epicKey} AND issuetype = Story ORDER BY Rank ASC`,
-    `--limit=${MAX_EPIC_STORIES + 1}`,
+    `--first=${MAX_EPIC_STORIES}`,
+    ...(cursor === "" ? [] : [`--after=${cursor}`]),
     "--fields=summary,description,status",
     ...JSON_OUTPUT
   ];
@@ -273,34 +285,44 @@ export function parseIssue(stdout: string): JiraIssueFound | null {
 }
 
 /**
- * An epic and its stories from the two answers. Stories are kept in the order Jira gave, until \`MAX_EPIC_STORIES\` or
- * the answer's size is reached, which is then said by \`truncated\`.
+ * An epic and one page of its stories from the two answers. Stories are kept in the order Jira gave, from the one `after`
+ * (the token a previous page ended with) names, until `MAX_EPIC_STORIES` or the answer's size is reached. `next` is the
+ * token to read the rest from, exactly after the last story kept, and is left out when nothing remains.
  */
-export function parseEpic(epic: JiraIssueFound, storiesStdout: string): JiraEpicFound | null {
+export function parseEpic(epic: JiraIssueFound, storiesStdout: string, after: string | null = null): JiraEpicFound | null {
   let issues: unknown;
+  let pageInfo: Record<string, unknown> | null;
   try {
     const parsed = asRecord(JSON.parse(storiesStdout));
     issues = parsed?.ok === false ? undefined : asRecord(parsed?.data)?.issues;
+    pageInfo = asRecord(parsed?.pageInfo);
   } catch {
     return null;
   }
-  if (!Array.isArray(issues)) {
+  const resume = after === null ? { cursor: "", skip: 0 } : parseResumeToken(after);
+  if (!Array.isArray(issues) || resume === null) {
     return null;
   }
   const stories: JiraStoryFound[] = [];
   let bytes = 0;
-  let truncated = issues.length > MAX_EPIC_STORIES;
-  for (const raw of issues.slice(0, MAX_EPIC_STORIES)) {
+  let taken = resume.skip;
+  for (const raw of issues.slice(resume.skip, resume.skip + MAX_EPIC_STORIES)) {
     const found = story(raw);
-    if (found === null) {
-      continue;
+    if (found !== null) {
+      bytes += Buffer.byteLength(JSON.stringify(found));
+      if (bytes > MAX_ANSWER_BYTES && stories.length > 0) {
+        break;
+      }
+      stories.push(found);
     }
-    bytes += Buffer.byteLength(JSON.stringify(found));
-    if (bytes > MAX_ANSWER_BYTES) {
-      truncated = true;
-      break;
-    }
-    stories.push(found);
+    taken++;
   }
-  return truncated ? { key: epic.key, summary: epic.summary, stories, truncated } : { key: epic.key, summary: epic.summary, stories };
+  const nextCursor = pageInfo?.hasNextPage === true && typeof pageInfo.nextCursor === "string" ? pageInfo.nextCursor : null;
+  let next: string | null = null;
+  if (taken < issues.length) {
+    next = `${taken}:${resume.cursor}`;
+  } else if (nextCursor !== null && RESUME_TOKEN_RE.test(`0:${nextCursor}`)) {
+    next = `0:${nextCursor}`;
+  }
+  return { key: epic.key, summary: epic.summary, stories, ...(next === null || next.length > MAX_RESUME_TOKEN ? {} : { next }) };
 }

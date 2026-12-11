@@ -212,6 +212,16 @@ describe("the Jira epic and issue lookups", () => {
     expect(checkResults("jira_issue", [{ ...ISSUE, key: "hdpi-2" }])).toBeUndefined();
   });
 
+  it("should accept a resume token for the next page, and refuse an empty or an over-long one", () => {
+    expect(checkResults("jira_epic", [{ ...EPIC, next: "3:Q3Vyc29y" }])).toEqual([{ ...EPIC, next: "3:Q3Vyc29y" }]);
+    expect(checkResults("jira_epic", [{ ...EPIC, next: "" }])).toBeUndefined();
+    expect(checkResults("jira_epic", [{ ...EPIC, next: "x".repeat(2001) }])).toBeUndefined();
+    expect(checkResults("jira_epic", [{ ...EPIC, next: 3 }])).toBeUndefined();
+    expect(lookupResults("jira_epic", [{ ...EPIC, next: "3:Q3Vyc29y" }])).toEqual([
+      { ...EPIC, next: "3:Q3Vyc29y", url: "https://hmcts.atlassian.net/browse/HDPI-1" }
+    ]);
+  });
+
   it("should refuse an epic with more stories than are kept, or a description past the limit", () => {
     expect(checkResults("jira_epic", [{ ...EPIC, stories: Array.from({ length: 201 }, () => STORY) }])).toBeUndefined();
     expect(checkResults("jira_epic", [{ ...EPIC, stories: [{ ...STORY, description: "x".repeat(4001) }] }])).toBeUndefined();
