@@ -28,6 +28,7 @@ function hubSigning(overrides: Partial<HubClient> = {}): HubClient & { asked: st
       return Object.fromEntries(paths.map((name) => [name, `https://blob.test/${name}`]));
     },
     baselineFiles: async () => ({ files: [], next: null }),
+    seeds: async () => undefined,
     ...overrides
   };
 }

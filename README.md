@@ -328,9 +328,9 @@ assistant that never starts, but the feedback pages do not. A second reviewer is
 
 ### The visual regression tool locally
 
-The visual regression tool is part of the Assistant: its verifications, set-ups and runs are rows in Postgres. A run
+The visual regression tool is part of the Assistant: its verifications, runs and seeds are rows in Postgres. A run
 stays queued until an orchestrator with `VISUAL_REGRESSION_RUNNER_IMAGE` claims it, and its report needs the storage
-and viewer host above. The sidebar's plus offers it, and it is at `/assistant/visual-regression`. See
+and viewer host above. A run also needs `az login` locally with Get on the three Key Vaults the runs' secrets are in (see the doc). The sidebar's plus offers it, and it is at `/assistant/visual-regression`. See
 [`docs/visual-regression.md`](docs/visual-regression.md).
 
 ### The deployed secrets are opt-in

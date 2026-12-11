@@ -1,21 +1,36 @@
-import { browserActionSchema, recipeStepSchema } from "@hmcts-cft/scenario-runner/src/protocol.ts";
 import { z } from "zod";
 
 /**
- * The run spec the hub sends (`src/visual-regression/run-spec.ts`), restated without the hub's limits and checks,
- * which it has already applied: the runner is its own image and must not reach into the Next app. A spec the hub
- * builds is one this parses.
+ * The run spec the hub sends (`GET /api/visual-regression-runs/{runId}/spec`), version 2: which flow to run, where
+ * pip staging and CaTH AAT and their APIs are, what to cover, the secrets both flows need, and the seed tokens other
+ * runs left or still hold. Restated here, not imported, because the runner is its own image and must not reach into
+ * the Next app. A spec the hub builds is one this parses, and a field it does not know is refused.
  */
 
-export const SIDES = ["reference", "target"] as const;
+export const SECRET_NAMES = [
+  "idam_user",
+  "idam_password",
+  "cath_tenant",
+  "cath_api_client_id",
+  "cath_api_client_secret",
+  "cath_storage_connection_string",
+  "pip_tenant",
+  "pip_data_management_client_id",
+  "pip_data_management_client_secret",
+  "pip_data_management_scope",
+  "pip_account_management_client_id",
+  "pip_account_management_client_secret",
+  "pip_account_management_scope",
+  "pip_storage_connection_string"
+] as const;
 
-export type Side = (typeof SIDES)[number];
+export type SecretName = (typeof SECRET_NAMES)[number];
 
-const steps = z.array(recipeStepSchema);
-const sided = <T extends z.ZodType>(schema: T) => z.strictObject({ reference: schema, target: schema });
-const tags = z.array(z.string());
+export const SEED_SERVICES = ["pip", "cath"] as const;
 
-const journeyAction = z.union([browserActionSchema, z.strictObject({ checkpoint: z.string().min(1), note: z.string().optional() })]);
+export type SeedService = (typeof SEED_SERVICES)[number];
+
+const seedToken = z.strictObject({ service: z.enum(SEED_SERVICES), token: z.string().min(1).max(40) });
 
 export const runSpecSchema = z.strictObject({
   run_id: z.string().min(1),
@@ -23,52 +38,19 @@ export const runSpecSchema = z.strictObject({
   kind: z.enum(["baseline", "check"]),
   reference_url: z.url(),
   target_url: z.url(),
-  scope: z.string(),
-  scope_value: z.string().nullable(),
-  setup_version: z.number().int(),
-  vars: z.record(z.string(), z.string()),
-  sign_in_origins: z.array(z.string()).default([]),
-  sign_ins: z.array(z.strictObject({ name: z.string().min(1), description: z.string().optional(), ...sided(z.array(browserActionSchema)).shape })),
-  set_up: sided(steps),
-  clean_up: sided(steps),
-  pages: z.array(
-    z.strictObject({
-      id: z.string().min(1),
-      description: z.string().optional(),
-      reference: z.string(),
-      target: z.string(),
-      view_as: z.string().optional(),
-      locales: z.array(z.string()).optional(),
-      viewports: z.array(z.enum(["desktop", "mobile"])).optional(),
-      tickets: tags.optional(),
-      list_type: z.string().optional()
-    })
-  ),
-  journeys: z.array(
-    z.strictObject({
-      id: z.string().min(1),
-      description: z.string(),
-      view_as: z.string().optional(),
-      tickets: tags.optional(),
-      ...sided(z.array(journeyAction)).shape
-    })
-  ),
-  files: z.array(
-    z.strictObject({
-      id: z.string().min(1),
-      kind: z.enum(["pdf", "excel"]),
-      description: z.string().optional(),
-      page: z.string().optional(),
-      reference: z.string(),
-      target: z.string()
-    })
-  ),
-  secrets: z.record(z.string(), z.string()),
+  endpoints: z.strictObject({ cath_api: z.url(), pip_data_management: z.url(), pip_account_management: z.url() }),
+  sign_in_origins: z.array(z.url()),
+  scope: z.enum(["all", "list-type", "route"]),
+  scope_value: z.string().min(1).nullable(),
+  secrets: z.strictObject(Object.fromEntries(SECRET_NAMES.map((name) => [name, z.string()])) as Record<SecretName, z.ZodString>),
+  seeds: z.strictObject({ leftover: z.array(seedToken), active: z.array(seedToken) }),
   baseline: z.strictObject({ run_id: z.string(), report_path: z.string() }).nullable(),
   limit_seconds: z.number().int().positive()
 });
 
 export type RunSpec = z.output<typeof runSpecSchema>;
+
+export type SeedToken = z.output<typeof seedToken>;
 
 /** `url` without the slashes it ends in, as paths are joined onto a service's or the hub's address. */
 export function withoutTrailingSlashes(url: string): string {
@@ -78,18 +60,13 @@ export function withoutTrailingSlashes(url: string): string {
   }
   return url.slice(0, end);
 }
-export type SpecPage = RunSpec["pages"][number];
-export type SpecJourney = RunSpec["journeys"][number];
-export type SpecFile = RunSpec["files"][number];
-export type SpecSignIn = RunSpec["sign_ins"][number];
-export type JourneyAction = z.output<typeof journeyAction>;
 
-/** The service a side runs on. */
-export function sideUrl(spec: RunSpec, side: Side): string {
-  return side === "reference" ? spec.reference_url : spec.target_url;
+/** The service a run captures: a baseline records pip, the reference, and a check CaTH, the target. */
+export function capturedUrl(spec: RunSpec): string {
+  return withoutTrailingSlashes(spec.kind === "baseline" ? spec.reference_url : spec.target_url);
 }
 
-/** The side a run captures: a baseline records the reference, a check the target it compares with that baseline. */
-export function capturedSide(spec: RunSpec): Side {
-  return spec.kind === "baseline" ? "reference" : "target";
+/** How the run's scope reads in its log and report. */
+export function scopeLabel(spec: RunSpec): string {
+  return spec.scope_value ? `${spec.scope} ${spec.scope_value}` : spec.scope;
 }

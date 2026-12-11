@@ -80,7 +80,7 @@ function baseline(overrides: Partial<ReportInput> = {}): ReportInput {
       { id: "civil-pdf", kind: "pdf", description: "Civil list PDF", page: "civil" },
       { id: "all-excel", kind: "excel" }
     ],
-    about: { generatedAt: "2026-12-03T10:00:00Z", setupVersion: 2, scope: "Everything", baselineRecordedAt: null },
+    about: { generatedAt: "2026-12-03T10:00:00Z", scope: "Everything", baselineRecordedAt: null },
     ...overrides
   };
 }
@@ -178,7 +178,7 @@ async function check(overrides: Partial<ReportInput> = {}): Promise<ReportInput>
     kind: "check",
     target: { url: TARGET, dir: path.join(work, "target") },
     compare: { pages: PAGE_COMPARE, journeys: JOURNEY_COMPARE, files: FILE_COMPARE, filesDir: path.join(work, "compare", "files") },
-    about: { generatedAt: "2026-12-03T10:00:00Z", setupVersion: 2, scope: "Everything", baselineRecordedAt: "2026-12-01T09:00:00Z" },
+    about: { generatedAt: "2026-12-03T10:00:00Z", scope: "Everything", baselineRecordedAt: "2026-12-01T09:00:00Z" },
     ...overrides
   });
 }
@@ -271,7 +271,7 @@ describe("writeReport for a baseline", () => {
     expect(existsSync(path.join(work, "report", "stale.html"))).toBe(false);
   });
 
-  it("should leave out what the set-up has none of", async () => {
+  it("should leave out what the run captured none of", async () => {
     // Act
     const written = await writeReport(baseline({ pages: [], journeys: [], files: [] }));
 

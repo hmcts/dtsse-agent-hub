@@ -1,8 +1,8 @@
-import type { HubClient, RunProgressReport, SignedFile } from "./hub.ts";
+import type { HubClient, RunProgressReport, SeedsReport, SignedFile } from "./hub.ts";
 import type { RunSpec } from "./spec.ts";
 
 /**
- * The hub and its Blob Storage as a run sees them, in memory: the spec it serves, the progress it was told, and the
+ * The hub and its Blob Storage as a run sees them, in memory: the spec it serves, the progress and seed tokens it was told, and the
  * files it signed for, which `fetch` puts and gets. A check's baseline is the files a baseline run uploaded under
  * `capture/`.
  */
@@ -10,6 +10,10 @@ export interface FakeHub {
   hub: HubClient;
   fetch: typeof fetch;
   progress: RunProgressReport[];
+  /** What the run told the hub of its seed tokens, in order. */
+  seeds: SeedsReport[];
+  /** Set to have the hub refuse to record seed tokens. */
+  refuseSeeds: () => void;
   /** Files uploaded, by their path in the run's folder. */
   stored: Map<string, Uint8Array<ArrayBuffer>>;
   /** Set to have the next progress answer say the run has been cancelled. */
@@ -27,7 +31,9 @@ function urlOf(input: Parameters<typeof fetch>[0]): string {
 export function fakeHub(spec: RunSpec, baseline: ReadonlyMap<string, Uint8Array<ArrayBuffer>> = new Map()): FakeHub {
   const progress: RunProgressReport[] = [];
   const stored = new Map<string, Uint8Array<ArrayBuffer>>();
+  const seeds: SeedsReport[] = [];
   let cancelled = false;
+  let refusing = false;
   const UPLOAD = "https://blob.test/upload/";
   const DOWNLOAD = "https://blob.test/baseline/";
 
@@ -53,12 +59,22 @@ export function fakeHub(spec: RunSpec, baseline: ReadonlyMap<string, Uint8Array<
     baselineFiles: async () => ({
       files: names.map((name): SignedFile => ({ path: name, url: DOWNLOAD + encodeURIComponent(`capture/${name}`) })),
       next: null
-    })
+    }),
+    seeds: async (body) => {
+      if (refusing && body.recorded) {
+        throw new Error("the hub answered 503");
+      }
+      seeds.push(body);
+    }
   };
   return {
     hub,
     fetch: send,
     progress,
+    seeds,
+    refuseSeeds: () => {
+      refusing = true;
+    },
     stored,
     cancel: () => {
       cancelled = true;

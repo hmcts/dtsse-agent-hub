@@ -1,6 +1,7 @@
 import type { PrismaClient } from "../store/prisma.ts";
 import { runPrefix, visualRegressionBlobs } from "./blob.ts";
-import { ARCHIVED_VERIFICATION_DAYS } from "./limits.ts";
+import { ARCHIVED_VERIFICATION_DAYS, SEED_LEFTOVER_WARN_MS } from "./limits.ts";
+import { type StaleSeed, staleSeeds } from "./seed-store.ts";
 
 /** Archiving is counted in days, so a sweep every 10 minutes is far more often than anything becomes due. */
 const VISUAL_REGRESSION_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -31,6 +32,8 @@ export interface VisualRegressionSweepOptions {
   batch?: number;
   archivedDays?: number;
   now?: Date;
+  /** How long a seed may go unremoved before the sweep says so. */
+  seedWarnMs?: number;
   deleteRunFiles?: RunFilesDeleter;
 }
 
@@ -55,17 +58,19 @@ async function deleteFilesOf(runs: readonly { id: string; verificationId: string
   return deleted;
 }
 
-/** What one sweep removes: verifications archived long enough, with their runs, and runs whose report has expired. */
+/** What one sweep removes, verifications archived long enough with their runs and runs whose report has expired, and the seeds it warns of. */
 interface Due {
   verifications: string[];
   archivedRuns: { id: string; verificationId: string }[];
   expiredRuns: { id: string; verificationId: string }[];
+  staleSeeds: StaleSeed[];
 }
 
 /**
- * Deletes a batch of the verifications archived longer ago than `archivedDays`, their team, pins, set-ups and runs with
+ * Deletes a batch of the verifications archived longer ago than `archivedDays`, their team, pins and runs with
  * them, and then a batch of runs whose report has expired. A current baseline has no expiry and is kept until another
  * replaces it. Nothing is announced: an archived verification is in nobody's list already, and nor is an expired run.
+ * It also warns of seeds no run has removed for more than a day.
  *
  * What is due is chosen under the transaction-scoped `pg_try_advisory_xact_lock` the other sweeps use, in a transaction
  * that does nothing else; `undefined` means another pod held the lock. The files go after it, outside any transaction,
@@ -75,7 +80,13 @@ interface Due {
  * sweep on another pod that chose the same rows does no harm.
  */
 export async function sweepVisualRegression(prisma: PrismaClient, options: VisualRegressionSweepOptions = {}): Promise<number | undefined> {
-  const { batch = VISUAL_REGRESSION_SWEEP_BATCH, archivedDays = ARCHIVED_VERIFICATION_DAYS, now = new Date(), deleteRunFiles = storedRunFiles() } = options;
+  const {
+    batch = VISUAL_REGRESSION_SWEEP_BATCH,
+    archivedDays = ARCHIVED_VERIFICATION_DAYS,
+    now = new Date(),
+    seedWarnMs = SEED_LEFTOVER_WARN_MS,
+    deleteRunFiles = storedRunFiles()
+  } = options;
   const due = await prisma.$transaction(async (tx): Promise<Due | undefined> => {
     const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(${VISUAL_REGRESSION_SWEEP_LOCK_KEY}) AS locked`;
     if (lock?.locked !== true) {
@@ -98,11 +109,12 @@ export async function sweepVisualRegression(prisma: PrismaClient, options: Visua
       orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
       take: batch
     });
-    return { verifications, archivedRuns, expiredRuns };
+    return { verifications, archivedRuns, expiredRuns, staleSeeds: await staleSeeds(tx, now, seedWarnMs) };
   });
   if (due === undefined) {
     return undefined;
   }
+  warnOfStaleSeeds(due.staleSeeds, seedWarnMs);
   const archivedGone = await deleteFilesOf(due.archivedRuns, deleteRunFiles);
   const kept = new Set(due.archivedRuns.filter((run) => !archivedGone.has(run.id)).map((run) => run.verificationId));
   const deleted = await prisma.visualRegressionVerification.deleteMany({
@@ -152,4 +164,18 @@ export function startVisualRegressionSweep(prisma: PrismaClient, intervalMs: num
       await tick;
     }
   };
+}
+
+/**
+ * Says which seeds no run has removed for longer than `olderThanMs`. The sweep removes nothing from pip or CaTH itself:
+ * the next run is given them as leftovers, so a seed still here means no run has been started since, or every run
+ * since has failed to remove it, and the team should look.
+ */
+function warnOfStaleSeeds(seeds: readonly StaleSeed[], olderThanMs: number): void {
+  if (seeds.length === 0) {
+    return;
+  }
+  const hours = Math.round(olderThanMs / (60 * 60 * 1000));
+  const listed = seeds.map((seed) => `${seed.service} ${seed.token} (run ${seed.runId ?? "deleted"}, recorded ${seed.recordedAt.toISOString()})`);
+  console.warn(`visual regression sweep: ${seeds.length} seeded run tokens have gone unremoved for more than ${hours} hours: ${listed.join(", ")}`);
 }

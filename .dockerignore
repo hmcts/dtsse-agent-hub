@@ -16,6 +16,7 @@
 !packages/ui-baseline/src/
 !packages/visual-regression-runner/package.json
 !packages/visual-regression-runner/src/
+!packages/visual-regression-runner/data/
 !tsconfig.json
 !tsconfig.cli.json
 !next.config.mjs

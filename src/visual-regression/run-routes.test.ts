@@ -8,13 +8,12 @@ const mocks = vi.hoisted(() => ({
   reportRunProgress: vi.fn(),
   endRun: vi.fn(),
   runBaseline: vi.fn(),
-  requiredSessionSecret: vi.fn(),
+  reportRunSeeds: vi.fn(),
   blobs: { uploadUrl: vi.fn(), readUrl: vi.fn(), listNames: vi.fn() }
 }));
 
 vi.mock("@/virtual-agents/settings", () => ({ virtualAgentsEnabled: mocks.virtualAgentsEnabled }));
 vi.mock("@/store/prisma", () => ({ prisma: {} }));
-vi.mock("@/feedback/scenario-run-store", () => ({ requiredSessionSecret: mocks.requiredSessionSecret }));
 vi.mock("@/visual-regression/run-store", () => ({
   runnerRun: mocks.runnerRun,
   runSpec: mocks.runSpec,
@@ -22,6 +21,7 @@ vi.mock("@/visual-regression/run-store", () => ({
   endRun: mocks.endRun,
   runBaseline: mocks.runBaseline
 }));
+vi.mock("@/visual-regression/seed-store", () => ({ reportRunSeeds: mocks.reportRunSeeds }));
 vi.mock("@/visual-regression/blob", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./blob.ts")>()),
   requiredVisualRegressionBlobs: () => mocks.blobs
@@ -32,6 +32,7 @@ const progress = await import("../app/api/visual-regression-runs/[runId]/progres
 const end = await import("../app/api/visual-regression-runs/[runId]/end/route.ts");
 const uploads = await import("../app/api/visual-regression-runs/[runId]/uploads/route.ts");
 const baseline = await import("../app/api/visual-regression-runs/[runId]/baseline/route.ts");
+const seeds = await import("../app/api/visual-regression-runs/[runId]/seeds/route.ts");
 
 const RUN = "8b9c1d1e-0000-4000-8000-000000000001";
 const TOKEN = "ahr_token";
@@ -49,7 +50,6 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   mocks.virtualAgentsEnabled.mockReturnValue(true);
-  mocks.requiredSessionSecret.mockReturnValue("session secret");
   mocks.runnerRun.mockResolvedValue({ id: RUN, verificationId: "v1" });
 });
 
@@ -100,7 +100,7 @@ describe("the visual regression run routes", () => {
     // Assert
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ run_id: RUN, kind: "baseline" });
-    expect(mocks.runSpec).toHaveBeenCalledWith({}, RUN, "session secret");
+    expect(mocks.runSpec).toHaveBeenCalledWith({}, RUN);
   });
 
   it("should record progress and say whether the run has been asked to stop", async () => {
@@ -205,5 +205,43 @@ describe("the run's storage routes", () => {
 
     // Assert
     expect(response.status).toBe(409);
+  });
+});
+
+describe("the run's seeds route", () => {
+  it("should record the tokens the runner seeds under and has removed, and answer no content", async () => {
+    // Act
+    const response = await seeds.POST(
+      request("POST", { recorded: [{ service: "pip", token: "uib1a2b3c" }], removed: [{ service: "cath", token: "uicm4x7k2p" }] }),
+      context
+    );
+
+    // Assert
+    expect(response.status).toBe(204);
+    expect(mocks.reportRunSeeds).toHaveBeenCalledWith({}, RUN, {
+      recorded: [{ service: "pip", token: "uib1a2b3c" }],
+      removed: [{ service: "cath", token: "uicm4x7k2p" }]
+    });
+  });
+
+  it("should refuse a token in the wrong shape for its service, recording nothing", async () => {
+    // Act
+    const response = await seeds.POST(request("POST", { recorded: [{ service: "pip", token: "uicm4x7k2p" }] }), context);
+
+    // Assert
+    expect(response.status).toBe(400);
+    expect(mocks.reportRunSeeds).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a token that is not the run's own, recording nothing", async () => {
+    // Arrange
+    mocks.runnerRun.mockRejectedValue(new HttpError(401, "send this run's own token while it is running"));
+
+    // Act
+    const response = await seeds.POST(request("POST", { recorded: [] }, "ahr_other"), context);
+
+    // Assert
+    expect(response.status).toBe(401);
+    expect(mocks.reportRunSeeds).not.toHaveBeenCalled();
   });
 });

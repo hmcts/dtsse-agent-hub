@@ -101,10 +101,6 @@ The `m365` and `m365-files` plugins in `plugins/` are the skills that drive it, 
 pod of a conversation the team started to write them; the `feedback-scenarios` plugin's skill says how, and every pod
 loads it too.
 
-`agent-hub visual-regression setup get | put <verificationId>` reads a visual regression verification and saves its
-set-up's next version from the pod of a conversation its owner started to draft it; the `visual-regression` plugin's
-skill says how, and every pod loads it as well.
-
 `bin/virtual-agent-boot` is the other bash bin. It is the virtual-agent runtime's own entrypoint rather than anything
 to run by hand, and its header comment documents it. It gets the workspace onto the pod's volume and then hands over
 to `virtual-agent/entrypoint.sh`, stage 1, which is the pod's runtime and ships in this package so that a pod gets it

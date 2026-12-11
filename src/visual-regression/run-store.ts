@@ -4,17 +4,16 @@ import { isUuid } from "../agents/ids.ts";
 import type { Database, Prisma, PrismaClient } from "../store/prisma.ts";
 import { orchestratorLeaseSeconds } from "../virtual-agents/settings.ts";
 import { takeLease } from "../virtual-agents/store.ts";
+import { FixedSecretsError, readFixedSecrets } from "./fixed-secrets.ts";
 import { MAX_RUN_LOG, MAX_RUNS_LISTED } from "./limits.ts";
 import { canMove, type EndedStatus, hasEnded, isRunKind, isRunStatus, type RunKind, type RunStatus, runExpiry } from "./run.ts";
 import { buildRunSpec, type RunSpec } from "./run-spec.ts";
 import { mintRunToken, runTokenMatches } from "./run-token.ts";
 import type { StartRunInput } from "./schemas.ts";
-import { verificationSetup } from "./setup.ts";
-import { runSecrets } from "./setup-store.ts";
+import { seedsForRun } from "./seed-store.ts";
 import { announceVerification, teamVerification, type VerificationPerson } from "./store.ts";
 import { type ReadVaultSecret, readVaultSecret } from "./vault-reader.ts";
-import { type Environment, storedVaultSecrets, type VaultUse, vaultOffer, vaultSecretProblems } from "./vault-secrets.ts";
-import { isScope, type Scope } from "./verification.ts";
+import { COMPARISON, isScope, type Scope } from "./verification.ts";
 
 /**
  * Runs of a verification: the team starts and reads them, and the owner or whoever started one cancels it. The
@@ -37,7 +36,6 @@ export interface RunSummary {
   targetUrl: string;
   scope: Scope;
   scopeValue: string | null;
-  setupVersion: number;
   baselineRunId: string | null;
   /** Whether it is the baseline the verification's checks now compare with. */
   currentBaseline: boolean;
@@ -87,7 +85,6 @@ const RUN_SELECT = {
   targetUrl: true,
   scope: true,
   scopeValue: true,
-  setupVersion: true,
   baselineRunId: true,
   progress: true,
   reportPath: true,
@@ -125,7 +122,6 @@ function summaryOf(row: RunRow, viewerOid: string, access: "owner" | "member", b
     targetUrl: row.targetUrl,
     scope: row.scope,
     scopeValue: row.scopeValue,
-    setupVersion: row.setupVersion,
     baselineRunId: row.baselineRunId,
     currentBaseline: row.id === baselineRunId,
     progress: storedProgress(row.progress),
@@ -146,16 +142,15 @@ async function currentBaseline(db: Database, verificationId: string): Promise<st
 }
 
 /**
- * Queues a run. A check needs a baseline to compare with, and either needs a saved set-up; both are taken as they are
- * now, along with the verification's addresses and, unless `input` narrows it, its scope.
+ * Queues a run. A check needs a baseline to compare with, which it takes as it is now, along with, unless `input`
+ * narrows it, the verification's scope. Both services are `COMPARISON`'s, whatever an older verification recorded.
  */
 export async function startRun(
   prisma: PrismaClient,
   viewerOid: string,
   verificationId: string,
   input: StartRunInput,
-  now: Date = new Date(),
-  environment: Environment = process.env
+  now: Date = new Date()
 ): Promise<RunView> {
   const { verification, access } = await teamVerification(prisma, viewerOid, verificationId);
   if (!canStartVisualRegressionRun(access)) {
@@ -167,31 +162,8 @@ export async function startRun(
   const id = await prisma.$transaction(async (tx) => {
     const current = await tx.visualRegressionVerification.findUniqueOrThrow({
       where: { id: verificationId },
-      select: {
-        referenceUrl: true,
-        targetUrl: true,
-        scope: true,
-        scopeValue: true,
-        setupVersion: true,
-        baselineRunId: true,
-        signInOrigins: true,
-        vaultSecrets: true,
-        setup: { select: { content: true } }
-      }
+      select: { scope: true, scopeValue: true, baselineRunId: true }
     });
-    if (current.setupVersion === null) {
-      throw new HttpError(409, "save the verification's set-up before starting a run");
-    }
-    checkVaultUse(
-      {
-        refs: storedVaultSecrets(current.vaultSecrets),
-        setup: current.setup === null ? null : verificationSetup.parse(current.setup.content),
-        referenceUrl: current.referenceUrl,
-        targetUrl: current.targetUrl,
-        signInOrigins: current.signInOrigins
-      },
-      environment
-    );
     if (input.kind === "check" && current.baselineRunId === null) {
       throw new HttpError(409, "record a baseline before checking against it");
     }
@@ -201,11 +173,10 @@ export async function startRun(
         verificationId,
         kind: input.kind,
         startedByOid: viewerOid,
-        referenceUrl: current.referenceUrl,
-        targetUrl: current.targetUrl,
+        referenceUrl: COMPARISON.reference.url,
+        targetUrl: COMPARISON.target.url,
         scope: scope.scope,
         scopeValue: scope.scopeValue,
-        setupVersion: current.setupVersion,
         baselineRunId: input.kind === "check" ? current.baselineRunId : null,
         createdAt: now,
         updatedAt: now
@@ -256,7 +227,7 @@ export async function runReportPath(db: Database, viewerOid: string, verificatio
 
 /**
  * Cancels a run. A queued one ends at once; a running one is asked to stop, and ends once the orchestrator has stopped
- * its Job, which plays clean-up on the way out.
+ * its Job, which removes what the run seeded on the way out.
  */
 export async function cancelRun(prisma: PrismaClient, viewerOid: string, verificationId: string, runId: string, now: Date = new Date()): Promise<RunView> {
   const run = await getRun(prisma, viewerOid, verificationId, runId);
@@ -413,45 +384,25 @@ export async function runnerRun(db: Database, runId: string, token: string | nul
   return { id: run.id, verificationId: run.verificationId };
 }
 
-/** Refuses a verification's use of its vault secrets, with every reason, when the hub's configuration does not allow it. */
-function checkVaultUse(use: VaultUse, environment: Environment): void {
-  if (Object.keys(use.refs).length === 0) {
-    return;
-  }
-  const offer = vaultOffer(environment);
-  if (!offer.ok) {
-    throw new HttpError(503, `this hub cannot read Key Vault secrets for now: ${offer.error}`);
-  }
-  const problems = vaultSecretProblems(use, offer.entries);
-  if (problems.length > 0) {
-    throw new HttpError(409, problems.join("\n"));
-  }
-}
-
 export interface RunSpecOptions {
   read?: ReadVaultSecret;
-  environment?: Environment;
 }
 
 /**
- * What the runner of a running run plays and captures, with the verification's secrets opened for it and its vault
- * secrets read, once it has been checked again that the verification may use them: the hub's configuration, or the
- * verification, may have changed since the run was started.
+ * What the runner of a running run is given: the fixed comparison, the run's scope, every fixed secret read from its
+ * vault now, and the seeds it must remove or leave alone. A vault that will not give a secret fails the request with
+ * the vault and secret named, and no run starts without all of them.
  */
-export async function runSpec(db: Database, runId: string, sessionSecret: string, options: RunSpecOptions = {}): Promise<RunSpec> {
-  const { read = readVaultSecret, environment = process.env } = options;
+export async function runSpec(db: Database, runId: string, options: RunSpecOptions = {}): Promise<RunSpec> {
+  const { read = readVaultSecret } = options;
   const run = await db.visualRegressionRun.findUniqueOrThrow({
     where: { id: runId },
     select: {
       id: true,
       verificationId: true,
       kind: true,
-      referenceUrl: true,
-      targetUrl: true,
       scope: true,
       scopeValue: true,
-      setupVersion: true,
-      setup: { select: { content: true } },
       baseline: { select: { id: true, reportPath: true } }
     }
   });
@@ -462,22 +413,17 @@ export async function runSpec(db: Database, runId: string, sessionSecret: string
     throw new HttpError(409, "the baseline this check compares with is gone");
   }
   const baseline = run.baseline?.reportPath == null ? null : { runId: run.baseline.id, reportPath: run.baseline.reportPath };
-  const setup = verificationSetup.parse(run.setup.content);
-  const secrets = await runSecrets(db, run.verificationId, sessionSecret);
-  checkVaultUse({ refs: secrets.vault, setup, referenceUrl: run.referenceUrl, targetUrl: run.targetUrl, signInOrigins: secrets.signInOrigins }, environment);
-  const fromVaults = await Promise.all(Object.entries(secrets.vault).map(async ([name, ref]) => [name, await read(ref)] as const));
+  const secrets = await readFixedSecrets(read).catch((error: unknown) => {
+    throw error instanceof FixedSecretsError ? new HttpError(503, error.message) : error;
+  });
   return buildRunSpec({
     runId: run.id,
     verificationId: run.verificationId,
     kind: run.kind,
-    referenceUrl: run.referenceUrl,
-    targetUrl: run.targetUrl,
     scope: run.scope,
     scopeValue: run.scopeValue,
-    setupVersion: run.setupVersion,
-    setup,
-    signInOrigins: secrets.signInOrigins,
-    secrets: { ...secrets.values, ...Object.fromEntries(fromVaults) },
+    secrets,
+    seeds: await seedsForRun(db, run.id),
     baseline
   });
 }

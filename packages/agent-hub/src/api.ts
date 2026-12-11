@@ -66,8 +66,6 @@ import type {
   TranscriptBody,
   TranscriptResponse,
   UploadsReportBody,
-  VerificationSetupPut,
-  VerificationSetupResponse,
   VideoBeginBody,
   VideoBegun,
   VideoResponse,
@@ -215,10 +213,6 @@ export type Api = {
   feedbackScenarios: (virtualId: string, projectId: string) => Promise<FeedbackScenariosResponse>;
   /** Replaces the project's scenarios with an import; a body the hub refuses is a `400` listing what is wrong. */
   putFeedbackScenarios: (virtualId: string, projectId: string, body: unknown) => Promise<FeedbackScenariosPut>;
-  /** The verification a conversation was started to draft the set-up of, and its current set-up. */
-  verificationSetup: (virtualId: string, verificationId: string) => Promise<VerificationSetupResponse>;
-  /** Saves a set-up as the verification's next version; a body the hub refuses is a `400` listing what is wrong. */
-  putVerificationSetup: (virtualId: string, verificationId: string, body: unknown) => Promise<VerificationSetupPut>;
   /** Tries one scenario on the hub's runner, which can take a couple of minutes. */
   testFeedbackScenario: (virtualId: string, projectId: string, scenarioId: string) => Promise<FeedbackScenarioTest>;
   getArtefact: (agentId: string) => Promise<Artefact>;
@@ -516,15 +510,6 @@ export function createApi({
       }),
     putFeedbackScenarios: (virtualId, projectId, body) =>
       request<FeedbackScenariosPut>("PUT", v(virtualId, `feedback/scenarios/${encodeURIComponent(projectId)}`), body, {
-        timeoutMs: SCENARIO_PUT_TIMEOUT_MS,
-        headers: conversationHeader
-      }),
-    verificationSetup: (virtualId, verificationId) =>
-      request<VerificationSetupResponse>("GET", v(virtualId, `visual-regression/${encodeURIComponent(verificationId)}/setup`), undefined, {
-        headers: conversationHeader
-      }),
-    putVerificationSetup: (virtualId, verificationId, body) =>
-      request<VerificationSetupPut>("PUT", v(virtualId, `visual-regression/${encodeURIComponent(verificationId)}/setup`), body, {
         timeoutMs: SCENARIO_PUT_TIMEOUT_MS,
         headers: conversationHeader
       }),

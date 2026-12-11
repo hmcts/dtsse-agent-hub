@@ -6,7 +6,7 @@ import { TOOL_TITLE, type VerificationTab, VISUAL_REGRESSION_PATH, verificationT
 import { type TabData, VerificationPage } from "@/components/visual-regression/VerificationPage";
 import type { Identity } from "@/users/identity";
 import { requireViewer } from "@/viewer/current";
-import { visualRegressionRuns, visualRegressionSetup, visualRegressionVerification } from "@/web/visual-regression-data";
+import { visualRegressionRuns, visualRegressionVerification } from "@/web/visual-regression-data";
 import { VERIFICATION_ACTIONS } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -41,12 +41,8 @@ export default async function VisualRegressionVerificationPage({
 
 /** Only what the open tab shows is read. */
 async function tabData(viewer: Identity, verificationId: string, tab: VerificationTab): Promise<TabData> {
-  if (tab === "setup") {
-    return { setup: await visualRegressionSetup(viewer, verificationId) };
-  }
   if (tab === "runs") {
-    const [runs, setup] = await Promise.all([visualRegressionRuns(viewer, verificationId), visualRegressionSetup(viewer, verificationId)]);
-    return { runs: runs ?? [], hasSetup: setup?.setup != null };
+    return { runs: (await visualRegressionRuns(viewer, verificationId)) ?? [] };
   }
   return {};
 }

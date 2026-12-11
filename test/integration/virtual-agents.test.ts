@@ -425,7 +425,7 @@ describe("a virtual agent's plugins", () => {
 
     expect(created.plugins).toEqual(["pcs", "wa"]);
     expect((await claim()).find((entry) => entry.id === created.id)).toMatchObject({
-      plugins: ["feedback-scenarios", "m365", "m365-files", "pcs", "slides", "visual-regression", "wa"]
+      plugins: ["feedback-scenarios", "m365", "m365-files", "pcs", "slides", "wa"]
     });
   });
 
@@ -463,7 +463,7 @@ describe("a virtual agent's plugins", () => {
 
     expect(await row(id)).toMatchObject({ plugins: ["dtsse"], generation: before.generation + 1, podGeneration: before.podGeneration + 1 });
     expect((await claim()).find((entry) => entry.id === id)).toMatchObject({
-      plugins: ["dtsse", "feedback-scenarios", "m365", "m365-files", "slides", "visual-regression"],
+      plugins: ["dtsse", "feedback-scenarios", "m365", "m365-files", "slides"],
       generation: before.generation + 1,
       pod_generation: before.podGeneration + 1
     });
@@ -547,7 +547,7 @@ describe("a virtual agent's plugins", () => {
 
     expect((await changeVirtualAgentPod(prisma, ALICE.oid, agent.id, { plugins: ["pcs", "dtsse"] })).row.plugins).toEqual(["dtsse", "pcs"]);
     expect((await claim()).find((entry) => entry.id === agent.id)).toMatchObject({
-      plugins: ["dtsse", "feedback-scenarios", "m365", "m365-files", "pcs", "slides", "visual-regression"]
+      plugins: ["dtsse", "feedback-scenarios", "m365", "m365-files", "pcs", "slides"]
     });
     await changeVirtualAgentPod(prisma, ALICE.oid, agent.id, { plugins: ["dtsse"] });
     await expect(changeVirtualAgentPod(prisma, ALICE.oid, agent.id, { plugins: ["dtsse", "pcs"] })).rejects.toMatchObject({ status: 400 });
@@ -561,9 +561,7 @@ describe("a virtual agent's plugins", () => {
     const created = await createWith([]);
 
     expect(created.plugins).toEqual([]);
-    expect((await claim()).find((entry) => entry.id === created.id)).toMatchObject({
-      plugins: ["feedback-scenarios", "m365", "m365-files", "slides", "visual-regression"]
-    });
+    expect((await claim()).find((entry) => entry.id === created.id)).toMatchObject({ plugins: ["feedback-scenarios", "m365", "m365-files", "slides"] });
   });
 
   it("should write nothing and bump nothing on a save whose ticked plugins are unchanged when the row still holds slides", async () => {
@@ -587,18 +585,14 @@ describe("a virtual agent's plugins", () => {
     expect(await actions.saveVirtualAgentPod(ticked({ id }, ["dtsse"]))).toEqual({ ok: true, confirmation: "pcs-api is restarting with its new plugins" });
 
     expect(await row(id)).toMatchObject({ plugins: ["dtsse"], generation: before.generation + 1, podGeneration: before.podGeneration + 1 });
-    expect((await claim()).find((entry) => entry.id === id)).toMatchObject({
-      plugins: ["dtsse", "feedback-scenarios", "m365", "m365-files", "slides", "visual-regression"]
-    });
+    expect((await claim()).find((entry) => entry.id === id)).toMatchObject({ plugins: ["dtsse", "feedback-scenarios", "m365", "m365-files", "slides"] });
   });
 
   it("should claim a row that still holds slides with it once", async () => {
     const agent = await createWith(["pcs"]);
     await prisma.virtualAgent.update({ where: { id: agent.id }, data: { plugins: ["pcs", "slides"] } });
 
-    expect((await claim()).find((entry) => entry.id === agent.id)).toMatchObject({
-      plugins: ["feedback-scenarios", "m365", "m365-files", "pcs", "slides", "visual-regression"]
-    });
+    expect((await claim()).find((entry) => entry.id === agent.id)).toMatchObject({ plugins: ["feedback-scenarios", "m365", "m365-files", "pcs", "slides"] });
   });
 
   it("should neither add nor refuse slides when the form sends it for an agent that has none stored", async () => {

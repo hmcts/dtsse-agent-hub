@@ -1,14 +1,16 @@
+import type { FixedSecrets } from "./fixed-secrets.ts";
 import { RUN_LIMIT_SECONDS } from "./limits.ts";
 import type { RunKind } from "./run.ts";
-import { type SetupFile, type SetupJourney, type SetupPage, selectSetup, type VerificationSetup } from "./setup.ts";
-import type { Scope } from "./verification.ts";
+import type { Seed } from "./seed.ts";
+import { COMPARISON, type Scope } from "./verification.ts";
 
 /**
- * What a run's runner is given: everything it plays and captures, with the scope already applied, so the runner holds
- * no rule about which pages a scope selects. Snake case, as it crosses the HTTP boundary to another package.
+ * What a run's runner is given: the fixed pair of services and the APIs it seeds them through, the scope, every
+ * secret it may need, and the seeds it must remove or leave alone. Snake case, as it crosses the HTTP boundary to
+ * another package, whose `spec.ts` reads exactly this shape.
  *
- * A baseline captures the reference alone. A check captures the target and compares it with the baseline's capture,
- * which `baseline` says where to find.
+ * A baseline runs ui-baseline's `record-pip` flow against the reference. A check runs its `check` flow against the
+ * target and compares what it captures with the baseline's capture, which `baseline` says where to find.
  */
 export interface RunSpec {
   run_id: string;
@@ -16,19 +18,18 @@ export interface RunSpec {
   kind: RunKind;
   reference_url: string;
   target_url: string;
-  scope: Scope;
-  scope_value: string | null;
-  setup_version: number;
-  vars: Record<string, string>;
+  endpoints: { cath_api: string; pip_data_management: string; pip_account_management: string };
   /** The identity providers sign-ins alone may pass through, besides the side's own service. */
   sign_in_origins: string[];
-  sign_ins: NonNullable<VerificationSetup["sign_ins"]>;
-  set_up: NonNullable<VerificationSetup["set_up"]>;
-  clean_up: NonNullable<VerificationSetup["clean_up"]>;
-  pages: SetupPage[];
-  journeys: SetupJourney[];
-  files: SetupFile[];
-  secrets: Record<string, string>;
+  scope: Scope;
+  scope_value: string | null;
+  secrets: FixedSecrets;
+  seeds: {
+    /** Recorded by ended runs and never confirmed removed: the runner removes these before it seeds its own. */
+    leftover: Seed[];
+    /** Recorded by other runs still queued or running: the runner never removes these, however it finds them. */
+    active: Seed[];
+  };
   baseline: { run_id: string; report_path: string } | null;
   limit_seconds: number;
 }
@@ -37,39 +38,35 @@ export interface RunSpecInput {
   runId: string;
   verificationId: string;
   kind: RunKind;
-  referenceUrl: string;
-  targetUrl: string;
   scope: Scope;
   scopeValue: string | null;
-  setupVersion: number;
-  setup: VerificationSetup;
-  signInOrigins: readonly string[];
-  secrets: Record<string, string>;
+  secrets: FixedSecrets;
+  seeds: { leftover: readonly Seed[]; active: readonly Seed[] };
   baseline: { runId: string; reportPath: string } | null;
 }
 
-/** The spec for a run, from the run as it was started and the set-up version it records. */
+/**
+ * The spec for a run. The addresses are `COMPARISON`'s rather than the ones the run recorded, so a run queued before
+ * the comparison moved still runs against the services the fixed flows and secrets are for.
+ */
 export function buildRunSpec(input: RunSpecInput): RunSpec {
-  const selection = selectSetup(input.setup, input.scope, input.scopeValue);
   return {
     run_id: input.runId,
     verification_id: input.verificationId,
     kind: input.kind,
-    reference_url: input.referenceUrl,
-    target_url: input.targetUrl,
+    reference_url: COMPARISON.reference.url,
+    target_url: COMPARISON.target.url,
+    endpoints: { ...COMPARISON.endpoints },
+    sign_in_origins: [...COMPARISON.signInOrigins],
     scope: input.scope,
-    scope_value: input.scopeValue,
-    setup_version: input.setupVersion,
-    vars: input.setup.vars ?? {},
-    sign_in_origins: [...input.signInOrigins],
-    sign_ins: input.setup.sign_ins ?? [],
-    set_up: input.setup.set_up ?? { reference: [], target: [] },
-    clean_up: input.setup.clean_up ?? { reference: [], target: [] },
-    pages: selection.pages,
-    journeys: selection.journeys,
-    files: selection.files,
+    scope_value: input.scope === "all" ? null : input.scopeValue,
     secrets: input.secrets,
+    seeds: { leftover: input.seeds.leftover.map(copySeed), active: input.seeds.active.map(copySeed) },
     baseline: input.baseline === null ? null : { run_id: input.baseline.runId, report_path: input.baseline.reportPath },
     limit_seconds: RUN_LIMIT_SECONDS
   };
+}
+
+function copySeed(seed: Seed): Seed {
+  return { service: seed.service, token: seed.token };
 }

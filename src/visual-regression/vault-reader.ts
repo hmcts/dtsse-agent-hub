@@ -1,6 +1,11 @@
 import { DefaultAzureCredential, type TokenCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
-import type { VaultSecretRef } from "./vault-secrets.ts";
+
+/** A Key Vault secret by its vault and name: never its value. */
+export interface VaultSecretRef {
+  vault: string;
+  secret: string;
+}
 
 /**
  * Reads a vault secret a run uses, with the hub's own identity: its workload identity in a pod, the developer's

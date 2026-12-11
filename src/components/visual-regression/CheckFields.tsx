@@ -7,7 +7,7 @@ import { COMPARISON, SCOPE_LABELS, SCOPE_VALUES, SCOPES, type Scope, scopeValueP
 
 /**
  * How much of the two services a verification compares, as the wizard and the settings tab both ask. The services and
- * the sign-in services are always `COMPARISON`'s.
+ * the sign-in services are always `COMPARISON`'s, which the server records, so neither is sent.
  */
 export interface CheckDraft {
   scope: Scope;
@@ -32,23 +32,11 @@ export function checkProblem(draft: CheckDraft): string | null {
 }
 
 /** The draft as the actions take it. */
-export function checkInput(draft: CheckDraft): {
-  reference_url: string;
-  target_url: string;
-  scope: Scope;
-  scope_value: string | null;
-  sign_in_origins: string[];
-} {
-  return {
-    reference_url: COMPARISON.reference.url,
-    target_url: COMPARISON.target.url,
-    scope: draft.scope,
-    scope_value: draft.scope === "all" ? null : draft.scopeValue.trim(),
-    sign_in_origins: [...COMPARISON.signInOrigins]
-  };
+export function checkInput(draft: CheckDraft): { scope: Scope; scope_value: string | null } {
+  return { scope: draft.scope, scope_value: draft.scope === "all" ? null : draft.scopeValue.trim() };
 }
 
-/** The services every verification compares and their sign-in services, which the hub offers no choice of yet. */
+/** The services every verification compares and their sign-in services, which the hub offers no choice of. */
 export function Comparison() {
   return (
     <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[13px]">

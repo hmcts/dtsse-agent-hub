@@ -181,12 +181,10 @@ model User {
   feedbackProjectStates         FeedbackProjectPerson[]
   feedbackRefinements           FeedbackRefinement[]
   feedbackScenarioGenerations   FeedbackScenarioGeneration[]
-  visualRegressionDraftings     VisualRegressionDrafting[]
   visualRegressionVerifications VisualRegressionVerification[] @relation("visualRegressionOwner")
   visualRegressionMemberships   VisualRegressionMember[]       @relation("visualRegressionMember")
   visualRegressionMembersAdded  VisualRegressionMember[]       @relation("visualRegressionMemberAddedBy")
   visualRegressionStates        VisualRegressionPerson[]
-  visualRegressionSetups        VisualRegressionSetup[]
   visualRegressionRuns          VisualRegressionRun[]
 
   @@map("user")
@@ -588,7 +586,6 @@ model AssistantConversation {
   documents                  AssistantDocument[]
   feedbackRefinement         FeedbackRefinement?
   feedbackScenarioGeneration FeedbackScenarioGeneration?
-  visualRegressionDrafting   VisualRegressionDrafting?
   scheduledRuns              AssistantScheduledRun[]
 
   @@index([ownerOid, lastActiveAt(sort: Desc)], map: "assistant_conversation_owner_active_idx")
@@ -1632,52 +1629,25 @@ model VisualRegressionVerification {
   referenceUrl  String    @map("reference_url")
   /// The new service each run checks; https only.
   targetUrl     String    @map("target_url")
-  /// all, ticket, list-type, route or journey; `scopeValue` names which unless it is all.
+  /// all, list-type or route; `scopeValue` names which unless it is all.
   scope         String    @default("all")
   scopeValue    String?   @map("scope_value")
   /// 1–365 days a run's report is kept.
   retentionDays Int       @default(30) @map("retention_days")
-  /// The set-up a new run uses; null until the owner first saves one.
-  setupVersion  Int?      @map("setup_version")
   /// The baseline run new checks compare with.
   baselineRunId String?   @map("baseline_run_id") @db.Uuid
-  /// The set-up's named secrets, sealed; see src/feedback/scenario-secrets.ts.
-  secrets       String?
-  /// The identity providers a sign-in may pass through, as https origins; at most 5.
-  signInOrigins String[]  @default([]) @map("sign_in_origins")
-  /// Secrets read from a Key Vault when a run starts: {name: {vault, secret}}. See src/visual-regression/vault-secrets.ts.
-  vaultSecrets  Json      @default("{}") @map("vault_secrets")
   archivedAt    DateTime? @map("archived_at") @db.Timestamptz(6)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  owner     User                       @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
-  members   VisualRegressionMember[]
-  people    VisualRegressionPerson[]
-  setups    VisualRegressionSetup[]    @relation("visualRegressionSetups")
-  setup     VisualRegressionSetup?     @relation("visualRegressionCurrentSetup", fields: [id, setupVersion], references: [verificationId, version], onDelete: NoAction, onUpdate: NoAction)
-  runs      VisualRegressionRun[]      @relation("visualRegressionRuns")
-  baseline  VisualRegressionRun?       @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
-  draftings VisualRegressionDrafting[]
+  owner    User                     @relation("visualRegressionOwner", fields: [ownerOid], references: [oid], onDelete: Cascade)
+  members  VisualRegressionMember[]
+  people   VisualRegressionPerson[]
+  runs     VisualRegressionRun[]    @relation("visualRegressionRuns")
+  baseline VisualRegressionRun?     @relation("visualRegressionBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
 
   @@index([ownerOid, createdAt], map: "visual_regression_verification_owner_idx")
   @@map("visual_regression_verification")
-}
-
-/// A conversation the owner started to draft the verification's set-up, which is what lets its pod save one.
-model VisualRegressionDrafting {
-  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  verificationId String   @map("verification_id") @db.Uuid
-  conversationId String   @unique @map("conversation_id") @db.Uuid
-  ownerOid       String   @map("owner_oid")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  verification VisualRegressionVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
-  conversation AssistantConversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  owner        User                         @relation(fields: [ownerOid], references: [oid], onDelete: Cascade)
-
-  @@index([verificationId, createdAt], map: "visual_regression_drafting_verification_idx")
-  @@map("visual_regression_drafting")
 }
 
 model VisualRegressionMember {
@@ -1709,24 +1679,6 @@ model VisualRegressionPerson {
   @@map("visual_regression_person")
 }
 
-/// One saved version of a verification's set-up. See src/visual-regression/setup.ts.
-model VisualRegressionSetup {
-  verificationId String   @map("verification_id") @db.Uuid
-  version        Int
-  /// Checked by `verificationSetup` before it is saved.
-  content        Json
-  savedByOid     String   @map("saved_by_oid")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  verification VisualRegressionVerification   @relation("visualRegressionSetups", fields: [verificationId], references: [id], onDelete: Cascade)
-  savedBy      User                           @relation(fields: [savedByOid], references: [oid], onDelete: Cascade)
-  current      VisualRegressionVerification[] @relation("visualRegressionCurrentSetup")
-  runs         VisualRegressionRun[]
-
-  @@id([verificationId, version])
-  @@map("visual_regression_setup")
-}
-
 /// A baseline or a check of a verification. See src/visual-regression/run.ts.
 model VisualRegressionRun {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -1740,7 +1692,6 @@ model VisualRegressionRun {
   targetUrl         String    @map("target_url")
   scope             String
   scopeValue        String?   @map("scope_value")
-  setupVersion      Int       @map("setup_version")
   baselineRunId     String?   @map("baseline_run_id") @db.Uuid
   /// SHA-256 of the runner's bearer, while it is running.
   runTokenHash      Bytes?    @map("run_token_hash")
@@ -1762,11 +1713,28 @@ model VisualRegressionRun {
 
   verification VisualRegressionVerification   @relation("visualRegressionRuns", fields: [verificationId], references: [id], onDelete: Cascade)
   startedBy    User                           @relation(fields: [startedByOid], references: [oid], onDelete: Cascade)
-  setup        VisualRegressionSetup          @relation(fields: [verificationId, setupVersion], references: [verificationId, version], onDelete: Cascade)
   baseline     VisualRegressionRun?           @relation("visualRegressionRunBaseline", fields: [baselineRunId], references: [id], onDelete: SetNull)
   checks       VisualRegressionRun[]          @relation("visualRegressionRunBaseline")
   baselineOf   VisualRegressionVerification[] @relation("visualRegressionBaseline")
+  seeds        VisualRegressionSeed[]
 
   @@index([verificationId, createdAt(sort: Desc)], map: "visual_regression_run_verification_idx")
   @@map("visual_regression_run")
+}
+
+/// A run token a run seeded pip or CaTH under, until a run says it removed it. See src/visual-regression/seed.ts.
+model VisualRegressionSeed {
+  /// pip or cath.
+  service    String
+  token      String
+  /// The run that recorded it, or that removed it when it was never recorded; null once that run is deleted.
+  runId      String?   @map("run_id") @db.Uuid
+  recordedAt DateTime  @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  removedAt  DateTime? @map("removed_at") @db.Timestamptz(6)
+
+  run VisualRegressionRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@id([service, token])
+  @@index([runId], map: "visual_regression_seed_run_idx")
+  @@map("visual_regression_seed")
 }

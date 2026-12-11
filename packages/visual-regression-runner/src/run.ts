@@ -1,49 +1,42 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AddressGuardOptions } from "@hmcts-cft/scenario-runner/src/addresses.ts";
 import {
-  type CaptureBatch,
-  type CompareOptions,
   type CompareSummary,
   captureBatches,
+  collectFiles,
   compareFileRuns,
-  compareJourneys,
   compareRuns,
   type FileCompareSummary,
-  type JourneyCompareSummary,
   launchChromium,
+  openBlobContainer,
   type ReportInput,
-  runJourneySuite,
   writeReport
 } from "@hmcts-cft/ui-baseline/src/index.ts";
 import type { Browser } from "playwright";
-import { downloadFiles, journeySuite, pageTargets } from "./captures.ts";
+import { checkCath } from "./cath/check.ts";
+import { DATA_DIR, loadFixtures } from "./fixtures/fixtures.ts";
+import type { Engine, FlowContext, FlowResult } from "./flow.ts";
 import type { HubClient, RunEndReport } from "./hub.ts";
 import { createRunLog, type RunLog } from "./log.ts";
-import { sideRuntime, signInAll } from "./side.ts";
-import { capturedSide, type RunSpec, type Side, sideUrl } from "./spec.ts";
-import { playSteps } from "./steps.ts";
-import { downloadBaseline, uploadDirectory } from "./storage.ts";
+import { recordBaseline } from "./pip/record.ts";
+import { apiOrigins, confinedFetch } from "./reach.ts";
+import { mergeCompare, reportFiles, reportPages, reportSides } from "./report-input.ts";
+import { seedLedger } from "./seeds.ts";
+import { capturedUrl, scopeLabel } from "./spec.ts";
+import { uploadDirectory } from "./storage.ts";
 
 /**
- * One run, from its spec to its report: play the side's set-up, sign in, capture its pages, journeys and files, and
- * for a check compare them with the baseline's; write the report and upload it, and a baseline's captures with it.
- * Clean-up plays however the run ends. The run stops at the next phase when the hub says it has been cancelled or it is
- * close to its deadline, and at once when the process is told to stop, ending the work it was doing first.
+ * One run, from its spec to its report. A baseline records pip staging and a check compares CaTH AAT with it, each as
+ * ui-baseline does (`pip/record.ts`, `cath/check.ts`); the run writes the report and uploads it, and a baseline's
+ * captures with it. What a run seeded is removed however it ends. The run stops at the next phase when the hub says it
+ * has been cancelled or it is close to its deadline, and at once when the process is told to stop, ending the work it
+ * was doing first.
  */
 
-/** What the engine does, injected so the run's own logic is tested without a browser. */
-export interface Engine {
-  launch: () => Promise<Browser>;
-  captureBatches: (batches: CaptureBatch[], concurrency: number, signal?: AbortSignal) => Promise<unknown>;
-  runJourneySuite: typeof runJourneySuite;
-  compareRuns: (options: CompareOptions) => Promise<CompareSummary>;
-  compareJourneys: typeof compareJourneys;
-  compareFileRuns: typeof compareFileRuns;
-  writeReport: (input: ReportInput) => Promise<{ pages: number }>;
-}
+export type { Engine } from "./flow.ts";
 
-export const ENGINE: Engine = { launch: launchChromium, captureBatches, runJourneySuite, compareRuns, compareJourneys, compareFileRuns, writeReport };
+export const ENGINE: Engine = { launch: launchChromium, captureBatches, compareRuns, compareFileRuns, collectFiles, openBlobContainer, writeReport };
 
 export interface RunOptions {
   hub: HubClient;
@@ -67,10 +60,14 @@ export interface RunOptions {
   write?: (text: string) => void;
   /** Puts and gets the run's files in Blob Storage. */
   fetch?: typeof fetch;
+  /** Calls pip's and CaTH's APIs and Entra ID; it is held to the spec's endpoints whatever it is. */
+  apiFetch?: typeof fetch;
+  /** The fixtures and route data the run seeds and captures; the runner's own `data/` by default. */
+  dataDir?: string;
+  signInTimeoutMs?: number;
+  filesWaitSeconds?: number;
 }
 
-/** Pages captured at once in the one browser; the services are test environments, and are not to be loaded hard. */
-const CAPTURE_CONCURRENCY = 4;
 const DEFAULT_MARGIN_MS = 10 * 60_000;
 const DEFAULT_HEARTBEAT_MS = 30_000;
 /** How long, once the pod is told to stop, the work given up is waited for before clean-up: its browser is being closed. */
@@ -105,32 +102,11 @@ interface Progress {
   total: number;
 }
 
-/** The parts of the report's input that come from the spec alone. */
-function reportOutline(spec: RunSpec): Pick<ReportInput, "pages" | "journeys" | "files"> {
-  return {
-    pages: spec.pages.map((page) => ({
-      id: page.id,
-      description: page.description,
-      listType: page.list_type,
-      tickets: page.tickets,
-      referencePath: page.reference,
-      targetPath: page.target
-    })),
-    journeys: spec.journeys.map((journey) => ({ id: journey.id, description: journey.description })),
-    files: spec.files.map((file) => ({ id: file.id, kind: file.kind, description: file.description, page: file.page }))
-  };
-}
-
 /** Whether a check found its target to differ from the baseline anywhere. */
-export function differs(compare: { pages: CompareSummary | null; journeys: JourneyCompareSummary | null; files: FileCompareSummary | null }): boolean {
+export function differs(compare: { pages: CompareSummary | null; files: FileCompareSummary | null }): boolean {
   const pages = compare.pages?.totals;
-  const journeys = compare.journeys?.totals;
   const files = compare.files?.totals;
-  return (
-    (pages !== undefined && pages.differs + pages.notCaptured > 0) ||
-    (journeys !== undefined && journeys.differs + journeys.notRun > 0) ||
-    (files !== undefined && files.differs + files.missing + files.extra > 0)
-  );
+  return (pages !== undefined && pages.differs + pages.notCaptured > 0) || (files !== undefined && files.differs + files.missing + files.extra > 0);
 }
 
 export async function runVerification(options: RunOptions): Promise<RunEndReport> {
@@ -139,16 +115,9 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
   const startedAt = now();
   const spec = await options.hub.spec();
   const log: RunLog = createRunLog(() => Object.values(spec.secrets).filter((value) => value !== ""), options.write);
-  const side: Side = capturedSide(spec);
-  const runtime = sideRuntime(spec, side, options.addresses);
   const margin = options.cleanUpMarginMs ?? DEFAULT_MARGIN_MS;
   const deadline = Math.min(startedAt + spec.limit_seconds * 1000, options.jobDeadline ?? Number.POSITIVE_INFINITY) - margin;
-  const dirs = {
-    captured: path.join(options.workDir, side),
-    reference: path.join(options.workDir, "reference"),
-    compare: path.join(options.workDir, "compare"),
-    report: path.join(options.workDir, "report")
-  };
+  const reportDir = path.join(options.workDir, "report");
 
   let progress: Progress = { phase: "starting", done: 0, total: 0 };
   let cancelled = false;
@@ -164,7 +133,7 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
    * Why the run is to stop, or null when it is not, from what is known now, so deciding never waits on the hub. A cancel
    * the hub has asked for comes first, then the deadline, which the Job's own deadline is past by the time it sends its
    * SIGTERM, and then any other SIGTERM, which is the pod stopped under the run, as a node drain does. A cancel the last
-   * heartbeat had not yet heard of is asked for once clean-up has played (`settled`).
+   * heartbeat had not yet heard of is asked for once clean-up has run (`settled`).
    */
   const stopReason = (): Stopped | null => {
     if (cancelled) {
@@ -188,7 +157,7 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
    * `work`, given up as soon as the pod is told to stop, so clean-up starts within the pod's grace rather than after a
    * phase that can outlast it. The engine's own browsers close on the same signal, and the run's is closed before
    * clean-up, which ends what `work` was doing; it is waited for a little while that happens, so nothing it does lands
-   * after clean-up has removed what set-up seeded.
+   * after clean-up has removed what the run seeded.
    */
   const unlessStopped = <T>(work: Promise<T>): Promise<T> => {
     const signal = options.signal;
@@ -213,7 +182,7 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     });
   };
   /**
-   * The outcome once clean-up has played: a run stopped as interrupted or timed out by a SIGTERM may have been cancelled
+   * The outcome once clean-up has run: a run stopped as interrupted or timed out by a SIGTERM may have been cancelled
    * since the last heartbeat, as deleting a cancelled run's Job sends one, so the hub is asked once, briefly.
    */
   const settled = async (stopped: RunEndReport): Promise<RunEndReport> => {
@@ -236,114 +205,72 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
   const heartbeat = setInterval(() => void report(), options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
   heartbeat.unref();
 
-  const scope = spec.scope_value ? `${spec.scope} ${spec.scope_value}` : spec.scope;
-  log.line(`${spec.kind} of ${sideUrl(spec, side)} with set-up version ${spec.setup_version}, scope ${scope}`);
+  log.line(`${spec.kind} of ${capturedUrl(spec)}, scope ${scopeLabel(spec)}`);
+  const cleanUps: { label: string; work: () => Promise<void> }[] = [];
   let browser: Browser | undefined;
   let outcome: RunEndReport;
   try {
+    const fixtures = await loadFixtures(options.dataDir ?? DATA_DIR);
     browser = await engine.launch();
-    const open = browser;
-    await phase("set-up", spec.set_up[side].length);
-    const setUpContext = await open.newContext();
-    try {
-      await unlessStopped(playSteps(setUpContext, spec.set_up[side], runtime));
-    } finally {
-      await setUpContext.close();
-    }
-
-    await phase("sign-in", spec.sign_ins.length);
-    const signIns = await unlessStopped(signInAll(open, spec, side, runtime));
-
-    const targets = pageTargets(spec, side, runtime, signIns);
-    await phase("pages", targets.length);
-    await mkdir(dirs.captured, { recursive: true });
-    const targetsFile = path.join(options.workDir, `${side}-targets.json`);
-    await writeFile(targetsFile, JSON.stringify(targets));
-    await unlessStopped(
-      engine.captureBatches([{ targetsFile, settings: { outDir: path.join(dirs.captured, "pages") }, onCaptured: step }], CAPTURE_CONCURRENCY, options.signal)
-    );
-
-    await phase("journeys", spec.journeys.length);
-    await unlessStopped(
-      engine.runJourneySuite(journeySuite(spec, side, runtime, signIns), {
-        outDir: path.join(dirs.captured, "journeys"),
-        locales: ["en"],
-        onRun: step,
-        ...(options.signal === undefined ? {} : { signal: options.signal })
-      })
-    );
-
-    await phase("files", spec.files.length);
-    const files = await unlessStopped(downloadFiles(open, spec, side, runtime, signIns, path.join(dirs.captured, "files")));
-    if (files.missing.length > 0) {
-      log.line(`not given by the service: ${files.missing.join(", ")}`);
-    }
-
-    let compare: ReportInput["compare"] = null;
-    if (spec.kind === "check") {
-      await phase("baseline");
-      const count = await unlessStopped(downloadBaseline(options.hub, dirs.reference, options.fetch));
-      log.line(`${count} baseline files`);
-      await phase("compare", 3);
-      // The baseline holds the verification's whole scope, and a check captures only its own, so each comparison keeps
-      // to what this check captured; the rest of the baseline is not missing from it.
-      const pages = await unlessStopped(
-        engine.compareRuns({
-          source: path.join(dirs.reference, "pages"),
-          target: path.join(dirs.captured, "pages"),
-          out: path.join(dirs.compare, "pages"),
-          only: spec.pages.map((page) => page.id)
-        })
-      );
-      step(1, 3);
-      const journeys = await unlessStopped(
-        engine.compareJourneys({
-          source: path.join(dirs.reference, "journeys"),
-          target: path.join(dirs.captured, "journeys"),
-          out: path.join(dirs.compare, "journeys"),
-          only: spec.journeys.map((journey) => journey.id)
-        })
-      );
-      step(2, 3);
-      const filesDir = path.join(dirs.compare, "files");
-      const compared = await unlessStopped(
-        engine.compareFileRuns({
-          source: path.join(dirs.reference, "files"),
-          target: path.join(dirs.captured, "files"),
-          out: filesDir,
-          only: spec.files.map((file) => file.id)
-        })
-      );
-      compare = { pages, journeys, files: compared, filesDir };
-    }
+    const context: FlowContext = {
+      spec,
+      fixtures,
+      engine,
+      hub: options.hub,
+      browser,
+      send: confinedFetch(apiOrigins(spec), options.apiFetch ?? fetch),
+      ...(options.fetch === undefined ? {} : { blobFetch: options.fetch }),
+      addresses: options.addresses ?? {},
+      workDir: options.workDir,
+      ledger: seedLedger(options.hub, log.line),
+      log: log.line,
+      phase,
+      step,
+      unlessStopped,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      cleanUp: (label, work) => cleanUps.push({ label, work }),
+      now,
+      ...(options.signInTimeoutMs === undefined ? {} : { signInTimeoutMs: options.signInTimeoutMs }),
+      ...(options.filesWaitSeconds === undefined ? {} : { filesWaitSeconds: options.filesWaitSeconds })
+    };
+    const result = spec.kind === "baseline" ? await recordBaseline(context) : await checkCath(context);
 
     await phase("report");
+    const sides = await reportSides(result, path.join(options.workDir, "report-input"));
+    const pages = result.compare === null ? null : mergeCompare(result.compare.lists, result.compare.pages);
+    const compare: ReportInput["compare"] =
+      result.compare === null ? null : { pages, journeys: null, files: result.compare.files, filesDir: result.compare.filesDir };
     const written = await unlessStopped(
       engine.writeReport({
-        out: dirs.report,
-        title: `${spec.kind === "baseline" ? "Baseline" : "Check"} of ${new URL(sideUrl(spec, side)).host}`,
+        out: reportDir,
+        title: `${spec.kind === "baseline" ? "Baseline" : "Check"} of ${new URL(capturedUrl(spec)).host}`,
         kind: spec.kind,
-        reference: { url: spec.reference_url, dir: dirs.reference },
-        target: spec.kind === "check" ? { url: spec.target_url, dir: dirs.captured } : null,
+        reference: { url: spec.reference_url, dir: sides.reference },
+        target: sides.target === null ? null : { url: spec.target_url, dir: sides.target },
         compare,
-        ...reportOutline(spec),
+        pages: reportPages(fixtures, result.ids),
+        journeys: [],
+        files: await reportFiles(sides.reference),
         about: {
           generatedAt: new Date(now()).toISOString(),
-          setupVersion: spec.setup_version,
-          scope: spec.scope_value ? `${spec.scope} ${spec.scope_value}` : spec.scope,
-          baselineRecordedAt: null
+          scope: scopeLabel(spec),
+          baselineRecordedAt: spec.kind === "check" ? await recordedAt(result) : null
         }
       })
     );
 
     await phase("upload");
-    const uploaded = await unlessStopped(uploadDirectory(options.hub, dirs.report, "report", options.fetch));
+    const uploaded = await unlessStopped(uploadDirectory(options.hub, reportDir, "report", options.fetch));
     log.line(`${written.pages} report pages, ${uploaded} files uploaded`);
+    if (result.incomplete !== null) {
+      // A baseline a check cannot use is not kept as one: its report says what it holds, and the run fails.
+      throw new Error(result.incomplete);
+    }
     if (spec.kind === "baseline") {
-      log.line(`${await unlessStopped(uploadDirectory(options.hub, dirs.captured, "capture", options.fetch))} baseline files uploaded`);
+      log.line(`${await unlessStopped(uploadDirectory(options.hub, result.reference, "capture", options.fetch))} baseline files uploaded`);
     }
 
-    const summary = { pages: compare?.pages?.totals ?? null, journeys: compare?.journeys?.totals ?? null, files: compare?.files?.totals ?? null };
+    const summary = { pages: pages?.totals ?? null, journeys: null, files: result.compare?.files?.totals ?? null, skipped: result.skipped.length };
     const found = compare !== null && differs(compare);
     outcome = { status: found ? "differs" : "passed", summary, reportPath: "report/index.html" };
   } catch (caught) {
@@ -356,31 +283,32 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     clearInterval(heartbeat);
   }
 
-  // A stop gives up steps that ran in the run's browser too, so it is closed, ending them, and clean-up has a fresh one.
-  if (options.signal?.aborted && browser !== undefined) {
-    await browser.close().catch(ignored);
-    browser = await engine.launch().catch(ignored);
-  }
-  await cleanUp(browser, spec, side, runtime, log);
+  // Closing the browser ends any step a stop gave up, so nothing it does lands after clean-up has removed the seeds.
   await browser?.close().catch(ignored);
+  await cleanUp(cleanUps, log);
   outcome = await settled(outcome);
   return { ...outcome, error: outcome.error ?? null, logTail: log.tail() };
 }
 
-/** Plays the side's clean-up in a context of its own; a failure is logged, as the run has ended already. */
-async function cleanUp(browser: Browser | undefined, spec: RunSpec, side: Side, runtime: ReturnType<typeof sideRuntime>, log: RunLog): Promise<void> {
-  const steps = spec.clean_up[side];
-  if (browser === undefined || steps.length === 0) {
+/** Runs each clean-up, the last registered first; a failure is logged and the rest still run, as the run has ended. */
+async function cleanUp(cleanUps: readonly { label: string; work: () => Promise<void> }[], log: RunLog): Promise<void> {
+  if (!cleanUps.length) {
     return;
   }
-  log.line(`clean-up (${steps.length})`);
-  let context: Awaited<ReturnType<Browser["newContext"]>> | undefined;
-  try {
-    context = await browser.newContext();
-    await playSteps(context, steps, runtime);
-  } catch (error) {
-    log.line(`clean-up failed: ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    await context?.close().catch(ignored);
+  log.line(`clean-up (${cleanUps.length})`);
+  for (const { label, work } of cleanUps.toReversed()) {
+    try {
+      await work();
+    } catch (error) {
+      log.line(`clean-up of ${label} failed: ${error instanceof Error ? error.message : String(error)}; the next run removes it`);
+    }
   }
+}
+
+/** When the baseline a check compared with was recorded, from its run.json. */
+async function recordedAt(result: FlowResult): Promise<string | null> {
+  return readFile(path.join(result.reference, "run.json"), "utf-8").then(
+    (text) => (JSON.parse(text) as { finishedAt?: string }).finishedAt ?? null,
+    () => null
+  );
 }

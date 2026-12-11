@@ -57,27 +57,20 @@ describe("bundled plugins", () => {
   });
 
   it("should load slides, the Microsoft 365 plugins and feedback scenarios whether or not they are ticked", () => {
-    expect(ALWAYS_ON_PLUGINS).toEqual([SLIDES_PLUGIN, "m365", "m365-files", "feedback-scenarios", "visual-regression"]);
+    expect(ALWAYS_ON_PLUGINS).toEqual([SLIDES_PLUGIN, "m365", "m365-files", "feedback-scenarios"]);
     expect(isAlwaysOn("slides")).toBe(true);
     expect(isAlwaysOn("m365")).toBe(true);
     expect(isAlwaysOn("m365-files")).toBe(true);
     expect(isAlwaysOn("feedback-scenarios")).toBe(true);
     expect(isAlwaysOn("welsh")).toBe(false);
-    expect(loadedBundled({})).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "visual-regression"]);
-    expect(loadedBundled({ AGENT_HUB_PLUGINS: "pcs" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "visual-regression"]);
+    expect(loadedBundled({})).toEqual(["slides", "m365", "m365-files", "feedback-scenarios"]);
+    expect(loadedBundled({ AGENT_HUB_PLUGINS: "pcs" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios"]);
   });
 
   it("should load welsh only when it is ticked, and an always-on one once when it is ticked too", () => {
-    expect(loadedBundled({ AGENT_HUB_PLUGINS: "pcs,welsh" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "visual-regression", "welsh"]);
-    expect(loadedBundled({ AGENT_HUB_PLUGINS: "slides,m365,welsh" })).toEqual([
-      "slides",
-      "m365",
-      "m365-files",
-      "feedback-scenarios",
-      "visual-regression",
-      "welsh"
-    ]);
-    expect(loadedBundled({ AGENT_HUB_PLUGINS: "slides" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "visual-regression"]);
+    expect(loadedBundled({ AGENT_HUB_PLUGINS: "pcs,welsh" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "welsh"]);
+    expect(loadedBundled({ AGENT_HUB_PLUGINS: "slides,m365,welsh" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "welsh"]);
+    expect(loadedBundled({ AGENT_HUB_PLUGINS: "slides" })).toEqual(["slides", "m365", "m365-files", "feedback-scenarios"]);
   });
 
   it("should copy the always-on plugins onto the pod when nothing is ticked", () => {
@@ -86,8 +79,8 @@ describe("bundled plugins", () => {
       copied.push(name);
       return `/copies/${name}`;
     });
-    expect(copied).toEqual(["slides", "m365", "m365-files", "feedback-scenarios", "visual-regression"]);
-    expect(dirs).toEqual(["/copies/slides", "/copies/m365", "/copies/m365-files", "/copies/feedback-scenarios", "/copies/visual-regression"]);
+    expect(copied).toEqual(["slides", "m365", "m365-files", "feedback-scenarios"]);
+    expect(dirs).toEqual(["/copies/slides", "/copies/m365", "/copies/m365-files", "/copies/feedback-scenarios"]);
   });
 
   it("should keep the copies beside the workspace, on the same disk", () => {
@@ -172,7 +165,7 @@ describe("bundled plugins", () => {
         return `/copies/${name}`;
       }
     );
-    expect(dirs).toEqual(["/copies/slides", "/copies/m365", "/copies/m365-files", "/copies/feedback-scenarios", "/copies/visual-regression"]);
+    expect(dirs).toEqual(["/copies/slides", "/copies/m365", "/copies/m365-files", "/copies/feedback-scenarios"]);
     expect(said).toEqual(["plugin welsh: could not copy it onto this pod: ENOSPC"]);
   });
 });

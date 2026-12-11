@@ -70,7 +70,7 @@ export interface ReportInput {
   pages: ReportPage[];
   journeys: ReportJourney[];
   files: ReportFile[];
-  about: { generatedAt: string; setupVersion: number; scope: string; baselineRecordedAt: string | null };
+  about: { generatedAt: string; scope: string; baselineRecordedAt: string | null };
 }
 
 const GOVUK = path.dirname(fileURLToPath(import.meta.resolve("govuk-frontend")));
@@ -98,7 +98,7 @@ function byLocale(a: string, b: string): number {
   return rank(a) - rank(b) || byCodePoint(a, b);
 }
 
-/** A name safe as a file name and in a link: what a set-up's ids already are, so only an odd one changes. */
+/** A name safe as a file name and in a link: what a page's id already is, so only an odd one changes. */
 const fileName = (id: string): string => id.replaceAll(/[^A-Za-z0-9._-]/g, "_");
 
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : url);
@@ -346,7 +346,7 @@ function writePageArea(site: Site, area: Area): void {
   const intro =
     area === "lists"
       ? "The pages that show a list, each captured on both services from the same seeded data."
-      : "The other pages the set-up pairs, each captured as the sign-in it names.";
+      : "The other pages, each captured on both services as the user it is viewed as.";
   layout(site, {
     file: `${area}.html`,
     active: `${area}.html`,
@@ -521,7 +521,7 @@ function writeJourneys(site: Site): void {
     active: "journeys.html",
     title: "Journeys",
     body: `<h1 class="govuk-heading-l">Journeys</h1>
-  <p class="govuk-body">The user flows the set-up describes, each step captured like a page, with a video of the whole journey.${checking ? " The target's run is compared step by step: the steps reached, their order, the page each lands on, and each step's page." : ""}</p>
+  <p class="govuk-body">The user flows the run played, each step captured like a page, with a video of the whole journey.${checking ? " The target's run is compared step by step: the steps reached, their order, the page each lands on, and each step's page." : ""}</p>
   ${filterBox("journeys-table", "journey or description")}
   <table class="govuk-table" id="journeys-table"><thead class="govuk-table__head"><tr class="govuk-table__row">
     <th class="govuk-table__header">Journey</th><th class="govuk-table__header">What it does</th><th class="govuk-table__header">Signed in as</th>
@@ -841,7 +841,7 @@ function aboutList(site: Site): string {
   if (input.target) {
     rows.push(["Target", `<code>${esc(input.target.url)}</code>`]);
   }
-  rows.push(["Scope", esc(input.about.scope)], ["Set-up version", esc(input.about.setupVersion)], ["Written", esc(input.about.generatedAt)]);
+  rows.push(["Scope", esc(input.about.scope)], ["Written", esc(input.about.generatedAt)]);
   if (input.about.baselineRecordedAt) {
     rows.push(["Baseline recorded", esc(input.about.baselineRecordedAt)]);
   }

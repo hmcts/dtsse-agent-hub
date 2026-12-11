@@ -38,6 +38,8 @@ COPY --chown=10001:10001 packages/ui-baseline/package.json ./packages/ui-baselin
 COPY --chown=10001:10001 packages/ui-baseline/src ./packages/ui-baseline/src
 COPY --chown=10001:10001 packages/visual-regression-runner/package.json ./packages/visual-regression-runner/
 COPY --chown=10001:10001 packages/visual-regression-runner/src ./packages/visual-regression-runner/src
+# The fixtures, route data and generated CaTH output both flows seed and capture from (the runner README says where from)
+COPY --chown=10001:10001 packages/visual-regression-runner/data ./packages/visual-regression-runner/data
 
 USER 10001
 WORKDIR /app/packages/visual-regression-runner

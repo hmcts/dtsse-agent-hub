@@ -1,6 +1,0 @@
-{
-  "name": "visual-regression",
-  "description": "Draft the set-up of a visual regression verification: the pages, journeys, files and sign-ins a run compares between a service and the one that replaces it",
-  "version": "0.1.0",
-  "author": { "name": "DTSSE team" }
-}

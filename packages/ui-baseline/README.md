@@ -19,8 +19,8 @@ The copy differs from the source in seven ways:
   itself, and nothing in the hub runs the engine from a command line;
 - `captureBatches` and `runJourneySuite` take an optional `signal`, whose abort closes the browser each launched and
   starts nothing more, so a run its pod is told to stop can clean up without captures or journeys still going;
-- `runJourneySuite` runs a suite built in memory, which the runner builds from a verification's set-up, where
-  `runJourneys` imports one from a module.
+- `runJourneySuite` runs a suite built in memory, where `runJourneys` imports one from a module. The hub runs no
+  journeys against deployed services, as ui-baseline runs none against a deployed pip.
 
 The report, `src/report/`, is not a copy. It is written for any verification, where CaTH's `report/make-report.mjs`
 describes CaTH against pip. Its look is CaTH's, taken at the same commit: `views/page.njk`, `views/report-page.njk`,

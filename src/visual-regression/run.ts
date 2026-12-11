@@ -38,8 +38,8 @@ export const RUN_STATUS_MEANINGS: Readonly<Record<RunStatus, string>> = {
   queued: "Waiting for its turn. A verification runs one run at a time.",
   running: "Capturing, comparing or writing its report.",
   passed: "A baseline that captured the reference service, or a check that found the new service matches it.",
-  differs: "A check that ran to the end and found pages, journeys or files that differ from the baseline. Open its report to see where.",
-  failed: "The run could not finish, such as when a service did not answer or a set-up step broke. Its error says why.",
+  differs: "A check that ran to the end and found pages, generated files or downloads that differ from the baseline. Open its report to see where.",
+  failed: "The run could not finish, such as when a service did not answer or seeding it failed. Its error says why.",
   cancelled: "The verification's owner, or whoever started the run, stopped it.",
   "timed-out": "It reached its time limit before it finished.",
   interrupted: "It stopped before it finished for a reason outside the run, such as its pod being moved off a node or its Job being lost. Start it again."

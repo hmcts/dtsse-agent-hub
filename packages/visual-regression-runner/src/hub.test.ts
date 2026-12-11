@@ -52,7 +52,7 @@ afterEach(() => {
 describe("createHubClient", () => {
   it("should fetch the run's spec with the run's token, checking its shape", async () => {
     // Arrange
-    const spec = specFor("https://service.test");
+    const spec = specFor();
     const { client, sent } = hubAnswering(json(spec));
 
     // Act
@@ -135,6 +135,38 @@ describe("createHubClient", () => {
     expect(first.next).toBe("pages/a.png");
     expect(second).toEqual({ files: [], next: null });
     expect(sent.map((call) => call.url.slice(call.url.lastIndexOf("/") + 1))).toEqual(["uploads", "baseline", "baseline?cursor=pages%2Fa.png"]);
+  });
+
+  it("should send seed tokens to the seeds route, in batches the hub takes", async () => {
+    // Arrange
+    const tokens = Array.from({ length: 51 }, (_, index) => ({ service: "cath" as const, token: `uic${String(index).padStart(8, "0")}` }));
+    const { client, sent } = hubAnswering(new Response(null, { status: 204 }), new Response(null, { status: 204 }), new Response(null, { status: 204 }));
+
+    // Act
+    await client.seeds({ recorded: [{ service: "pip", token: "uib0a1b2c" }] });
+    await client.seeds({ removed: tokens });
+
+    // Assert
+    expect(sent.map((request) => [request.method, request.url])).toEqual([
+      ["POST", "https://hub.test/api/visual-regression-runs/run%201/seeds"],
+      ["POST", "https://hub.test/api/visual-regression-runs/run%201/seeds"],
+      ["POST", "https://hub.test/api/visual-regression-runs/run%201/seeds"]
+    ]);
+    expect(sent[0]?.body).toEqual({ recorded: [{ service: "pip", token: "uib0a1b2c" }], removed: [] });
+    expect(sent[1]?.body).toEqual({ recorded: [], removed: tokens.slice(0, 50) });
+    expect(sent[2]?.body).toEqual({ recorded: [], removed: tokens.slice(50) });
+  });
+
+  it("should refuse seed tokens without trying again when the hub refuses them", async () => {
+    // Arrange
+    const { client, sent } = hubAnswering(json({ error: "the run has ended" }, 409));
+
+    // Act
+    const work = client.seeds({ recorded: [{ service: "pip", token: "uib0a1b2c" }] });
+
+    // Assert
+    await expect(work).rejects.toBeInstanceOf(HubRefused);
+    expect(sent).toHaveLength(1);
   });
 
   it("should try again when the hub cannot be reached or answers 5xx, pausing longer each time", async () => {

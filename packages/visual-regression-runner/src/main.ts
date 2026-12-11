@@ -7,10 +7,10 @@ import { runVerification } from "./run.ts";
 /**
  * The Job's process: one run, named by the orchestrator in `RUN_ID`, reported to the hub at `HUB_URL` with
  * `RUN_TOKEN`, and stopped by `RUN_DEADLINE`, the time the Job's own deadline stops the pod. SIGTERM stops the run at
- * once and still plays clean-up: as timed out past its deadline, as cancelled when the hub has said so, since deleting a
+ * once and still removes what it seeded: as timed out past its deadline, as cancelled when the hub has said so, since deleting a
  * cancelled run's Job sends one, and as interrupted when anything else sent it, such as a node drain.
- * `SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS=true` lets its steps reach services on private addresses, as HMCTS test
- * environments are from inside the cluster; each side's steps still reach only that side's own service.
+ * `SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS=true` lets its sign-ins and downloads reach services on private addresses, as
+ * HMCTS test environments are from inside the cluster; they still reach only the service and its sign-in origins.
  */
 
 function required(name: string): string {

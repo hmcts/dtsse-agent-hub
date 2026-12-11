@@ -3,6 +3,7 @@ import { HttpError } from "../../src/agent-api/http.ts";
 import * as orchestratorEndRoute from "../../src/app/api/orchestrator/visual-regression-runs/[runId]/end/route.ts";
 import * as runJobRoute from "../../src/app/api/orchestrator/visual-regression-runs/[runId]/job/route.ts";
 import * as claimRunsRoute from "../../src/app/api/orchestrator/visual-regression-runs/claim/route.ts";
+import * as seedsRoute from "../../src/app/api/visual-regression-runs/[runId]/seeds/route.ts";
 import { decodeEvent, HUB_CHANNEL } from "../../src/realtime/events.ts";
 import {
   cancelRun,
@@ -20,25 +21,14 @@ import {
   runSpec,
   startRun
 } from "../../src/visual-regression/run-store.ts";
-import { verificationSetup } from "../../src/visual-regression/setup.ts";
-import {
-  clearSecret,
-  currentSetup,
-  runSecrets,
-  saveSetup,
-  secretList,
-  secretNames,
-  setSecret,
-  setupVersion,
-  setVaultSecret
-} from "../../src/visual-regression/setup-store.ts";
-import { archiveVerification, createVerification, updateVerificationSettings } from "../../src/visual-regression/store.ts";
+import { reportRunSeeds } from "../../src/visual-regression/seed-store.ts";
+import { archiveVerification, createVerification } from "../../src/visual-regression/store.ts";
 import { sweepVisualRegression } from "../../src/visual-regression/sweep.ts";
 import { connect, insertUser, person, prisma, resetDatabase } from "./database.ts";
 import { orchestrator } from "./virtual-agent-suite.ts";
 
 /**
- * A verification's set-up, secrets and runs through Postgres. Alice owns the verification, Bob is on its team and Carol
+ * A verification's runs and the seeds they record, through Postgres. Alice owns the verification, Bob is on its team and Carol
  * is nobody to it.
  */
 
@@ -46,36 +36,10 @@ const ALICE = person("alice");
 const BOB = person("bob");
 const CAROL = person("carol");
 
-const PIP = "https://pip-frontend.test.platform.hmcts.net";
+const PIP = "https://pip-frontend.staging.platform.hmcts.net";
 const CATH = "https://cath.aat.platform.hmcts.net";
-const SECRET = "a session secret long enough to seal with, for these tests only";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const T0 = new Date("2026-12-03T09:00:00Z");
-
-const SETUP = verificationSetup.parse({ pages: [{ id: "home", reference: "/", target: "/" }] });
-const IDAM = "https://idam-web-public.aat.platform.hmcts.net";
-const CFT_PASSWORD = { vault: "cath-bootstrap-aat", secret: "cft-valid-test-account-password" };
-/** The hub's configuration for the AAT test accounts, as `VISUAL_REGRESSION_VAULT_SECRETS` holds it. */
-const VAULTS = {
-  VISUAL_REGRESSION_VAULT_SECRETS: JSON.stringify([
-    {
-      vault: "cath-bootstrap-aat",
-      secrets: ["cft-valid-test-account", "cft-valid-test-account-password"],
-      hosts: ["cath.aat.platform.hmcts.net", "pip-frontend.test.platform.hmcts.net", "idam-web-public.aat.platform.hmcts.net"]
-    }
-  ])
-};
-/** A set-up whose one sign-in goes through AAT IDAM with a vault secret, as CaTH's and pip's do. */
-const SIGNED_IN = verificationSetup.parse({
-  sign_ins: [
-    {
-      name: "verified",
-      reference: [{ goto: "/cft-login" }, { fill: "#password", value: "{{secret:cft_password}}" }],
-      target: [{ goto: "/cft-login" }, { fill: "#password", value: "{{secret:cft_password}}" }]
-    }
-  ],
-  pages: [{ id: "home", reference: "/", target: "/", view_as: "verified" }]
-});
 
 let verificationId = "";
 
@@ -86,11 +50,8 @@ beforeEach(async () => {
   }
   const made = await createVerification(prisma, ALICE.oid, {
     name: "CaTH release 4",
-    referenceUrl: PIP,
-    targetUrl: CATH,
     scope: "all",
     scopeValue: null,
-    signInOrigins: [],
     memberOids: [BOB.oid],
     retentionDays: 30
   });
@@ -136,222 +97,19 @@ async function recordedBaseline(at: Date = T0): Promise<string> {
   return run.id;
 }
 
-describe("visual regression set-up", () => {
-  it("should have no set-up until the owner saves one", async () => {
-    // Act
-    const setup = await currentSetup(prisma, BOB.oid, verificationId);
-
-    // Assert
-    expect(setup).toBeNull();
-  });
-
-  it("should save each set-up as the next version and keep the earlier ones", async () => {
-    // Arrange
-    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
-    const second = verificationSetup.parse({ pages: [...(SETUP.pages ?? []), { id: "faq", reference: "/faq", target: "/help" }] });
-
-    // Act
-    const saved = await saveSetup(prisma, ALICE.oid, verificationId, second, T0);
-
-    // Assert
-    expect(saved).toMatchObject({ version: 2, savedBy: { oid: ALICE.oid } });
-    expect((await currentSetup(prisma, BOB.oid, verificationId))?.setup.pages).toHaveLength(2);
-    expect((await setupVersion(prisma, BOB.oid, verificationId, 1)).setup.pages).toHaveLength(1);
-  });
-
-  it("should let the owner alone save a set-up, and hide it from someone off the team", async () => {
-    // Act
-    const statuses = [
-      await refusal(saveSetup(prisma, BOB.oid, verificationId, SETUP)),
-      await refusal(saveSetup(prisma, CAROL.oid, verificationId, SETUP)),
-      await refusal(currentSetup(prisma, CAROL.oid, verificationId))
-    ];
-
-    // Assert
-    expect(statuses).toEqual([403, 404, 404]);
-  });
-
-  it("should announce a saved set-up", async () => {
-    // Act
-    const heard = await announced(() => saveSetup(prisma, ALICE.oid, verificationId, SETUP));
-
-    // Assert
-    expect(heard).toEqual([verificationId]);
-  });
-});
-
-describe("visual regression secrets", () => {
-  it("should show the team the secrets' names and hand the values only to a run", async () => {
-    // Arrange
-    await setSecret(prisma, ALICE.oid, verificationId, { name: "pip_password", value: "hunter2" }, SECRET);
-    await setSecret(prisma, ALICE.oid, verificationId, { name: "cath_password", value: "correct horse" }, SECRET);
-
-    // Act
-    const names = await secretNames(prisma, BOB.oid, verificationId, SECRET);
-    const { values } = await runSecrets(prisma, verificationId, SECRET);
-
-    // Assert
-    expect(names).toEqual(["cath_password", "pip_password"]);
-    expect(values).toEqual({ pip_password: "hunter2", cath_password: "correct horse" });
-    const stored = await prisma.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { secrets: true } });
-    expect(stored.secrets).not.toContain("hunter2");
-  });
-
-  it("should clear a secret, and store nothing once none are left", async () => {
-    // Arrange
-    await setSecret(prisma, ALICE.oid, verificationId, { name: "pip_password", value: "hunter2" }, SECRET);
-
-    // Act
-    const names = await clearSecret(prisma, ALICE.oid, verificationId, "pip_password", SECRET);
-
-    // Assert
-    expect(names).toEqual([]);
-    const stored = await prisma.visualRegressionVerification.findUniqueOrThrow({ where: { id: verificationId }, select: { secrets: true } });
-    expect(stored.secrets).toBeNull();
-  });
-
-  it("should let the owner alone change a secret", async () => {
-    // Act
-    const status = await refusal(setSecret(prisma, BOB.oid, verificationId, { name: "pip_password", value: "x" }, SECRET));
-
-    // Assert
-    expect(status).toBe(403);
-  });
-
-  it("should keep a vault secret as a reference the team can see, in place of a value pasted under the same name", async () => {
-    // Arrange
-    await setSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", value: "pasted" }, SECRET);
-    await setSecret(prisma, ALICE.oid, verificationId, { name: "token", value: "t" }, SECRET);
-
-    // Act
-    const saved = await setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, VAULTS);
-    const seen = await secretList(prisma, BOB.oid, verificationId, SECRET);
-    const forRun = await runSecrets(prisma, verificationId, SECRET);
-
-    // Assert
-    expect(saved).toEqual(seen);
-    expect(seen).toEqual([
-      { name: "cft_password", source: CFT_PASSWORD },
-      { name: "token", source: null }
-    ]);
-    expect(forRun.values).toEqual({ token: "t" });
-    expect(forRun.vault).toEqual({ cft_password: CFT_PASSWORD });
-  });
-
-  it("should replace a vault secret with a value pasted under its name, and clear either kind", async () => {
-    // Arrange
-    await setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, VAULTS);
-
-    // Act
-    const pasted = await setSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", value: "hunter2" }, SECRET);
-    await setVaultSecret(
-      prisma,
-      ALICE.oid,
-      verificationId,
-      { name: "cft_user", vault: "cath-bootstrap-aat", secret: "cft-valid-test-account" },
-      SECRET,
-      VAULTS
-    );
-    const cleared = await clearSecret(prisma, ALICE.oid, verificationId, "cft_user", SECRET);
-
-    // Assert
-    expect(pasted).toEqual([{ name: "cft_password", source: null }]);
-    expect(cleared).toEqual([{ name: "cft_password", source: null }]);
-    expect((await runSecrets(prisma, verificationId, SECRET)).vault).toEqual({});
-  });
-
-  it("should refuse a vault secret the hub does not offer, and any while its configuration cannot be read", async () => {
-    // Act
-    const unoffered = await refusal(
-      setVaultSecret(prisma, ALICE.oid, verificationId, { name: "sso", vault: "cath-bootstrap-aat", secret: "sso-client-secret" }, SECRET, VAULTS)
-    );
-    const unreadable = await refusal(
-      setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, { VISUAL_REGRESSION_VAULT_SECRETS: "[" })
-    );
-
-    // Assert
-    expect([unoffered, unreadable]).toEqual([400, 503]);
-    expect(await secretNames(prisma, ALICE.oid, verificationId, SECRET)).toEqual([]);
-  });
-});
-
-describe("visual regression runs that read vault secrets", () => {
-  beforeEach(async () => {
-    await saveSetup(prisma, ALICE.oid, verificationId, SIGNED_IN, T0);
-    await setVaultSecret(prisma, ALICE.oid, verificationId, { name: "cft_password", ...CFT_PASSWORD }, SECRET, VAULTS);
-  });
-
-  async function withSignInServices(origins: string[], targetUrl = CATH): Promise<void> {
-    await updateVerificationSettings(prisma, ALICE.oid, verificationId, {
-      name: "CaTH release 4",
-      referenceUrl: PIP,
-      targetUrl,
-      scope: "all",
-      scopeValue: null,
-      signInOrigins: origins,
-      retentionDays: 30
-    });
-  }
-
-  it("should start a run whose services and sign-in services are all hosts the vault allows, and read the secret into its spec", async () => {
-    // Arrange
-    await withSignInServices([IDAM]);
-    const read = vi.fn(async () => "hunter2");
-    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0, VAULTS);
-    await claimRuns(prisma, 10, T0);
-
-    // Act
-    const spec = await runSpec(prisma, run.id, SECRET, { read, environment: VAULTS });
-
-    // Assert
-    expect(read).toHaveBeenCalledWith(CFT_PASSWORD);
-    expect(spec.secrets).toEqual({ cft_password: "hunter2" });
-    expect(spec.sign_in_origins).toEqual([IDAM]);
-  });
-
-  it("should refuse to start a run that would send a vault secret to a host its vault does not allow, saying which", async () => {
-    // Arrange
-    await withSignInServices([IDAM, "https://login.example.com"]);
-
-    // Act
-    const work = startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0, VAULTS);
-
-    // Assert
-    await expect(work).rejects.toThrow(
-      new HttpError(409, "the secret cft_password reads cath-bootstrap-aat, whose secrets may not be sent to login.example.com")
-    );
-  });
-
-  it("should refuse a run's spec, and read nothing, once its vault secret is no longer allowed", async () => {
-    // Arrange
-    await withSignInServices([IDAM]);
-    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0, VAULTS);
-    await claimRuns(prisma, 10, T0);
-    const read = vi.fn(async () => "hunter2");
-
-    // Act
-    const status = await refusal(runSpec(prisma, run.id, SECRET, { read, environment: {} }));
-
-    // Assert
-    expect(status).toBe(409);
-    expect(read).not.toHaveBeenCalled();
-  });
-});
-
 describe("visual regression runs", () => {
-  beforeEach(async () => {
-    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
-  });
-
-  it("should refuse a run before the set-up is saved", async () => {
+  it("should start a run with no set-up, on the fixed comparison's addresses whatever the verification recorded", async () => {
     // Arrange
-    await prisma.visualRegressionVerification.update({ where: { id: verificationId }, data: { setupVersion: null } });
+    await prisma.visualRegressionVerification.update({
+      where: { id: verificationId },
+      data: { referenceUrl: "https://pip-frontend.test.platform.hmcts.net", targetUrl: "https://cath-pr-812.preview.platform.hmcts.net" }
+    });
 
     // Act
-    const status = await refusal(startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }));
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
 
     // Assert
-    expect(status).toBe(409);
+    expect(run).toMatchObject({ status: "queued", referenceUrl: PIP, targetUrl: CATH });
   });
 
   it("should refuse a check before there is a baseline to compare with", async () => {
@@ -362,7 +120,7 @@ describe("visual regression runs", () => {
     expect(status).toBe(409);
   });
 
-  it("should queue a run for anyone on the team, with the verification's addresses, scope and set-up as they are now", async () => {
+  it("should queue a run for anyone on the team, with the verification's scope as it is now", async () => {
     // Act
     const run = await startRun(prisma, BOB.oid, verificationId, { kind: "baseline", scope: null }, T0);
 
@@ -375,7 +133,6 @@ describe("visual regression runs", () => {
       targetUrl: CATH,
       scope: "all",
       scopeValue: null,
-      setupVersion: 1,
       baselineRunId: null,
       cancellable: true
     });
@@ -595,10 +352,6 @@ describe("visual regression runs", () => {
 });
 
 describe("sweepVisualRegression with runs", () => {
-  beforeEach(async () => {
-    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
-  });
-
   it("should delete expired runs and their files, and keep the current baseline", async () => {
     // Arrange
     const baseline = await recordedBaseline(T0);
@@ -671,13 +424,162 @@ describe("sweepVisualRegression with runs", () => {
     expect(deleted).toEqual([`verifications/${verificationId}/runs/${baseline}/`]);
     expect(await prisma.visualRegressionRun.count()).toBe(0);
   });
+
+  it("should warn of seeds unremoved for more than a day, and keep a deleted run's seeds as leftovers", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimRuns(prisma, 10, T0);
+    await endRun(prisma, run.id, { status: "failed", error: "pip did not answer" }, T0);
+    await prisma.visualRegressionSeed.createMany({
+      data: [
+        { service: "pip", token: "uib0000aa", runId: run.id, recordedAt: T0 },
+        { service: "cath", token: "uicrecent", runId: run.id, recordedAt: new Date(T0.getTime() + 31 * DAY_MS - 1000) },
+        { service: "cath", token: "uicgone", runId: run.id, recordedAt: T0, removedAt: T0 }
+      ]
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    // Act
+    await sweepVisualRegression(prisma, { now: new Date(T0.getTime() + 31 * DAY_MS), deleteRunFiles: async () => undefined });
+
+    // Assert
+    const warned = warn.mock.calls.map(([message]) => String(message));
+    warn.mockRestore();
+    expect(warned).toEqual([
+      `visual regression sweep: 1 seeded run tokens have gone unremoved for more than 24 hours: pip uib0000aa (run ${run.id}, recorded ${T0.toISOString()})`
+    ]);
+    const seeds = await prisma.visualRegressionSeed.findMany({ select: { token: true, runId: true }, orderBy: { token: "asc" } });
+    expect(seeds).toEqual([
+      { token: "uib0000aa", runId: null },
+      { token: "uicgone", runId: null },
+      { token: "uicrecent", runId: null }
+    ]);
+  });
+});
+
+describe("a run's seeds", () => {
+  async function running(): Promise<{ id: string; token: string }> {
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    const [claimed] = await claimRuns(prisma, 10, T0);
+    return { id: run.id, token: claimed?.token ?? "" };
+  }
+
+  async function stored(): Promise<{ service: string; token: string; runId: string | null; removed: boolean }[]> {
+    const rows = await prisma.visualRegressionSeed.findMany({ orderBy: [{ service: "asc" }, { token: "asc" }] });
+    return rows.map((row) => ({ service: row.service, token: row.token, runId: row.runId, removed: row.removedAt !== null }));
+  }
+
+  it("should record a run's token, again as nothing, and mark it removed when the run says so", async () => {
+    // Arrange
+    const run = await running();
+
+    // Act
+    await reportRunSeeds(prisma, run.id, { recorded: [{ service: "pip", token: "uib1a2b3c" }], removed: [] }, T0);
+    await reportRunSeeds(prisma, run.id, { recorded: [{ service: "pip", token: "uib1a2b3c" }], removed: [] }, T0);
+    const before = await stored();
+    await reportRunSeeds(prisma, run.id, { recorded: [], removed: [{ service: "pip", token: "uib1a2b3c" }] }, T0);
+
+    // Assert
+    expect(before).toEqual([{ service: "pip", token: "uib1a2b3c", runId: run.id, removed: false }]);
+    expect(await stored()).toEqual([{ service: "pip", token: "uib1a2b3c", runId: run.id, removed: true }]);
+  });
+
+  it("should keep a token removed that was never recorded as removed, with the run that removed it", async () => {
+    // Arrange
+    const run = await running();
+
+    // Act
+    await reportRunSeeds(prisma, run.id, { recorded: [], removed: [{ service: "cath", token: "uicfound" }] }, T0);
+
+    // Assert
+    expect(await stored()).toEqual([{ service: "cath", token: "uicfound", runId: run.id, removed: true }]);
+  });
+
+  it("should refuse a token another run holds unremoved, and let a run take one that was removed", async () => {
+    // Arrange
+    const run = await running();
+    const earlier = await prisma.visualRegressionVerification.create({ data: { ownerOid: ALICE.oid, name: "Earlier", referenceUrl: PIP, targetUrl: CATH } });
+    const other = await startRun(prisma, ALICE.oid, earlier.id, { kind: "baseline", scope: null }, T0);
+    await prisma.visualRegressionSeed.createMany({
+      data: [
+        { service: "pip", token: "uib0000aa", runId: other.id, recordedAt: T0 },
+        { service: "pip", token: "uib0000bb", runId: other.id, recordedAt: T0, removedAt: T0 }
+      ]
+    });
+
+    // Act
+    const status = await refusal(reportRunSeeds(prisma, run.id, { recorded: [{ service: "pip", token: "uib0000aa" }], removed: [] }, T0));
+    await reportRunSeeds(prisma, run.id, { recorded: [{ service: "pip", token: "uib0000bb" }], removed: [] }, T0);
+
+    // Assert
+    expect(status).toBe(409);
+    expect(await stored()).toEqual([
+      { service: "pip", token: "uib0000aa", runId: other.id, removed: false },
+      { service: "pip", token: "uib0000bb", runId: run.id, removed: false }
+    ]);
+  });
+
+  it("should refuse seeds from a run that is not running", async () => {
+    // Arrange
+    const queued = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+
+    // Act
+    const status = await refusal(reportRunSeeds(prisma, queued.id, { recorded: [{ service: "pip", token: "uib1a2b3c" }], removed: [] }, T0));
+
+    // Assert
+    expect(status).toBe(409);
+    expect(await stored()).toEqual([]);
+  });
+
+  describe("through the runner's route", () => {
+    beforeEach(() => {
+      vi.stubEnv("VIRTUAL_AGENTS_ENABLED", "true");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function post(runId: string, token: string, body: unknown): Promise<Response> {
+      const request = new Request(`http://hub/api/visual-regression-runs/${runId}/seeds`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      return seedsRoute.POST(request, { params: Promise.resolve({ runId }) });
+    }
+
+    it("should record and remove a running run's seeds with its own token, answering 204", async () => {
+      // Arrange
+      const run = await running();
+
+      // Act
+      const recorded = await post(run.id, run.token, { recorded: [{ service: "cath", token: "uicm4x7k2p" }], removed: [] });
+      const removed = await post(run.id, run.token, { recorded: [], removed: [{ service: "cath", token: "uicm4x7k2p" }] });
+
+      // Assert
+      expect([recorded.status, removed.status]).toEqual([204, 204]);
+      expect(await stored()).toEqual([{ service: "cath", token: "uicm4x7k2p", runId: run.id, removed: true }]);
+    });
+
+    it("should refuse another token, and the run's own once it has ended, recording nothing", async () => {
+      // Arrange
+      const run = await running();
+      const body = { recorded: [{ service: "pip", token: "uib1a2b3c" }], removed: [] };
+
+      // Act
+      const wrong = await post(run.id, `ahr_${"A".repeat(43)}`, body);
+      await endRun(prisma, run.id, { status: "passed" }, T0);
+      const ended = await post(run.id, run.token, body);
+
+      // Assert
+      expect([wrong.status, ended.status]).toEqual([401, 401]);
+      expect(await stored()).toEqual([]);
+    });
+  });
 });
 
 describe("a run's runner", () => {
-  beforeEach(async () => {
-    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
-  });
-
   it("should accept the token minted for a run while it runs, and no other", async () => {
     // Arrange
     const first = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
@@ -711,37 +613,96 @@ describe("a run's runner", () => {
     expect(stored.runTokenHash).toBeNull();
   });
 
-  it("should give a check's runner the set-up it started with, its secrets and its baseline", async () => {
+  it("should give a check's runner the fixed comparison, its scope, every fixed secret and its baseline", async () => {
     // Arrange
-    await setSecret(prisma, ALICE.oid, verificationId, { name: "pip_password", value: "hunter2" }, SECRET);
     const baseline = await recordedBaseline(T0);
     const check = await startRun(prisma, BOB.oid, verificationId, { kind: "check", scope: { scope: "route", scopeValue: "/" } }, T0);
-    await saveSetup(prisma, ALICE.oid, verificationId, verificationSetup.parse({}), T0);
     await claimRuns(prisma, 10, T0);
+    const read = vi.fn(async ({ vault, secret }: { vault: string; secret: string }) => `value of ${vault}/${secret}`);
 
     // Act
-    const spec = await runSpec(prisma, check.id, SECRET);
+    const spec = await runSpec(prisma, check.id, { read });
 
     // Assert
     expect(spec).toMatchObject({
       run_id: check.id,
+      verification_id: verificationId,
       kind: "check",
       reference_url: PIP,
       target_url: CATH,
+      endpoints: { cath_api: "https://cath-api.aat.platform.hmcts.net" },
       scope: "route",
       scope_value: "/",
-      setup_version: 1,
-      secrets: { pip_password: "hunter2" },
+      seeds: { leftover: [], active: [] },
       baseline: { run_id: baseline, report_path: `runs/${baseline}/report` }
     });
-    expect(spec.pages.map((page) => page.id)).toEqual(["home"]);
+    expect(spec.secrets.idam_user).toBe("value of cath-bootstrap-aat/cft-valid-test-account");
+    expect(spec.secrets.pip_storage_connection_string).toBe("value of pip-ss-kv-stg/shared-storageaccount-connection-string");
+    expect(read).toHaveBeenCalledTimes(Object.keys(spec.secrets).length);
+    expect(spec).not.toHaveProperty("setup_version");
+  });
+
+  it("should refuse the spec with 503, naming the vault and secret and no value, when a vault refuses", async () => {
+    // Arrange
+    const run = await startRun(prisma, ALICE.oid, verificationId, { kind: "baseline", scope: null }, T0);
+    await claimRuns(prisma, 10, T0);
+    const read = vi.fn(async ({ vault, secret }: { vault: string; secret: string }) => {
+      if (vault === "pip-ss-kv-stg") {
+        throw new Error(`could not read ${vault}/${secret}: the hub may not read it`);
+      }
+      return "hunter2";
+    });
+
+    // Act
+    const failure = await runSpec(prisma, run.id, { read }).catch((error: unknown) => error);
+
+    // Assert
+    expect(failure).toBeInstanceOf(HttpError);
+    expect((failure as HttpError).status).toBe(503);
+    expect((failure as HttpError).message).toBe(
+      "the hub could not read the run's secrets: could not read pip-ss-kv-stg/shared-storageaccount-connection-string: the hub may not read it"
+    );
+    expect((failure as HttpError).message).not.toContain("hunter2");
+  });
+
+  it("should tell a runner the leftovers to remove and the other runs' seeds to leave alone", async () => {
+    // Arrange
+    const ended = await recordedBaseline(T0);
+    await prisma.visualRegressionSeed.createMany({
+      data: [
+        { service: "pip", token: "uib000001", runId: ended, recordedAt: T0 },
+        { service: "cath", token: "uicorphan", runId: null, recordedAt: new Date(T0.getTime() + 1) },
+        { service: "pip", token: "uib000002", runId: ended, recordedAt: T0, removedAt: T0 }
+      ]
+    });
+    const other = await prisma.visualRegressionVerification.create({ data: { ownerOid: ALICE.oid, name: "Other", referenceUrl: PIP, targetUrl: CATH } });
+    const elsewhere = await startRun(prisma, ALICE.oid, other.id, { kind: "baseline", scope: null }, T0);
+    const mine = await startRun(prisma, ALICE.oid, verificationId, { kind: "check", scope: null }, T0);
+    await claimRuns(prisma, 10, T0);
+    await prisma.visualRegressionSeed.createMany({
+      data: [
+        { service: "cath", token: "uicactive", runId: elsewhere.id, recordedAt: T0 },
+        { service: "cath", token: "uicmine", runId: mine.id, recordedAt: T0 }
+      ]
+    });
+
+    // Act
+    const spec = await runSpec(prisma, mine.id, { read: async () => "value" });
+
+    // Assert
+    expect(spec.seeds).toEqual({
+      leftover: [
+        { service: "pip", token: "uib000001" },
+        { service: "cath", token: "uicorphan" }
+      ],
+      active: [{ service: "cath", token: "uicactive" }]
+    });
   });
 });
 
 describe("the orchestrator's runs", () => {
   beforeEach(async () => {
     vi.stubEnv("VIRTUAL_AGENTS_ENABLED", "true");
-    await saveSetup(prisma, ALICE.oid, verificationId, SETUP, T0);
   });
 
   afterEach(() => {

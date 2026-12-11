@@ -33,11 +33,10 @@ function view(overrides: Partial<VerificationView> = {}): VerificationView {
     name: "CaTH release 4",
     owner: OWNER,
     access: "owner",
-    referenceUrl: "https://pip-frontend.test.platform.hmcts.net",
+    referenceUrl: "https://pip-frontend.staging.platform.hmcts.net",
     targetUrl: "https://cath.aat.platform.hmcts.net",
     scope: "all",
     scopeValue: null,
-    signInOrigins: [],
     retentionDays: 30,
     archivedAt: null,
     createdAt: "2026-12-01T09:00:00.000Z",
@@ -53,7 +52,7 @@ function summary(overrides: Partial<VerificationSummary> = {}): VerificationSumm
     name: "CaTH release 4",
     owner: OWNER,
     access: "owner",
-    referenceUrl: "https://pip-frontend.test.platform.hmcts.net",
+    referenceUrl: "https://pip-frontend.staging.platform.hmcts.net",
     targetUrl: "https://cath.aat.platform.hmcts.net",
     scope: "all",
     scopeValue: null,
@@ -116,8 +115,10 @@ describe("the tool's landing page", () => {
       .getAllByRole("row")
       .slice(1);
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining("CaTH release 4yourscath.aat.platform.hmcts.net against pip-frontend.test.platform.hmcts.netEverything"),
-      expect.stringContaining("Lists onlySam Smith'scath.aat.platform.hmcts.net against pip-frontend.test.platform.hmcts.netList type: CIVIL_DAILY_CAUSE_LIST")
+      expect.stringContaining("CaTH release 4yourscath.aat.platform.hmcts.net against pip-frontend.staging.platform.hmcts.netEverything"),
+      expect.stringContaining(
+        "Lists onlySam Smith'scath.aat.platform.hmcts.net against pip-frontend.staging.platform.hmcts.netList type: CIVIL_DAILY_CAUSE_LIST"
+      )
     ]);
     expect(
       within(rows[0] as HTMLElement)
@@ -164,23 +165,23 @@ describe("the new verification wizard", () => {
 
   it("should refuse a narrowed scope with a value a check would not take", async () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
-    fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Ticket 743" } });
-    fireEvent.click(screen.getByLabelText("One ticket's pages"));
-    fireEvent.change(screen.getByLabelText("Ticket"), { target: { value: "VIBE-743" } });
+    fireEvent.change(screen.getByLabelText("Verification name"), { target: { value: "Civil lists" } });
+    fireEvent.click(screen.getByLabelText("One list type"));
+    fireEvent.change(screen.getByLabelText("List type"), { target: { value: "civil" } });
 
     await click("Next");
 
     expect(heading()).toBe("Step 1 of 3: Verification");
-    expect(screen.getByRole("alert").textContent).toMatch(/^Ticket is not in the shape a check takes/);
+    expect(screen.getByRole("alert").textContent).toMatch(/^List type is not in the shape a check takes/);
   });
 
-  it("should compare CaTH AAT against pip test through their IDAMs, with no address to enter", () => {
+  it("should compare CaTH AAT against pip staging through AAT IDAM, with no address to enter", () => {
     render(<VerificationWizard actions={{ create }} viewerOid="viewer" />);
 
     expect(screen.queryByRole("textbox", { name: /address|sign-in/i })).toBeNull();
-    expect(screen.getByText("pip, https://pip-frontend.test.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText("pip, https://pip-frontend.staging.platform.hmcts.net")).toBeTruthy();
     expect(screen.getByText("CaTH, https://cath.aat.platform.hmcts.net")).toBeTruthy();
-    expect(screen.getByText(/^https:\/\/hmcts-access\.aat\.platform\.hmcts\.net, .*idam-web-public\.perftest\.platform\.hmcts\.net$/)).toBeTruthy();
+    expect(screen.getByText("https://hmcts-access.aat.platform.hmcts.net, https://idam-web-public.aat.platform.hmcts.net")).toBeTruthy();
   });
 
   it("should create the verification from all three steps and link to it", async () => {
@@ -200,16 +201,8 @@ describe("the new verification wizard", () => {
 
     expect(create).toHaveBeenCalledWith({
       name: "CaTH release 4",
-      reference_url: "https://pip-frontend.test.platform.hmcts.net",
-      target_url: "https://cath.aat.platform.hmcts.net",
       scope: "list-type",
       scope_value: "CIVIL_DAILY_CAUSE_LIST",
-      sign_in_origins: [
-        "https://hmcts-access.aat.platform.hmcts.net",
-        "https://idam-web-public.aat.platform.hmcts.net",
-        "https://hmcts-access.perftest.platform.hmcts.net",
-        "https://idam-web-public.perftest.platform.hmcts.net"
-      ],
       member_oids: [],
       retention_days: 14
     });
@@ -237,11 +230,6 @@ describe("a verification's page", () => {
       setMembers: vi.fn().mockResolvedValue({ ok: true, members: [] }),
       updateSettings: vi.fn().mockResolvedValue({ ok: true, verification: view() }),
       archive: vi.fn().mockResolvedValue({ ok: true }),
-      saveSetup: vi.fn(),
-      draftSetup: vi.fn(),
-      setSecret: vi.fn(),
-      setVaultSecret: vi.fn(),
-      clearSecret: vi.fn(),
       startRun: vi.fn(),
       cancelRun: vi.fn()
     };
@@ -255,26 +243,30 @@ describe("a verification's page", () => {
 
   it("should show the owner every tab and a member all but the settings", () => {
     const { rerender } = render(<VerificationPage verification={view()} tab="overview" actions={actions()} />);
-    expect(tabs()).toEqual(["Overview", "Set-up", "Runs", "People", "Settings"]);
+    expect(tabs()).toEqual(["Overview", "Runs", "People", "Settings"]);
 
     rerender(<VerificationPage verification={view({ access: "member" })} tab="overview" actions={actions()} />);
-    expect(tabs()).toEqual(["Overview", "Set-up", "Runs", "People"]);
+    expect(tabs()).toEqual(["Overview", "Runs", "People"]);
   });
 
-  it("should say which two services it compares and how much of them", () => {
+  it("should say which two services it compares, what its runs do on them, and how much of them", () => {
     render(<VerificationPage verification={view()} tab="overview" actions={actions()} />);
 
-    expect(screen.getByText("https://pip-frontend.test.platform.hmcts.net")).toBeTruthy();
-    expect(screen.getByText("https://cath.aat.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText("pip, https://pip-frontend.staging.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText("CaTH, https://cath.aat.platform.hmcts.net")).toBeTruthy();
+    expect(screen.getByText(/^A baseline seeds pip with courts and lists of its own, signs in with CaTH.s AAT test account/)).toBeTruthy();
+    expect(screen.getByText(/^A check seeds CaTH/)).toBeTruthy();
+    expect(screen.getByText("Either removes everything it seeded when it ends, however it ends.")).toBeTruthy();
     expect(screen.getByText("Everything")).toBeTruthy();
   });
 
-  it("should say there are no runs yet, and start none before a set-up is saved", () => {
-    render(<VerificationPage verification={view()} tab="runs" data={{ runs: [], hasSetup: false }} actions={actions()} />);
+  it("should say there are no runs yet, and offer a baseline but no check before one is recorded", () => {
+    render(<VerificationPage verification={view()} tab="runs" data={{ runs: [] }} actions={actions()} />);
 
     expect(screen.getByText("No runs yet.")).toBeTruthy();
-    expect(screen.getByText("Save a set-up before the first run.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Record a baseline" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Record a baseline of the reference service before the first check.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Record a baseline" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Run a check" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("should let the owner change the team, and only show it to a member", () => {
@@ -286,12 +278,12 @@ describe("a verification's page", () => {
     expect(screen.getByText("Olive Owner")).toBeTruthy();
   });
 
-  it("should save the settings whole, both addresses included", async () => {
+  it("should save the settings whole, with no address to send", async () => {
     const mocked = actions();
-    render(<VerificationPage verification={view({ signInOrigins: ["https://idam-web-public.aat.platform.hmcts.net"] })} tab="settings" actions={mocked} />);
+    render(<VerificationPage verification={view()} tab="settings" actions={mocked} />);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "CaTH release 5" } });
-    fireEvent.click(screen.getByLabelText("One journey"));
-    fireEvent.change(screen.getByLabelText("Journey"), { target: { value: "subscription-basket" } });
+    fireEvent.click(screen.getByLabelText("One page"));
+    fireEvent.change(screen.getByLabelText("Page"), { target: { value: "/summary-of-publications" } });
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
@@ -301,16 +293,8 @@ describe("a verification's page", () => {
       verificationId: "v1",
       settings: {
         name: "CaTH release 5",
-        reference_url: "https://pip-frontend.test.platform.hmcts.net",
-        target_url: "https://cath.aat.platform.hmcts.net",
-        scope: "journey",
-        scope_value: "subscription-basket",
-        sign_in_origins: [
-          "https://hmcts-access.aat.platform.hmcts.net",
-          "https://idam-web-public.aat.platform.hmcts.net",
-          "https://hmcts-access.perftest.platform.hmcts.net",
-          "https://idam-web-public.perftest.platform.hmcts.net"
-        ],
+        scope: "route",
+        scope_value: "/summary-of-publications",
         retention_days: 30
       }
     });

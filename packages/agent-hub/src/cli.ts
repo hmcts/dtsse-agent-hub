@@ -19,7 +19,6 @@ import { m365 } from "./cli/m365.ts";
 import { notify } from "./cli/notify.ts";
 import { disable, enable, setup, status, transcript } from "./cli/session.ts";
 import { video } from "./cli/video.ts";
-import { visualRegression } from "./cli/visual-regression.ts";
 import { autoEnable, bridge, hook, stopWorker } from "./cli/workers.ts";
 import type { Env } from "./env.ts";
 import { CLI } from "./envelope.ts";
@@ -148,12 +147,6 @@ export const USAGE = `usage: ${CLI} <command> [args]
   feedback scenarios test <projectId> [--scenario <id|title|jira key>]
                               try the project's scenarios, or one, on the hub's runner and print each as
                               PASS or FAIL with the steps it got through and its error; exits 1 if any failed
-  visual-regression setup get <verificationId>
-                              in a conversation started to draft a visual regression verification's set-up:
-                              print the verification, its current set-up and its secrets' names
-  visual-regression setup put <verificationId> <file.json>
-                              save the file as the verification's next set-up, for its owner to review; the hub
-                              refuses it whole, one problem to a line, or says which version it saved
   jira export <export-id> --project P --type T [--labels a,b] [--document ID]
                               in a CFT Workspace conversation: create the Jira ticket for an export the
                               user asked for with twg, signing in first if it is not, and report it; run
@@ -218,7 +211,6 @@ export const COMMANDS: Record<string, Command> = {
   notify,
   video,
   feedback,
-  "visual-regression": visualRegression,
   jira,
   github,
   confluence,

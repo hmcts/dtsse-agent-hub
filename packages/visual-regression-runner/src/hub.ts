@@ -1,4 +1,4 @@
-import { type RunSpec, runSpecSchema, withoutTrailingSlashes } from "./spec.ts";
+import { type RunSpec, runSpecSchema, type SeedToken, withoutTrailingSlashes } from "./spec.ts";
 
 /**
  * The runner's calls to the hub, each with the run's own token: `/api/visual-regression-runs/{runId}/…`. A run lasts
@@ -35,6 +35,16 @@ export interface HubClient {
   uploadUrls: (paths: readonly string[]) => Promise<Record<string, string>>;
   /** One page of the baseline's captured files, with read-only addresses, and where the next page starts. */
   baselineFiles: (cursor: string | null) => Promise<{ files: SignedFile[]; next: string | null }>;
+  /**
+   * Tells the hub of seed tokens: `recorded`, the run's own, before anything is seeded under it, so nothing it seeds
+   * goes untracked; `removed`, any whose removal the run has confirmed, its own or another's.
+   */
+  seeds: (body: SeedsReport) => Promise<void>;
+}
+
+export interface SeedsReport {
+  recorded?: readonly SeedToken[];
+  removed?: readonly SeedToken[];
 }
 
 export interface HubClientOptions {
@@ -56,6 +66,8 @@ export class HubRefused extends Error {
 }
 
 const RETRY_MS = 2_000;
+/** The most of each list the hub's seeds route takes at once. */
+const SEEDS_BATCH = 50;
 /**
  * The longest error the hub keeps (`MAX_RUN_ERROR` in the hub's src/visual-regression/limits.ts), which refuses a
  * longer one. A Playwright error with its call log passes it easily, so the end is cut to fit rather than refused.
@@ -121,6 +133,13 @@ export function createHubClient(options: HubClientOptions): HubClient {
     },
     uploadUrls: async (paths) => ((await call("POST", "uploads", { paths })) as { urls: Record<string, string> }).urls,
     baselineFiles: async (cursor) =>
-      (await call("GET", cursor === null ? "baseline" : `baseline?cursor=${encodeURIComponent(cursor)}`)) as Awaited<ReturnType<HubClient["baselineFiles"]>>
+      (await call("GET", cursor === null ? "baseline" : `baseline?cursor=${encodeURIComponent(cursor)}`)) as Awaited<ReturnType<HubClient["baselineFiles"]>>,
+    seeds: async (body) => {
+      const recorded = body.recorded ?? [];
+      const removed = body.removed ?? [];
+      for (let start = 0; start < Math.max(recorded.length, removed.length, 1); start += SEEDS_BATCH) {
+        await call("POST", "seeds", { recorded: recorded.slice(start, start + SEEDS_BATCH), removed: removed.slice(start, start + SEEDS_BATCH) });
+      }
+    }
   };
 }

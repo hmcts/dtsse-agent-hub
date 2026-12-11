@@ -217,11 +217,10 @@ describe("migrate", () => {
       "user",
       "virtual_agent",
       "virtual_agent_login",
-      "visual_regression_drafting",
       "visual_regression_member",
       "visual_regression_person",
       "visual_regression_run",
-      "visual_regression_setup",
+      "visual_regression_seed",
       "visual_regression_verification"
     ]);
   });
@@ -1285,6 +1284,88 @@ describe("the conversation item columns migration", () => {
       )
     ).toEqual([]);
     expect(await query(DROPPED, `SELECT title FROM "assistant_conversation"`)).toEqual([{ title: "written" }]);
+  });
+});
+
+describe("the visual regression fixed comparison migration", () => {
+  const MIGRATION = "20270108090000_visual_regression_fixed_comparison";
+  const { database: FIXED, earlier } = migrationFixture("migrate_vr_fixed", MIGRATION);
+
+  it("should drop the set-ups, drafting, secrets and sign-in services, move ticket and journey scopes to everything, and add the seeds, when it is applied", async () => {
+    await migrate(earlier());
+    await query(FIXED, `INSERT INTO "user" (oid, tid, name) VALUES ('dev-alice', 'dev', 'Alice')`);
+    await query(
+      FIXED,
+      `INSERT INTO "visual_regression_verification" (owner_oid, name, reference_url, target_url, scope, scope_value, secrets, sign_in_origins, vault_secrets)
+       VALUES ('dev-alice', 'ticket', 'https://pip-frontend.test.platform.hmcts.net', 'https://cath.aat.platform.hmcts.net', 'ticket', '743', 'sealed',
+               '{https://idam-web-public.aat.platform.hmcts.net}', '{"cft_password": {"vault": "cath-bootstrap-aat", "secret": "x"}}'),
+              ('dev-alice', 'journey', 'https://pip-frontend.test.platform.hmcts.net', 'https://cath.aat.platform.hmcts.net', 'journey', 'subscription-basket', NULL, '{}', '{}'),
+              ('dev-alice', 'lists', 'https://pip-frontend.test.platform.hmcts.net', 'https://cath.aat.platform.hmcts.net', 'list-type', 'CIVIL_DAILY_CAUSE_LIST', NULL, '{}', '{}')`
+    );
+    await query(
+      FIXED,
+      `INSERT INTO "visual_regression_setup" (verification_id, version, content, saved_by_oid) SELECT id, 1, '{}'::jsonb, 'dev-alice' FROM "visual_regression_verification"`
+    );
+    await query(FIXED, `UPDATE "visual_regression_verification" SET setup_version = 1`);
+    await query(
+      FIXED,
+      `INSERT INTO "visual_regression_run" (verification_id, kind, started_by_oid, reference_url, target_url, scope, scope_value, setup_version)
+       SELECT id, 'baseline', 'dev-alice', reference_url, target_url, scope, scope_value, 1 FROM "visual_regression_verification"`
+    );
+
+    expect((await migrate())[0]).toBe(MIGRATION);
+
+    const scopes = `SELECT name AS who, scope, scope_value FROM "visual_regression_verification" ORDER BY name`;
+    expect(await query(FIXED, scopes)).toEqual([
+      { who: "journey", scope: "all", scope_value: null },
+      { who: "lists", scope: "list-type", scope_value: "CIVIL_DAILY_CAUSE_LIST" },
+      { who: "ticket", scope: "all", scope_value: null }
+    ]);
+    expect(
+      await query(
+        FIXED,
+        `SELECT v.name AS who, r.scope, r.scope_value FROM "visual_regression_run" r JOIN "visual_regression_verification" v ON v.id = r.verification_id ORDER BY v.name`
+      )
+    ).toEqual([
+      { who: "journey", scope: "all", scope_value: null },
+      { who: "lists", scope: "list-type", scope_value: "CIVIL_DAILY_CAUSE_LIST" },
+      { who: "ticket", scope: "all", scope_value: null }
+    ]);
+    expect(
+      await query(
+        FIXED,
+        `SELECT table_name, column_name FROM information_schema.columns
+          WHERE table_name IN ('visual_regression_verification', 'visual_regression_run')
+            AND column_name IN ('setup_version', 'secrets', 'sign_in_origins', 'vault_secrets')`
+      )
+    ).toEqual([]);
+    expect(
+      await query(FIXED, `SELECT table_name FROM information_schema.tables WHERE table_name IN ('visual_regression_setup', 'visual_regression_drafting')`)
+    ).toEqual([]);
+    await expect(query(FIXED, `UPDATE "visual_regression_verification" SET scope = 'ticket', scope_value = '1' WHERE name = 'lists'`)).rejects.toThrow(
+      /visual_regression_verification_scope_check/
+    );
+    await expect(query(FIXED, `UPDATE "visual_regression_run" SET scope = 'journey', scope_value = 'x'`)).rejects.toThrow(/visual_regression_run_scope_check/);
+  });
+
+  it("should keep a seed as a leftover once its run is deleted, and refuse a service a run does not seed or a token too long", async () => {
+    await query(
+      FIXED,
+      `INSERT INTO "visual_regression_seed" (service, token, run_id) SELECT 'pip', 'uib1a2b3c', r.id FROM "visual_regression_run" r
+         JOIN "visual_regression_verification" v ON v.id = r.verification_id WHERE v.name = 'lists'`
+    );
+
+    await query(FIXED, `DELETE FROM "visual_regression_run"`);
+
+    expect(await query(FIXED, `SELECT service, token, run_id, removed_at FROM "visual_regression_seed"`)).toEqual([
+      { service: "pip", token: "uib1a2b3c", run_id: null, removed_at: null }
+    ]);
+    await expect(query(FIXED, `INSERT INTO "visual_regression_seed" (service, token) VALUES ('ccd', 'uib000000')`)).rejects.toThrow(
+      /visual_regression_seed_service_check/
+    );
+    await expect(query(FIXED, `INSERT INTO "visual_regression_seed" (service, token) VALUES ('cath', '${"u".repeat(41)}')`)).rejects.toThrow(
+      /visual_regression_seed_token_check/
+    );
   });
 });
 

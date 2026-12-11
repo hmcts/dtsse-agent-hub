@@ -94,7 +94,6 @@ export function RunsTab({
   scope,
   scopeValue,
   runs,
-  hasSetup,
   archived,
   actions
 }: Readonly<{
@@ -102,7 +101,6 @@ export function RunsTab({
   scope: Scope;
   scopeValue: string | null;
   runs: RunSummary[];
-  hasSetup: boolean;
   archived: boolean;
   actions: RunActions;
 }>) {
@@ -137,14 +135,14 @@ export function RunsTab({
       {archived ? null : (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={hasBaseline ? SECONDARY : PRIMARY} disabled={busy || !hasSetup} onClick={() => void start("baseline")}>
+            <button type="button" className={hasBaseline ? SECONDARY : PRIMARY} disabled={busy} onClick={() => void start("baseline")}>
               Record a baseline
             </button>
-            <button type="button" className={PRIMARY} disabled={busy || !hasSetup || !hasBaseline} onClick={() => void start("check")}>
+            <button type="button" className={PRIMARY} disabled={busy || !hasBaseline} onClick={() => void start("check")}>
               Run a check
             </button>
           </div>
-          <p className="text-[13px] text-asst-muted">{startHint(hasSetup, hasBaseline)}</p>
+          <p className="text-[13px] text-asst-muted">{startHint(hasBaseline)}</p>
           {hasBaseline ? <ScopeChoice own={scopeText(scope, scopeValue)} chosen={chosen} onChange={setChosen} /> : null}
           <SaveMessage message={message} />
         </div>
@@ -188,9 +186,7 @@ export function RunsTab({
                     {RUN_KIND_LABELS[run.kind]}
                   </Link>{" "}
                   {run.currentBaseline ? <Badge status="neutral">Current baseline</Badge> : null}
-                  <div className="text-asst-faint">
-                    Set-up version {run.setupVersion}, {scopeText(run.scope, run.scopeValue)}
-                  </div>
+                  <div className="text-asst-faint">{scopeText(run.scope, run.scopeValue)}</div>
                 </td>
                 <td className="py-2 pr-3">
                   <StatusBadge run={run} />
@@ -311,10 +307,7 @@ function ScopeChoice({ own, chosen, onChange }: Readonly<{ own: string; chosen: 
 }
 
 /** What the team has to do before the next kind of run can start. */
-function startHint(hasSetup: boolean, hasBaseline: boolean): string {
-  if (!hasSetup) {
-    return "Save a set-up before the first run.";
-  }
+function startHint(hasBaseline: boolean): string {
   return hasBaseline ? "A check compares the new service with the current baseline." : "Record a baseline of the reference service before the first check.";
 }
 
@@ -459,8 +452,6 @@ export function RunPage({ verificationId, run, actions }: Readonly<{ verificatio
         <dd className="break-all">{run.targetUrl}</dd>
         <dt className="text-asst-muted">Checks</dt>
         <dd>{scopeText(run.scope, run.scopeValue)}</dd>
-        <dt className="text-asst-muted">Set-up version</dt>
-        <dd>{run.setupVersion}</dd>
         {run.kind === "check" && run.baselineRunId !== null ? (
           <>
             <dt className="text-asst-muted">Compared with</dt>

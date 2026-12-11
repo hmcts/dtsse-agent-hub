@@ -20,12 +20,11 @@ export function reportPath(runId: string): string {
   return `${VISUAL_REGRESSION_PATH}/report/${runId}`;
 }
 
-export const TABS = ["overview", "setup", "runs", "people", "settings"] as const;
+export const TABS = ["overview", "runs", "people", "settings"] as const;
 export type VerificationTab = (typeof TABS)[number];
 
 export const TAB_LABELS: Readonly<Record<VerificationTab, string>> = {
   overview: "Overview",
-  setup: "Set-up",
   runs: "Runs",
   people: "People",
   settings: "Settings"
@@ -50,8 +49,3 @@ export function runBadge(status: string): "passed" | "differs" | "failed" | "ope
   }
   return status === "queued" || status === "running" ? "open" : "neutral";
 }
-
-/** What the set-up editor starts with before the owner has saved one: a page pair on each service's home page. */
-export const STARTER_SETUP = {
-  pages: [{ id: "home", description: "The start page", reference: "/", target: "/" }]
-};

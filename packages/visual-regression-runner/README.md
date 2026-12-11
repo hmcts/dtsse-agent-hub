@@ -6,26 +6,64 @@ image is what that Job runs. It is not published: the image is built from
 
 ## What a run does
 
-The runner fetches its spec from the hub. The spec holds the set-up version the run was started with, the two
-addresses, the scope and the secrets. Then the runner works through these phases, telling the hub which phase it is in:
+A run is ui-baseline's fixed AAT flow, ported from hmcts/cath-service's `apps/ui-baseline` and run in-process: a
+baseline records pip staging, and a check compares CaTH AAT with the verification's current baseline. There are no
+set-up steps, journeys or review: what is seeded and captured is fixed in code and in `data/`. The runner fetches its
+spec (version 2: the addresses of both services and their APIs, the sign-in origins, the scope, the secrets, and the
+seed tokens other runs left or still hold), then works through these phases, telling the hub which it is in.
 
-1. **set-up**: plays the captured side's set-up steps, HTTP or browser, keeping what each step captures for later steps.
-2. **sign-in**: plays each sign-in in a browser context of its own and keeps the cookies it leaves.
-3. **pages**: captures every page in scope, per viewport and language, signed in as the page's sign-in.
-4. **journeys**: plays each journey and captures its checkpoints.
-5. **files**: downloads each file the pages offer, as the page's sign-in.
-6. **baseline** and **compare** (a check only): downloads the baseline's captures and compares the target with them.
-7. **report**: writes the report with `writeReport` from `@hmcts-cft/ui-baseline`.
-8. **upload**: uploads the report to `report/`, and for a baseline its captures to `capture/` too.
+A **baseline** (`src/pip/record.ts`):
 
-Clean-up plays after the run, however it ended. A clean-up that fails is logged and does not change how the run
-ended.
+1. **seeds**: takes Entra tokens for pip's data- and account-management APIs, picks a run token (`uib` and six hex
+   digits) and records it with the hub before writing anything; a token the hub does not record means nothing is
+   seeded. Then it removes the leftovers the hub handed it, on pip and CaTH, and every pip run whose courts are named
+   `uib…` that no running run holds.
+2. **sign-in**: signs in to pip through AAT IDAM as the test account, once per language. Only VERIFIED/CFT_IDAM has an
+   account; every other fixture user is reported as not signed in.
+3. **seed**: creates the run's own system admin, uploads the fixture courts under ids of the run's own, creates list
+   search configs only where pip has none, publishes every fixture (JSON, Excel and flat files) and the records
+   signed-in pages show, and writes `seed.json`.
+4. **capture**: every list page and every public or signed-in page of pip's route inventory, in English and Welsh,
+   with their variants for other roles and a mobile copy.
+5. **files**: the PDF and Excel files pip generated, from its `publications` storage container.
+6. **downloads**: the files pip answers with rather than a page, as the user each is for.
 
-A baseline captures the reference service. A check captures the target service and compares it with the
-verification's current baseline. A check that finds a difference ends as `differs` with a summary and no error. A run
-that cannot go on ends as `failed` with the error.
+It writes `run.json`. A baseline with captures that failed or are missing, or whose files step failed, ends as
+`failed`: its report is uploaded, but not its captures, so it is not one a check can use.
 
-The runner stops, and still plays clean-up, at the next phase, or at once when the process has had `SIGTERM` or
+A **check** (`src/cath/check.ts`):
+
+1. **baseline**: downloads the baseline's captures, and picks what its scope covers: `all`, a `list-type` (pip's or
+   CaTH's name) or a `route`. A scope that names nothing the baseline has fails before anything is seeded.
+2. **seeds**: picks a run token (`uic` and the time in base 36) and records it with the hub, as a baseline does.
+   Then it removes the leftovers the hub handed it, and every CaTH run started more than three hours ago that no
+   running run holds.
+3. **seed**: creates the run's own copies of the fixture courts through test-support and publishes what the scope
+   needs through CaTH's publication API, as source systems do. An Excel list is published as the JSON CaTH's converter
+   makes of it, kept in `data/generated/converted/`.
+4. **sign-in**, when the scope needs it: signs in as the test account through AAT IDAM, once per language, and creates
+   the records signed-in pages show.
+5. **capture**: each page as the baseline captured it, at the CaTH address its pip address maps to, leaving out any
+   CaTH answered with an error or redirected away from, with why.
+6. **compare**: the list pages and other pages with the baseline's.
+7. **files** and **downloads**: CaTH's generated files, from its `publications` container, and its downloads, against
+   pip's. An Excel file CaTH cannot make from a list it was given as JSON, and PDFs when CaTH made none at all, are
+   reported as not compared rather than missing.
+
+Then either kind:
+
+- **report**: writes the report with `writeReport` from `@hmcts-cft/ui-baseline`, lists and other pages together and
+  generated files and downloads together.
+- **upload**: uploads the report to `report/`, and for a baseline its captures to `capture/` too.
+
+What the run seeded is removed after it ends, however it ended, by its full token, and the removal reported to the
+hub. A removal that fails is logged and does not change how the run ended; the hub hands the token to a later run as
+a leftover. A leftover that cannot be removed is left for a later run too.
+
+A check that finds a difference ends as `differs` with a summary and no error. A run that cannot go on ends as
+`failed` with the error.
+
+The runner stops, and still removes what it seeded, at the next phase, or at once when the process has had `SIGTERM` or
 `SIGINT`, which gives up the step going so that clean-up fits in the pod's grace. It decides why in this order:
 
 - as `timed-out` once it is within ten minutes of its deadline: the spec's `limit_seconds` from when it started, or the
@@ -38,6 +76,34 @@ The runner stops, and still plays clean-up, at the next phase, or at once when t
 An error longer than the hub keeps, 2,000 characters, is cut to fit when the run is ended, so the hub takes its
 status, summary and log rather than refusing them.
 
+## What a run may reach
+
+API calls are Node `fetch` to the spec's `endpoints` and Entra ID's token endpoint, and nothing else. Sign-in and
+download browser contexts reach only the service being signed in to or fetched from and the spec's `sign_in_origins`,
+each address checked to be public unless private addresses are allowed. The engine's capture launches a browser of
+its own, which the runner cannot confine; it is given only the addresses of the service it captures.
+
+## Data
+
+`data/` is ui-baseline's data, copied unchanged from hmcts/cath-service at
+`a218bb057c1dca587e19c7b17061fe6ae7caae8e` (`apps/ui-baseline`): `apps.json` (consent cookies), `fixtures/` (publications,
+payloads, users, records, list search config) and `routes/` (pip's route inventory, the route map and downloads).
+
+`data/generated/` is what the runner needs from CaTH's own code and cannot import: the JSON CaTH's Excel converter
+makes of each Excel fixture, and the fixture courts with their regions and jurisdictions. It was generated once from
+the same commit, and is regenerated when the fixtures or CaTH's converters change:
+
+```sh
+git -C <cath-service> worktree add /tmp/cath-fixtures <commit>
+cd /tmp/cath-fixtures
+YARN_ENABLE_SCRIPTS=false yarn install
+yarn db:generate
+node_modules/.bin/tsx <hub>/packages/visual-regression-runner/scripts/generate-fixtures.ts /tmp/cath-fixtures
+git -C <cath-service> worktree remove /tmp/cath-fixtures
+```
+
+Copy `data/` from the same commit first when it changes, and update the commit named here.
+
 ## The hub
 
 The runner calls the hub's `/api/visual-regression-runs/{runId}/` routes with the run's own token:
@@ -48,6 +114,7 @@ The runner calls the hub's `/api/visual-regression-runs/{runId}/` routes with th
 | `POST progress` | the phase, how far through it, and the end of the log; answers whether the run has been cancelled |
 | `POST uploads` | write-only addresses for files under the run's folder |
 | `GET baseline` | read-only addresses for the baseline's captures, a page at a time |
+| `POST seeds` | the run's own seed token, before anything is seeded under it, and every token whose removal it confirmed |
 | `POST end` | how the run ended, its summary, error, report path and the end of its log |
 
 A call that finds the hub unreachable, or answering 5xx, is tried five times with a longer pause each time. A run can
@@ -66,9 +133,8 @@ value is replaced in both.
 | `RUN_ID` | the run |
 | `RUN_TOKEN` | the run's token, accepted only while the run is running |
 | `WORK_DIR` | where captures and the report are written (default: the system temporary folder) |
-| `SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS` | `true` lets steps reach services on private addresses, which HMCTS test environments have inside the cluster |
+| `SCENARIO_RUNNER_ALLOW_PRIVATE_TARGETS` | `true` lets sign-in and downloads reach services on private addresses, which HMCTS test environments have inside the cluster |
 
-Each side's steps can reach only that side's own service, whether or not private addresses are allowed.
 
 ## Running and testing
 
@@ -80,6 +146,7 @@ yarn workspace @hmcts-cft/visual-regression-runner run typecheck
 yarn workspace @hmcts-cft/visual-regression-runner run test:coverage
 ```
 
-The tests drive a real Chromium against a small service on `127.0.0.1` (`src/service.test-helper.ts`), with the hub
-and Blob Storage kept in memory (`src/hub.test-helper.ts`). One test records a real baseline and then checks the same
-service against it.
+The tests never reach a real pip, CaTH, IDAM or Azure. pip's and CaTH's APIs and Entra ID are an injected `fetch`, Blob
+Storage is containers in memory, and the frontends and IDAM are small servers on this machine
+(`src/service.test-helper.ts`); the hub is in memory too (`src/hub.test-helper.ts`). One test records a baseline
+and checks CaTH against it with the real engine.
