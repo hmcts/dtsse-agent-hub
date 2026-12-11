@@ -633,7 +633,7 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
     expect(result).toEqual({ ok: true, id: "conv-1" });
     const [[request]] = startConversation.mock.calls as [[{ body: string }]];
     expect(request.body).toContain("- HDPI-2\n- HDPI-3");
-    expect(request.body).toContain("replace the existing recipe with it");
+    expect(request.body).toContain("where a story already has a recipe, replace it with the new one");
   });
 
   it("should name only the stories with no set-up, when rewrite is false", async () => {
@@ -645,7 +645,7 @@ describe("generateFeedbackScenarios scoped to an epic", () => {
 
     const [[request]] = startConversation.mock.calls as [[{ body: string }]];
     expect(request.body).not.toContain("HDPI-3");
-    expect(request.body).not.toContain("replace the existing recipe");
+    expect(request.body).not.toContain("where a story already has a recipe");
   });
 
   it("should refuse the generation when rewrite is not a boolean or there is no epic", async () => {
