@@ -160,6 +160,32 @@ describe("accessibilityBlock", () => {
 });
 
 describe("categoryTag and findingList", () => {
+  it("should number the findings as they are marked, and say which could not be found on the page", () => {
+    // Arrange
+    const result: PairResult = {
+      id: "a",
+      locale: "en",
+      state: "default",
+      verdict: "differs",
+      findings: [
+        { category: "heading", change: "missing", detail: "Welcome", regions: { source: [{ x: 1, y: 2, width: 3, height: 4 }], target: [] } },
+        { category: "text", change: "extra", detail: "split text", regions: { source: [], target: [] } },
+        { category: "frame", change: "missing", detail: "Cymraeg", regions: { source: [{ x: 1, y: 2, width: 3, height: 4 }], target: [] } },
+        { category: "page", change: "title", detail: "A → B" }
+      ]
+    };
+
+    // Act
+    const html = findingsBlock(result, { ids: "cy" });
+
+    // Assert
+    expect(html).toContain("Numbered marks match the findings below");
+    expect(html).toContain('id="finding-cy-1" href="#mark-cy-1"');
+    expect(html).toContain('class="parity-mark-number parity-mark-number--frame" id="finding-cy-2"');
+    expect(html.match(/not located on the page/g)).toHaveLength(1);
+    expect(findingsBlock(result)).not.toContain("parity-mark-number");
+  });
+
   it("should name a known category and show an unknown one as it is", () => {
     expect(categoryTag("table")).toContain("Tables");
     expect(categoryTag("other")).toContain("other");

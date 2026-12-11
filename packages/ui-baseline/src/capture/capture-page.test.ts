@@ -4,9 +4,13 @@ import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "playwright";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordBoxes } from "./boxes.ts";
 import { capturePage, expandAll } from "./capture-page.ts";
 
 vi.mock("@axe-core/playwright", () => ({ AxeBuilder: vi.fn() }));
+vi.mock("./boxes.ts", () => ({ recordBoxes: vi.fn() }));
+
+const BOXES = { scale: 1, width: 1280, height: 900, boxes: [{ role: "heading", text: "Find a court", x: 15, y: 120, width: 600, height: 48 }] };
 
 interface Overflowing {
   scrollWidth: number;
@@ -91,6 +95,7 @@ describe("capturePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal("document", fakeDocument());
+    vi.mocked(recordBoxes).mockResolvedValue(BOXES as never);
     vi.stubGlobal("getComputedStyle", (element: { overflowX: string }) => ({ overflowX: element.overflowX }));
     vi.mocked(AxeBuilder).mockImplementation(function (this: unknown) {
       return {
@@ -152,6 +157,8 @@ describe("capturePage", () => {
     expect(await readFile(path.join(outDir, "raw.html"), "utf-8")).toBe("<h1>Find a court</h1>");
     expect(await readFile(path.join(outDir, "page.html"), "utf-8")).toBe("<header></header><main><h1>Find a court</h1></main>");
     expect(JSON.parse(await readFile(path.join(outDir, "meta.json"), "utf-8"))).toEqual(meta);
+    expect(JSON.parse(await readFile(path.join(outDir, "boxes.json"), "utf-8"))).toEqual(BOXES);
+    expect(recordBoxes).toHaveBeenCalledWith(page, "main");
     expect(JSON.parse(await readFile(path.join(outDir, "axe.json"), "utf-8"))).toEqual({
       violations: [
         { id: "color-contrast", impact: "serious", help: "Contrast", helpUrl: "https://axe/cc", targets: ["main p"] },
