@@ -4,6 +4,7 @@ import { canViewOthersActions } from "@/access/rules";
 import { ACTIONS_PAGE_SIZE, type ActionFilters, actionFilters, actionRange, actionsHref, cursorOf, pickedPerson } from "@/actions/filters";
 import { FIELD } from "@/components/actions/look";
 import { PersonPicker } from "@/components/actions/PersonPicker";
+import { PickerFallback } from "@/components/actions/PickerFallback";
 import { EmptyState } from "@/components/EmptyState";
 import { PaneBody, PaneHeader } from "@/components/Pane";
 import { SkeletonFeed } from "@/components/Skeleton";
@@ -110,7 +111,7 @@ export default async function Actions({ searchParams }: { searchParams: Promise<
       <PaneBody>
         <form key={actionsHref(filters)} action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
           {others ? (
-            <Suspense fallback={<p className="text-[13px] text-hub-muted">Loading the person filter…</p>}>
+            <Suspense fallback={<PickerFallback person={filters.person} />}>
               <PickerSlot viewer={viewer} found={found} oid={filters.person} />
             </Suspense>
           ) : null}

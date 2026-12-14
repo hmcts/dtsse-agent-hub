@@ -152,6 +152,7 @@ export function useSuggestions<T>({
     clear: () => {
       setQuery("");
       setMatches([]);
+      setStatus("idle");
     },
     status,
     found: matches.length > 0

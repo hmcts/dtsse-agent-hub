@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PersonPicker } from "@/components/actions/PersonPicker";
+import { PickerFallback } from "@/components/actions/PickerFallback";
 
 const SELF = { oid: "oid-me", name: "Me Myself" };
 const ADA = { oid: "oid-ada", name: "Ada Lovelace", email: "ada@example.com" };
@@ -39,6 +40,20 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("PickerFallback", () => {
+  it("should keep the person the address names in the form while the picker loads", () => {
+    const { container } = render(<PickerFallback person="oid-ada" />);
+
+    expect(person(container)).toBe("oid-ada");
+  });
+
+  it("should keep no one in the form when the address names no one", () => {
+    const { container } = render(<PickerFallback person="" />);
+
+    expect(person(container)).toBe("");
+  });
 });
 
 describe("PersonPicker", () => {
@@ -139,6 +154,29 @@ describe("PersonPicker", () => {
     await type("");
     expect(box.checkValidity()).toBe(true);
     expect(screen.queryByText("Choose a person from the list, or clear the box.")).toBeNull();
+  });
+
+  it.each(["Show everyone", "Show only me"])("should clear the typed text so the form can be submitted when %s is pressed", async (button) => {
+    answering([]);
+    render(<PersonPicker initial={{ oid: ADA.oid, name: ADA.name }} self={SELF} />);
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+
+    await type("zz");
+    expect(box.checkValidity()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: button }));
+
+    expect(box.value).toBe("");
+    expect(box.checkValidity()).toBe(true);
+  });
+
+  it("should not say nobody matches after a person is picked", async () => {
+    answering([ADA]);
+    render(<PersonPicker initial={null} self={SELF} />);
+
+    await type("ada");
+    fireEvent.click(screen.getByRole("option", { name: /Ada Lovelace/ }));
+
+    expect(screen.queryByText("Nobody who has used the hub matches.")).toBeNull();
   });
 
   it("should say so when nobody matches", async () => {

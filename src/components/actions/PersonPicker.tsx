@@ -112,12 +112,26 @@ export function PersonPicker({ initial, self }: { initial: PickedPerson | null; 
           Showing <strong className="font-semibold text-hub-text">{chosen === null ? "everyone" : chosen.name}</strong>.
         </span>
         {chosen === null ? null : (
-          <button type="button" onClick={() => setChosen(null)} className={SMALL_BUTTON}>
+          <button
+            type="button"
+            onClick={() => {
+              setChosen(null);
+              suggestions.clear();
+            }}
+            className={SMALL_BUTTON}
+          >
             Show everyone
           </button>
         )}
         {chosen?.oid === self.oid ? null : (
-          <button type="button" onClick={() => setChosen(self)} className={SMALL_BUTTON}>
+          <button
+            type="button"
+            onClick={() => {
+              setChosen(self);
+              suggestions.clear();
+            }}
+            className={SMALL_BUTTON}
+          >
             Show only me
           </button>
         )}
