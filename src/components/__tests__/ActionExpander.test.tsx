@@ -23,7 +23,7 @@ async function settle(): Promise<void> {
 }
 
 describe("ActionExpander", () => {
-  it("should show the summary and read nothing until the row is opened", () => {
+  it("should show the summary and read nothing when the row has not been opened", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
 
@@ -49,7 +49,7 @@ describe("ActionExpander", () => {
     expect(container.querySelector("pre")?.textContent).toBe(JSON.stringify({ command: "ls", n: 1 }, null, 2));
   });
 
-  it("should say the read failed, and try again when the row is opened again", async () => {
+  it("should say the read failed, and try again, when the row is opened again after a failure", async () => {
     const fetcher = vi
       .fn()
       .mockResolvedValueOnce(new Response("no", { status: 404 }))

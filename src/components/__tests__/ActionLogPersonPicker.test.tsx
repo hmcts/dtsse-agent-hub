@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe("PickerFallback", () => {
-  it("should keep the person the address names in the form while the picker loads", () => {
+  it("should keep the person the address names in the form when the picker is still loading", () => {
     const { container } = render(<PickerFallback person="oid-ada" />);
 
     expect(person(container)).toBe("oid-ada");
@@ -65,14 +65,14 @@ describe("PersonPicker", () => {
     expect(screen.queryByRole("button", { name: "Show everyone" })).toBeNull();
   });
 
-  it("should submit the person the page was opened on", () => {
+  it("should submit the person the page was opened on when the address names one", () => {
     const { container } = render(<PersonPicker initial={{ oid: ADA.oid, name: ADA.name }} self={SELF} />);
 
     expect(person(container)).toBe(ADA.oid);
     expect(screen.getByText(ADA.name)).toBeTruthy();
   });
 
-  it("should ask for people for the action log and offer a match to choose", async () => {
+  it("should ask for people for the action log and offer a match when a name is typed", async () => {
     const calls = answering([ADA]);
     const { container } = render(<PersonPicker initial={null} self={SELF} />);
 
@@ -123,7 +123,7 @@ describe("PersonPicker", () => {
     expect(screen.getByRole("button", { name: "Show only me" })).toBeTruthy();
   });
 
-  it("should refuse to submit text that was typed and not picked, and say why", async () => {
+  it("should refuse to submit and say why when text was typed and not picked", async () => {
     answering([ADA]);
     render(<PersonPicker initial={null} self={SELF} />);
     const box = screen.getByRole("combobox") as HTMLInputElement;
@@ -140,7 +140,7 @@ describe("PersonPicker", () => {
     expect(screen.getByText("Choose a person from the list, or clear the box.")).toBeTruthy();
   });
 
-  it("should allow submitting once a person is picked or the box is cleared", async () => {
+  it("should allow submitting when a person is picked or the box is cleared", async () => {
     answering([ADA]);
     render(<PersonPicker initial={null} self={SELF} />);
     const box = screen.getByRole("combobox") as HTMLInputElement;
@@ -169,7 +169,7 @@ describe("PersonPicker", () => {
     expect(box.checkValidity()).toBe(true);
   });
 
-  it("should not say nobody matches after a person is picked", async () => {
+  it("should not say nobody matches when a person has just been picked", async () => {
     answering([ADA]);
     render(<PersonPicker initial={null} self={SELF} />);
 
@@ -179,7 +179,7 @@ describe("PersonPicker", () => {
     expect(screen.queryByText("Nobody who has used the hub matches.")).toBeNull();
   });
 
-  it("should say so when nobody matches", async () => {
+  it("should say nobody matches when the lookup finds no one", async () => {
     answering([]);
     render(<PersonPicker initial={null} self={SELF} />);
 
@@ -188,7 +188,7 @@ describe("PersonPicker", () => {
     expect(screen.getByText("Nobody who has used the hub matches.")).toBeTruthy();
   });
 
-  it("should say how short a query may be", async () => {
+  it("should say how short a query may be when it is too short", async () => {
     answering([]);
     render(<PersonPicker initial={null} self={SELF} />);
 
@@ -197,7 +197,7 @@ describe("PersonPicker", () => {
     expect(screen.getByText("Type at least 2 letters.")).toBeTruthy();
   });
 
-  it("should say the search failed when the lookup does", async () => {
+  it("should say the search failed when the lookup fails", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("no", { status: 500 }))

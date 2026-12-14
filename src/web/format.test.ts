@@ -153,7 +153,7 @@ describe("ukDayStart", () => {
     ["2026-03-30", "2026-03-29T23:00:00.000Z"],
     ["2026-10-25", "2026-10-24T23:00:00.000Z"],
     ["2026-10-26", "2026-10-26T00:00:00.000Z"]
-  ])("should start %s at %s in UTC", (date, instant) => {
+  ])("should start the UK day %s at %s in UTC when the clocks are as they are on that date", (date, instant) => {
     expect(ukDayStart(date).toISOString()).toBe(instant);
   });
 });

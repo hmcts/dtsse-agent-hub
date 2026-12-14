@@ -334,7 +334,7 @@ describe("actions, the read seam", () => {
     expect(ids(await actions(READER_BOB, { ...WIDE, person: BOB.oid, limit: 10 }))).toEqual(["b1", "b2"]);
   });
 
-  it("should keep the date range for a reader and for a person without the role", async () => {
+  it("should keep the date range when the viewer is a reader and when they lack the role", async () => {
     const range = { from: new Date(BASE - DAY_MS), to: new Date(BASE + DAY_MS), limit: 10 };
 
     expect(ids(await actions(READER_BOB, range))).toEqual(["b1", "a2", "a1"]);
@@ -347,7 +347,7 @@ describe("actions, the read seam", () => {
     expect(ids(await actions(MEMBER_ALICE, { ...WIDE, q: "apps/pcs", limit: 10 }))).toEqual(["a1"]);
   });
 
-  it("should page by the cursor and say whether there is more", async () => {
+  it("should page by the cursor and say whether there is more when the page is full", async () => {
     const first = await actions(READER_ALICE, { ...WIDE, limit: 3 });
     const last = first.rows.at(-1)!;
     const second = await actions(READER_ALICE, { ...WIDE, limit: 3, before: { occurredAt: last.occurredAt, id: last.id } });
@@ -356,7 +356,7 @@ describe("actions, the read seam", () => {
     expect([ids(second), second.more]).toEqual([["b2"], false]);
   });
 
-  it("should name the person a reader picked, and nobody for anyone else or for no one", async () => {
+  it("should name the person a reader picked, and nobody when the viewer lacks the role or the oid is unknown or empty", async () => {
     expect(await actionLogPerson(READER_BOB, ALICE.oid)).toEqual({ oid: ALICE.oid, name: ALICE.name });
     expect(await actionLogPerson(READER_BOB, "no-such-oid")).toBeUndefined();
     expect(await actionLogPerson(READER_BOB, "")).toBeUndefined();
@@ -380,14 +380,14 @@ describe("GET /api/ui/actions/{id}/input", () => {
     return (await prisma.agentAction.findFirstOrThrow()).id.toString();
   }
 
-  it("should give a person the input of their own action", async () => {
+  it("should give a person the input when the action is their own", async () => {
     const response = await readInput("alice", await aliceAction());
 
     expect(response.status).toBe(200);
     expect(await jsonOf(response)).toEqual({ input: { command: "ls", deep: { n: 1 } } });
   });
 
-  it("should give a reader the input of anyone's action", async () => {
+  it("should give a reader the input when the action is anyone's", async () => {
     expect((await readInput("action-log-reader", await aliceAction())).status).toBe(200);
   });
 
