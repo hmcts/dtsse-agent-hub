@@ -7,7 +7,7 @@ import { type Api, ApiError, CredentialError, isMissingRoute } from "../api.ts";
 import { acquirePidFile, appendLog, readJson, readPidFile, releasePidFile, removeFile, rotateLogFile, writeJson } from "../session.ts";
 import type { ActionRecord } from "../wire.ts";
 import { toAction } from "./record.ts";
-import { actionsLogFile, ensureActionDirs, holdOffSpawn, outboxDir, retryFile, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
+import { actionsLogFile, ensureActionDirs, holdOffSpawn, markUnsupported, outboxDir, retryFile, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
 
 export const MAX_BATCH_ACTIONS = 200;
 export const MAX_BATCH_BYTES = 200 * 1000;
@@ -31,8 +31,12 @@ const SPOOL_PER_PASS = 500;
 const SEQ_WIDTH = 10;
 // <seq>-<pid>: two shippers that both think they own the outbox take different names, so neither renames over the other.
 const BATCH_RE = /^(\d+)-(\d+)\.json$/;
-// What the hub says about a batch it will never take: invalid, or past its size limit.
-const REFUSED_FOR_GOOD = new Set([400, 413, 422]);
+// The 4xx answers that say try again, or fix the credential, or that the hub is not yet there; every other 4xx is the
+// hub saying it will never take this batch, and keeping it would block the queue behind it.
+const RETRYABLE_4XX = new Set([401, 403, 408, 429]);
+
+const refusedForGood = (e: unknown): boolean =>
+  e instanceof ApiError && e.status >= 400 && e.status < 500 && !RETRYABLE_4XX.has(e.status) && !isMissingRoute(e);
 
 export type ShipperOptions = {
   api: Pick<Api, "postActions">;
@@ -241,8 +245,8 @@ async function upload(
     try {
       await api.postActions({ actions }, { timeoutMs, signal });
     } catch (e) {
-      if (e instanceof ApiError && REFUSED_FOR_GOOD.has(e.status)) {
-        say(`hub refused batch ${path.basename(file)} (${actions.length} actions), dropped: ${e.message}`);
+      if (refusedForGood(e)) {
+        say(`hub refused batch ${path.basename(file)} (${actions.length} actions), dropped: ${e instanceof Error ? e.message : String(e)}`);
         removeFile(file);
         continue;
       }
@@ -264,6 +268,7 @@ export function discardSpool(reason: string, env: NodeJS.ProcessEnv = process.en
   }
   say(`shipper cannot run (${reason}): discarded ${names.length} spooled calls`);
   holdOffSpawn(undefined, env);
+  markUnsupported(env);
 }
 
 function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
@@ -324,7 +329,8 @@ export async function runShipper({
     const before = readSchedule();
     const authFailures = result.failed === "auth" ? (before?.authFailures ?? 0) + 1 : 0;
     const standDown = result.failed === "missing-route" || authFailures >= AUTH_FAILURES_TO_STAND_DOWN;
-    const backoff = Math.min(Math.max((before?.backoff ?? 0) * 2, BACKOFF_START_MS), standDown ? AUTH_BACKOFF_MAX_MS : BACKOFF_MAX_MS);
+    // Once it is a stand-down the wait goes straight to the ceiling; doubling to it would be three more failed tries.
+    const backoff = standDown ? AUTH_BACKOFF_MAX_MS : Math.min(Math.max((before?.backoff ?? 0) * 2, BACKOFF_START_MS), BACKOFF_MAX_MS);
     writeJson(retryFile(), { at: now() + backoff, reason: result.failed, backoff, authFailures } satisfies RetrySchedule, { compact: true });
   };
 

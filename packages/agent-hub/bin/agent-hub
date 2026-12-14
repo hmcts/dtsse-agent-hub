@@ -82,6 +82,19 @@ if [ "${1:-}" = "hook" ]; then
             now="${EPOCHREALTIME:-}"
             now="${now//[.,]/}"
             [ -n "$now" ] || now="$(date +%s)000000"
+            # A node that cannot run the shipper (older than 22) leaves a marker with a time to stay quiet until; the
+            # spool would otherwise fill again as fast as it was emptied.
+            unsupported=""
+            { read -r unsupported <"$actions/unsupported"; } 2>/dev/null
+            case "$unsupported" in
+                '' | *[!0-9]*) ;;
+                *)
+                    if [ $((${now%??????} - 10#$unsupported)) -lt 0 ]; then
+                        cat >/dev/null 2>&1
+                        exit 0
+                    fi
+                    ;;
+            esac
             [ -d "$actions/spool" ] || mkdir -p "$actions/spool" "$actions/outbox" 2>/dev/null
             # The cap holds whatever the shipper's state, because a wedged one, or a pid number reused on a machine
             # with no /proc, would otherwise let the spool grow without bound. A healthy shipper keeps it near

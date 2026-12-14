@@ -20,7 +20,18 @@ import {
   UPLOAD_AFTER_MS,
   UPLOAD_TIMEOUT_MS
 } from "./shipper.ts";
-import { actionsDir, actionsLogFile, ensureActionDirs, HOLD_OFF_SECONDS, outboxDir, retryFile, shipperPidFile, spoolDir, spoolName } from "./spool.ts";
+import {
+  actionsDir,
+  actionsLogFile,
+  ensureActionDirs,
+  HOLD_OFF_SECONDS,
+  outboxDir,
+  retryFile,
+  shipperPidFile,
+  spoolDir,
+  spoolName,
+  UNSUPPORTED_SECONDS
+} from "./spool.ts";
 
 const home = useTempClaudeHome();
 let start = 0;
@@ -169,7 +180,7 @@ describe("runShipper", () => {
     expect(api.calls.map((c) => c.body.actions[0]?.tool_use_id)).toEqual(["a", "a", "b", "b"]);
   });
 
-  it.each([400, 413, 422])("should delete the batch and go on to the next when the hub refuses it with %i", async (status) => {
+  it.each([400, 404, 405, 409, 413, 415, 422])("should delete the batch and go on to the next when the hub refuses it with %i", async (status) => {
     spool("bad");
     const api = fakeApi((body) => {
       if (body.actions.some((a) => a.tool_use_id === "bad")) {
@@ -187,10 +198,18 @@ describe("runShipper", () => {
     expect(logText()).toContain("hub refused batch");
   });
 
-  it.each([404, 500, 401])("should keep the batch when the hub answers %i", async (status) => {
+  it.each([
+    [401, null],
+    [403, null],
+    [404, { error: "<!DOCTYPE html><html>" }],
+    [408, null],
+    [429, null],
+    [500, null],
+    [502, { error: "<html>" }]
+  ])("should keep the batch when the hub answers %i", async (status, body) => {
     spool("a");
     const api = fakeApi(() => {
-      throw new ApiError(status, null, "POST", "/api/agent/actions");
+      throw new ApiError(status, body, "POST", "/api/agent/actions");
     });
     await runShipper({ api, ...harness(1) });
 
@@ -627,9 +646,9 @@ describe("runShipper", () => {
     await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
 
     const gaps = gapsOf(api);
-    expect(gaps[2]).toBeLessThan(BACKOFF_MAX_MS);
-    expect(Math.max(...gaps)).toBeGreaterThan(BACKOFF_MAX_MS);
-    expect(Math.max(...gaps)).toBeLessThan(AUTH_BACKOFF_MAX_MS + POLL_MS);
+    expect(gaps[1]).toBeLessThan(BACKOFF_MAX_MS);
+    expect(gaps[2]).toBeGreaterThanOrEqual(AUTH_BACKOFF_MAX_MS);
+    expect(gaps[2]).toBeLessThan(AUTH_BACKOFF_MAX_MS + POLL_MS);
   });
 
   it("should stand down at once when the hub has no such route", async () => {
@@ -640,18 +659,7 @@ describe("runShipper", () => {
 
     await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
 
-    expect(Math.max(...gapsOf(api))).toBeGreaterThan(BACKOFF_MAX_MS);
-  });
-
-  it("should keep to the ordinary ceiling when a 404 is the route's own answer", async () => {
-    spool("a");
-    const api = fakeApi(() => {
-      throw new ApiError(404, { error: "no such agent" }, "POST", "/api/agent/actions");
-    });
-
-    await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
-
-    expect(Math.max(...gapsOf(api))).toBeLessThan(BACKOFF_MAX_MS + POLL_MS);
+    expect(gapsOf(api)[0]).toBeGreaterThanOrEqual(AUTH_BACKOFF_MAX_MS);
   });
 
   it("should not count three failures when a failure of another kind comes between", async () => {
@@ -844,5 +852,6 @@ describe("discardSpool", () => {
     expect(logText().trim().split("\n")).toHaveLength(1);
     expect(logText()).toContain("discarded 2 spooled calls");
     expect(Number(fs.readFileSync(path.join(actionsDir(), "spawned"), "utf8"))).toBeGreaterThan(Date.now() / 1000 + HOLD_OFF_SECONDS - 120);
+    expect(Number(fs.readFileSync(path.join(actionsDir(), "unsupported"), "utf8"))).toBeGreaterThan(Date.now() / 1000 + UNSUPPORTED_SECONDS - 120);
   });
 });

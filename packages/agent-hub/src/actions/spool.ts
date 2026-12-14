@@ -25,6 +25,7 @@ export const spoolDir = (env: Env = process.env): string => path.join(actionsDir
 export const outboxDir = (env: Env = process.env): string => path.join(actionsDir(env), "outbox");
 export const shipperPidFile = (env: Env = process.env): string => path.join(actionsDir(env), "shipper.pid");
 export const actionsLogFile = (env: Env = process.env): string => path.join(actionsDir(env), "log");
+export const unsupportedFile = (env: Env = process.env): string => path.join(actionsDir(env), "unsupported");
 export const retryFile = (env: Env = process.env): string => path.join(actionsDir(env), "retry-at");
 const spawnedFile = (env: Env): string => path.join(actionsDir(env), "spawned");
 
@@ -85,14 +86,24 @@ export function spoolPayload(event: ActionEvent, payload: unknown, now: number =
   return true;
 }
 
-/** How long the gate leaves a shipper that could not authenticate, or cannot run here, alone. */
+/** How long the gate leaves a shipper alone after it could not run here. */
 export const HOLD_OFF_SECONDS = 30 * 60;
+/** How long the gate spools nothing after the shipper was refused for its Node version. */
+export const UNSUPPORTED_SECONDS = 24 * 60 * 60;
 
 /** Moves the gate's next start out to `seconds` from now, by writing the marker it reads as the last start forward. */
 export function holdOffSpawn(seconds: number = HOLD_OFF_SECONDS, env: Env = process.env, nowSeconds: number = Math.floor(Date.now() / 1000)): void {
   try {
     ensureActionDirs(env);
     fs.writeFileSync(spawnedFile(env), String(nowSeconds + seconds - SPAWN_GAP_SECONDS), { mode: 0o600 });
+  } catch {}
+}
+
+/** Tells the gate to spool nothing until `UNSUPPORTED_SECONDS` from now, with the time written as seconds since the epoch. */
+export function markUnsupported(env: Env = process.env, nowSeconds: number = Math.floor(Date.now() / 1000)): void {
+  try {
+    ensureActionDirs(env);
+    fs.writeFileSync(unsupportedFile(env), String(nowSeconds + UNSUPPORTED_SECONDS), { mode: 0o600 });
   } catch {}
 }
 

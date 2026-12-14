@@ -60,11 +60,13 @@ resend on (user, session, tool call), and the outbox keeps the newest 500 batche
 
 When the hub cannot be reached or answers 5xx, `actions/retry-at` records when to try next, so a shipper started a moment later
 keeps to it. The wait grows from 5 seconds to 5 minutes. A credential that fails 3 times running, or a hub with no such route,
-stands the shipper down to waits of up to 30 minutes; one failed token call is an ordinary failure. A success clears the file.
+stands the shipper down to a wait of 30 minutes straight away; one failed token call is an ordinary failure. A success clears the file.
+Only 401, 403, a missing route, 408, 429, 5xx and network failures are retried: any other 4xx answer drops that batch with a log
+line, so one batch cannot block the queue.
 
 The shipper exits after 10 minutes with nothing new in the spool, whatever waits in the outbox; the next tool call starts one,
 which compacts and uploads if `retry-at` allows. It logs to `actions/log`, ignores SIGHUP so that closing the terminal does not
-stop it, and on SIGTERM sends one waiting batch before it exits. On a Node older than 22 it deletes the spool and stays off for 30 minutes.
+stop it, and on SIGTERM sends one waiting batch before it exits. On a Node older than 22 it deletes the spool and writes `actions/unsupported`, and for 24 hours the gate spools nothing.
 
 ## Delivering messages
 

@@ -813,4 +813,30 @@ describe("bin/agent-hub for the action log", () => {
       }
     }
   });
+
+  it("should spool nothing and read all of stdin when the unsupported marker has not expired", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "unsupported"), String(Math.floor(Date.now() / 1000) + 3600));
+
+    const result = run("PostToolUse", "x".repeat(1_000_000));
+    await wait(300);
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(spooled()).toEqual([]);
+    expect(fs.existsSync(ranFile)).toBe(false);
+  });
+
+  it.each([
+    ["has expired", String(Math.floor(Date.now() / 1000) - 5)],
+    ["is not a number", "soon"]
+  ])("should spool as usual when the unsupported marker %s", async (_label, content) => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "unsupported"), content);
+
+    run("PostToolUse", payload);
+
+    expect(spooled()).toHaveLength(1);
+    expect(await started()).toBe("ship-actions");
+  });
 });
