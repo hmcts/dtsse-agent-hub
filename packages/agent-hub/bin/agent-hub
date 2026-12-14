@@ -116,11 +116,16 @@ if [ "${1:-}" = "hook" ]; then
                     { printf '%s' "$secs" >"$actions/spawned"; } 2>/dev/null
                     find_cli
                     # A new session where setsid exists, so a hook's process group being killed does not take the
-                    # shipper with it; every descriptor is the log's or /dev/null, so no pipe is held open.
+                    # shipper with it; every descriptor is the log's or /dev/null, so no pipe is held open. Without
+                    # setsid (macOS) it stays in the terminal's session, so it starts with SIGHUP ignored to outlive
+                    # the terminal closing.
                     if command -v setsid >/dev/null 2>&1; then
                         setsid node "$CLI" ship-actions </dev/null >>"$actions/log" 2>&1 &
                     else
-                        node "$CLI" ship-actions </dev/null >>"$actions/log" 2>&1 &
+                        (
+                            trap '' HUP
+                            exec node "$CLI" ship-actions </dev/null >>"$actions/log" 2>&1
+                        ) &
                     fi
                 fi
             fi

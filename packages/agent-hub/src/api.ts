@@ -119,6 +119,9 @@ const readBody = (text: string): ApiErrorBody | null => {
 // any slice of one is markup in a log; the body is still on the error for a caller that wants it.
 const isErrorPage = (body: ApiErrorBody | null): boolean => typeof body?.error === "string" && body.error.trimStart().startsWith("<");
 
+/** Why no request could be signed: no credential, or the token provider failed. Nothing reached the hub. */
+export class CredentialError extends Error {}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly body: ApiErrorBody | null;
@@ -343,9 +346,13 @@ export function createApi({
     if (devUser) {
       h["X-Dev-User"] = devUser;
     } else if (getToken) {
-      h.Authorization = `Bearer ${await getToken()}`;
+      try {
+        h.Authorization = `Bearer ${await getToken()}`;
+      } catch (e) {
+        throw new CredentialError(e instanceof Error ? e.message : String(e), { cause: e });
+      }
     } else {
-      throw new Error("no agent-hub credential: sign in to Azure, or set AGENT_HUB_DEV_USER against a development hub");
+      throw new CredentialError("no agent-hub credential: sign in to Azure, or set AGENT_HUB_DEV_USER against a development hub");
     }
     return h;
   }

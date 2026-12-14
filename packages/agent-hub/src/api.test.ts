@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMockHub, type MockHub } from "./__fixtures__/mock-hub.ts";
-import { type Api, ApiError, createApi, DEFAULT_URL, isMissingRoute, trimTrailingSlashes } from "./api.ts";
+import { type Api, ApiError, CredentialError, createApi, DEFAULT_URL, isMissingRoute, trimTrailingSlashes } from "./api.ts";
 import { createTokenProvider, DEFAULT_SCOPE, parseAzToken, type RunAz, requireAzureLogin } from "./az-token.ts";
 import { CLIENT_FEATURES, claimedFeatures } from "./features.ts";
 
@@ -1223,5 +1223,26 @@ describe("postActions", () => {
     });
 
     await expect(client.postActions({ actions: [] })).rejects.toMatchObject({ status: 400, body: { error: "invalid batch" } });
+  });
+});
+
+describe("a request that cannot be signed", () => {
+  it("should throw a CredentialError when there is no credential at all", async () => {
+    const client = createApi({ env: {}, baseUrl: "https://hub.example", launchToken: "", devUser: "", getToken: null });
+
+    await expect(client.postActions({ actions: [] })).rejects.toBeInstanceOf(CredentialError);
+  });
+
+  it("should throw a CredentialError that keeps the token provider's message when the provider fails", async () => {
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example",
+      getToken: async () => {
+        throw new Error("not logged in to Azure");
+      }
+    });
+
+    await expect(client.postActions({ actions: [] })).rejects.toMatchObject({ name: "Error", message: "not logged in to Azure" });
+    await expect(client.postActions({ actions: [] })).rejects.toBeInstanceOf(CredentialError);
   });
 });

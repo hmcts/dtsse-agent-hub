@@ -74,17 +74,22 @@ export const stopWorker: Command = async (cli, argv) => {
 /** The action log's daemon; `bin/agent-hub` starts it detached, so it prints nothing and logs to the actions log. */
 export const shipActions: Command = async (cli) => {
   const stop = new AbortController();
-  const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+  const signals = ["SIGTERM", "SIGINT"] as const;
   const onSignal = () => stop.abort();
+  // Closing the terminal that started a session sends SIGHUP to what it started, and the shipper has to outlive
+  // it to ship what the session left. Having a listener is what stops Node's default of exiting on it.
+  const onHangup = () => {};
   for (const signal of signals) {
     process.once(signal, onSignal);
   }
+  process.on("SIGHUP", onHangup);
   try {
     await runShipper({ api: cli.api(), signal: stop.signal });
   } finally {
     for (const signal of signals) {
       process.off(signal, onSignal);
     }
+    process.off("SIGHUP", onHangup);
   }
   return 0;
 };

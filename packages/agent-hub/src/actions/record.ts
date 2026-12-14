@@ -1,5 +1,6 @@
-// A spool file's payload as the hub's action record. Pure but for the host name and the workspace lookup, so the
-// shipper can build records without a git call or a network one.
+// A spool file's payload as the hub's action record. Pure but for the host name and the workspace lookup, which
+// reads the file system and, for a cwd outside any workspace, runs one `git rev-parse` (agent.ts's workspaceRoot).
+// Both are remembered per cwd, so neither is repeated for the next action in the same directory.
 import os from "node:os";
 import path from "node:path";
 import { workspacePlace, workspaceRoot } from "../agent.ts";
@@ -14,6 +15,7 @@ const MCP_ARG_MAX = 200;
 const ID_MAX = 200;
 const TOOL_NAME_MAX = 200;
 const CWD_MAX = 1024;
+const REPO_MAX = 200;
 const HOST_MAX = 255;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const TOOL_USE_ID_RE = /^[A-Za-z0-9:_-]+$/;
@@ -89,12 +91,24 @@ export function sendableInput(raw: unknown, patterns?: RegExp[]): unknown {
   return fit(json, (s) => ({ truncated: s }), INPUT_MAX_BYTES);
 }
 
+// One entry per directory a session has worked in; cleared when it grows past what any machine's work would fill.
+const repos = new Map<string, string | null>();
+const REPO_CACHE_MAX = 2000;
+
 /** The clone a working directory is in, spelled as the agent's metadata spells it, or null outside one. */
 export function repoOf(cwd: string | null): string | null {
   if (!cwd || !path.isAbsolute(cwd)) {
     return null;
   }
-  return workspacePlace(cwd, workspaceRoot(cwd))?.repo ?? null;
+  if (repos.has(cwd)) {
+    return repos.get(cwd) ?? null;
+  }
+  const repo = workspacePlace(cwd, workspaceRoot(cwd))?.repo ?? null;
+  if (repos.size >= REPO_CACHE_MAX) {
+    repos.clear();
+  }
+  repos.set(cwd, repo);
+  return repo;
 }
 
 function toolUseId(payload: Record<string, unknown>, name: string): string {
@@ -139,7 +153,7 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
     input: sendableInput(rawInput, patterns),
     is_error: failed(event, body),
     cwd: cwd || null,
-    repo: repoOf(cwd),
+    repo: cut(repoOf(cwd) ?? "", REPO_MAX) || null,
     host: clip(host, HOST_MAX) || null,
     occurred_at: new Date(Math.floor(parsed.micros / 1000)).toISOString()
   };

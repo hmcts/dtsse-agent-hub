@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useTempClaudeHome } from "../__fixtures__/claude-home.ts";
 import { fakeShipper } from "../__fixtures__/fake-shipper.ts";
 import { runCli } from "../cli.ts";
@@ -10,6 +10,8 @@ import {
   actionsDir,
   actionsLogFile,
   ensureShipper,
+  HOLD_OFF_SECONDS,
+  holdOffSpawn,
   isActionEvent,
   parseSpoolName,
   SPAWN_GAP_SECONDS,
@@ -61,19 +63,19 @@ async function appears(file: string): Promise<boolean> {
 }
 
 describe("spool names", () => {
-  it("should round-trip through spoolName and parseSpoolName", () => {
+  it("should round-trip when a name is built and then parsed", () => {
     expect(parseSpoolName(spoolName(1_765_000_000_123_456, 99, "PostToolUse"))).toEqual({ micros: 1_765_000_000_123_456, pid: 99, event: "PostToolUse" });
   });
 
-  it("should pad the time to the 16 digits the bash gate writes, so names sort by time", () => {
+  it("should pad the time to 16 digits when it is shorter, so names sort by time", () => {
     expect(spoolName(5, 1, "PostToolUse")).toBe("0000000000000005-1.PostToolUse.json");
   });
 
-  it.each(["x.json", "123-4.PostToolUse.json", "0000000000000005-1.json"])("should not parse %s", (name) => {
+  it.each(["x.json", "123-4.PostToolUse.json", "0000000000000005-1.json"])("should not parse when the name is %s", (name) => {
     expect(parseSpoolName(name)).toBeNull();
   });
 
-  it("should accept only the two post-tool events", () => {
+  it("should accept only the two post-tool events when asked about any event", () => {
     expect(isActionEvent("PostToolUse")).toBe(true);
     expect(isActionEvent("PostToolUseFailure")).toBe(true);
     expect(isActionEvent("PreToolUse")).toBe(false);
@@ -95,25 +97,36 @@ describe("actionsDir", () => {
 });
 
 describe("shipperAlive", () => {
-  it.each([null, 0, -3, 2147483646])("should be false for %s", (pid) => {
+  it.each([null, 0, -3, 2147483646])("should be false when the pid is %s", (pid) => {
     expect(shipperAlive(pid)).toBe(false);
   });
 
-  it("should be false for a live process that is not running ship-actions", () => {
+  it("should be false when the live process is not running ship-actions", () => {
     expect(shipperAlive(process.pid)).toBe(false);
   });
 
-  it("should be false for a process of another user, as the bash gate reads it", () => {
+  it("should be false when the process belongs to another user, as the bash gate reads it", () => {
     expect(shipperAlive(1)).toBe(false);
   });
 
-  it("should be true for a live ship-actions process", () => {
+  it("should be true when the process is a live ship-actions", () => {
     expect(shipperAlive(liveShipper())).toBe(true);
   });
 });
 
+describe("holdOffSpawn", () => {
+  it("should keep ensureShipper from starting anything when the hold has not yet passed", () => {
+    const env = { ...process.env, AGENT_HUB_CLI_JS: recorder("hold").cli };
+
+    holdOffSpawn(HOLD_OFF_SECONDS, env, 5000);
+
+    expect(ensureShipper(env, 5000 + HOLD_OFF_SECONDS - 1)).toBe(false);
+    expect(ensureShipper(env, 5000 + HOLD_OFF_SECONDS)).toBe(true);
+  });
+});
+
 describe("ensureShipper rate", () => {
-  it("should start the shipper at most once in the spawn gap, so one that cannot run costs one start a minute", () => {
+  it("should start the shipper at most once when asked again inside the spawn gap", () => {
     const env = { ...process.env, AGENT_HUB_CLI_JS: recorder("gap").cli };
 
     expect(ensureShipper(env, 1000)).toBe(true);
@@ -121,14 +134,14 @@ describe("ensureShipper rate", () => {
     expect(ensureShipper(env, 1000 + SPAWN_GAP_SECONDS)).toBe(true);
   });
 
-  it("should start nothing while the pid file names a live process", () => {
+  it("should start nothing when the pid file names a live shipper", () => {
     fs.mkdirSync(actionsDir(), { recursive: true });
     fs.writeFileSync(shipperPidFile(), `${liveShipper()}\n`);
 
     expect(ensureShipper({ AGENT_HUB_CLI_JS: recorder("alive").cli })).toBe(false);
   });
 
-  it("should start the shipper detached when there is none, with its output in the actions log", async () => {
+  it("should start the shipper detached with its output in the actions log when there is none", async () => {
     const { cli, marker } = recorder("missing");
 
     expect(ensureShipper({ ...process.env, AGENT_HUB_CLI_JS: cli })).toBe(true);
@@ -148,7 +161,7 @@ describe("ensureShipper rate", () => {
 describe("a post-tool hook that reaches node", () => {
   const payload = { session_id: SID, tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "toolu_1" };
 
-  it("should spool the payload, start the shipper and print nothing", async () => {
+  it("should spool the payload, start the shipper and print nothing when a post-tool hook reaches node", async () => {
     const { cli, marker } = recorder("hook");
 
     const out = await runHook("PostToolUse", payload, { ...process.env, AGENT_HUB_CLI_JS: cli });
@@ -161,7 +174,7 @@ describe("a post-tool hook that reaches node", () => {
     expect(await appears(marker)).toBe(true);
   });
 
-  it("should spool a failure under its own event name, for a session with no valid id too", async () => {
+  it("should spool a failure under its own event name when the session has no valid id", async () => {
     fs.mkdirSync(actionsDir(), { recursive: true });
     fs.writeFileSync(shipperPidFile(), `${liveShipper()}\n`);
 
@@ -170,19 +183,19 @@ describe("a post-tool hook that reaches node", () => {
     expect(fs.readdirSync(spoolDir())[0]).toMatch(/\.PostToolUseFailure\.json$/);
   });
 
-  it("should spool nothing for a payload that is not an object", async () => {
+  it("should spool nothing when the payload is not an object", async () => {
     expect(await runHook("PostToolUse", null, { ...process.env })).toBe("");
     expect(fs.existsSync(spoolDir())).toBe(false);
   });
 
-  it("should do nothing in a process agent-hub started itself", async () => {
+  it("should do nothing when agent-hub started the process itself", async () => {
     expect(await runHook("PostToolUse", payload, { ...process.env, AGENT_HUB_CHILD: "1" })).toBe("");
     expect(fs.existsSync(spoolDir())).toBe(false);
   });
 });
 
 describe("spoolPayload", () => {
-  it("should write nothing once the spool holds its limit", () => {
+  it("should write nothing when the spool already holds its limit", () => {
     fs.mkdirSync(spoolDir(), { recursive: true });
     for (let i = 0; i < SPOOL_MAX_FILES; i++) {
       fs.writeFileSync(path.join(spoolDir(), `f${i}`), "");
@@ -192,7 +205,7 @@ describe("spoolPayload", () => {
     expect(fs.readdirSync(spoolDir())).toHaveLength(SPOOL_MAX_FILES);
   });
 
-  it("should write a private file named for the time given", () => {
+  it("should write a private file named for the time when given one", () => {
     spoolPayload("PostToolUse", { a: 1 }, 1_765_000_000_123);
 
     const [name] = fs.readdirSync(spoolDir());
@@ -201,8 +214,10 @@ describe("spoolPayload", () => {
   });
 });
 
+const hangups = process.listenerCount("SIGHUP");
+
 describe("agent-hub ship-actions", () => {
-  it("should run the shipper until it is told to stop, then exit 0 having printed nothing", async () => {
+  it("should run the shipper until told to stop and then exit 0 printing nothing when started as ship-actions", async () => {
     const posts: unknown[] = [];
     const api = {
       postActions: async (body: unknown) => {
@@ -229,5 +244,34 @@ describe("agent-hub ship-actions", () => {
     expect(posts).toHaveLength(1);
     expect(printed).toEqual([]);
     expect(process.listenerCount("SIGTERM")).toBe(before);
+  });
+
+  it("should keep running on SIGHUP and stop on SIGTERM when started as ship-actions", async () => {
+    const api = { postActions: async () => ({ accepted: 1 }) };
+    const run = runCli(["ship-actions"], { api: api as never, print: () => {}, printError: () => {} });
+    await vi.waitFor(() => expect(fs.existsSync(shipperPidFile())).toBe(true), { timeout: 5000 });
+
+    process.emit("SIGHUP");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const stillThere = fs.existsSync(shipperPidFile());
+    process.emit("SIGTERM");
+
+    expect(stillThere).toBe(true);
+    expect(await run).toBe(0);
+    expect(process.listenerCount("SIGHUP")).toBe(hangups);
+  });
+
+  it("should delete the spool, log once and exit 1 when Node is older than 22", async () => {
+    fs.mkdirSync(spoolDir(), { recursive: true });
+    fs.writeFileSync(path.join(spoolDir(), spoolName(1_765_000_000_000_000, 1, "PostToolUse")), "{}");
+    const errors: string[] = [];
+
+    const code = await runCli(["ship-actions"], { nodeVersion: "20.11.0", printError: (m) => errors.push(m) });
+
+    expect(code).toBe(1);
+    expect(fs.readdirSync(spoolDir())).toEqual([]);
+    expect(fs.readFileSync(actionsLogFile(), "utf8").trim().split("\n")).toHaveLength(1);
+    expect(errors).toEqual(["agent-hub needs Node 22 or later (found v20.11.0)."]);
+    expect(ensureShipper({ ...process.env, AGENT_HUB_CLI_JS: recorder("old-node").cli })).toBe(false);
   });
 });

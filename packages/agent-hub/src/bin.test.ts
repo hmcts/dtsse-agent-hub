@@ -569,7 +569,7 @@ describe("bin/agent-hub for the action log", () => {
     return null;
   }
 
-  it("should spool the payload for a session that never enabled comms, without starting node while a shipper is alive", async () => {
+  it("should spool the payload without starting node when a shipper is alive, whether or not the session enabled comms", async () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
 
@@ -588,7 +588,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(fs.statSync(path.join(spoolDir(), files[0] as string)).mode & 0o777).toBe(0o600);
   });
 
-  it("should name a PostToolUseFailure in its spool file", () => {
+  it("should name the event in the spool file when it is a PostToolUseFailure", () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
 
@@ -615,7 +615,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ship-actions");
   });
 
-  it("should start the shipper without setsid on a machine that has none", async () => {
+  it("should start the shipper when the machine has no setsid", async () => {
     const tools = path.join(dir, "no-setsid");
     fs.mkdirSync(tools, { recursive: true });
     for (const tool of ["bash", "dirname", "readlink", "cat", "mkdir", "kill"]) {
@@ -631,7 +631,30 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ship-actions");
   });
 
-  it("should spool and not start anything when node is not installed", async () => {
+  // Node resets inherited signal dispositions as it starts, so the shipper's own SIGHUP listener is what keeps it alive
+  // and the trap is for the moments before that; a shell stands in for node here, which keeps what it inherits.
+  // SIGHUP is bit 0 of the SigIgn mask in /proc/<pid>/status, so only Linux can say whether it was ignored.
+  it.skipIf(process.platform !== "linux")("should start the shipper with SIGHUP ignored when the machine has no setsid", async () => {
+    const tools = path.join(dir, "no-setsid-hup");
+    fs.mkdirSync(tools, { recursive: true });
+    for (const tool of ["bash", "dirname", "readlink", "cat", "mkdir", "kill"]) {
+      const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+      if (found && !fs.existsSync(path.join(tools, tool))) {
+        fs.symlinkSync(found, path.join(tools, tool));
+      }
+    }
+    fs.writeFileSync(
+      path.join(tools, "node"),
+      `#!/bin/sh\nwhile read -r key mask; do\n  if [ "$key" = "SigIgn:" ]; then\n    case "$mask" in *[13579bdfBDF]) result=ignored ;; *) result=default ;; esac\n    printf '%s' "$result" > ${JSON.stringify(ranFile)}\n  fi\ndone < /proc/$$/status\n`,
+      { mode: 0o755 }
+    );
+
+    run("PostToolUse", payload, { PATH: tools });
+
+    expect(await started()).toBe("ignored");
+  });
+
+  it("should spool and start nothing when node is not installed", async () => {
     const tools = path.join(dir, "no-node");
     fs.mkdirSync(tools, { recursive: true });
     fs.mkdirSync(spoolDir(), { recursive: true });
@@ -650,7 +673,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(fs.existsSync(ranFile)).toBe(false);
   });
 
-  it("should do nothing for a call made by agent-hub's own child process", async () => {
+  it("should do nothing when the call is made by agent-hub's own child process", async () => {
     const result = run("PostToolUse", payload, { AGENT_HUB_CHILD: "1" });
     await wait(200);
 
@@ -664,7 +687,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(spooled()).toHaveLength(1);
   });
 
-  it("should still exit 0 when the spool cannot be written", () => {
+  it("should exit 0 when the spool cannot be written", () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "spool"), "a file where the directory belongs");
 
@@ -692,7 +715,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(spooled()[0]).toMatch(/^\d{10}000000-\d+\.PostToolUse\.json$/);
   });
 
-  it("should start the shipper when the pid file names a live process that is not one", async () => {
+  it("should start the shipper when the pid file names a live process that is not a shipper", async () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
 
@@ -701,7 +724,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ship-actions");
   });
 
-  it("should not trust a pid file that holds anything but digits", async () => {
+  it("should start the shipper when the pid file holds anything but digits", async () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), "-1\n");
 
@@ -710,7 +733,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ship-actions");
   });
 
-  it("should write no more spool files once the limit is reached while no shipper is alive, and still try to start one", async () => {
+  it("should write no more spool files and still try to start a shipper when the limit is reached with none alive", async () => {
     fs.mkdirSync(spoolDir(), { recursive: true });
     for (let i = 0; i < SPOOL_MAX_FILES; i++) {
       fs.writeFileSync(path.join(spoolDir(), `${String(i).padStart(16, "0")}-1.PostToolUse.json`), "{}");
@@ -723,7 +746,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ship-actions");
   });
 
-  it("should keep writing past the limit while a shipper is alive, which is the one emptying it", () => {
+  it("should keep writing past the limit when a shipper is alive to empty it", () => {
     fs.mkdirSync(spoolDir(), { recursive: true });
     for (let i = 0; i < SPOOL_MAX_FILES; i++) {
       fs.writeFileSync(path.join(spoolDir(), `${String(i).padStart(16, "0")}-1.PostToolUse.json`), "{}");
@@ -735,7 +758,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(spooled()).toHaveLength(SPOOL_MAX_FILES + 1);
   });
 
-  it("should start a shipper at most once a minute while none is alive", async () => {
+  it("should start a shipper at most once a minute when none is alive", async () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     const justNow = Math.floor(Date.now() / 1000);
     fs.writeFileSync(path.join(home.hub, "actions", "spawned"), String(justNow));
@@ -751,7 +774,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(Number(fs.readFileSync(path.join(home.hub, "actions", "spawned"), "utf8"))).toBeGreaterThanOrEqual(justNow);
   });
 
-  it("should read a spawn time written with a leading zero as a number, not as octal", async () => {
+  it("should read the spawn time as decimal when it is written with a leading zero", async () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "spawned"), "08");
 
@@ -766,7 +789,7 @@ describe("bin/agent-hub for the action log", () => {
     ["a URL", { AGENT_HUB_URL: "http://localhost:3000/" }],
     ["a dev user", { AGENT_HUB_DEV_USER: "oid-1|Alice Smith|alice@example.com" }],
     ["both", { AGENT_HUB_URL: "https://agent-hub.aat.platform.hmcts.net", AGENT_HUB_DEV_USER: "u é" }]
-  ])("should spool where actionsDir() says for %s", (_label, hubEnv) => {
+  ])("should spool where actionsDir() says when the environment has %s", (_label, hubEnv) => {
     const saved = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = home.claude;
     try {

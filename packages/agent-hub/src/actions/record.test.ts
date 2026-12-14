@@ -28,13 +28,13 @@ describe("summarise", () => {
     ["mcp__jenkins__get_build", { build: 12, job: "pcs-api" }, "pcs-api"],
     ["mcp__x__y", { long: "z".repeat(300) }, ""],
     ["TodoWrite", { todos: [] }, ""]
-  ])("should summarise %s from its arguments", (tool, input, expected) => {
+  ])("should summarise %s from its arguments when it is called with them", (tool, input, expected) => {
     expect(summarise(tool, input)).toBe(expected);
   });
 });
 
 describe("toAction", () => {
-  it("should build the hub's record from a PostToolUse payload", () => {
+  it("should build the hub's record when the payload is a PostToolUse", () => {
     const action = actionFor({ tool_name: "Bash", tool_input: { command: "ls" }, tool_response: { stdout: "x" }, cwd: "/tmp" });
     expect(action).toEqual({
       session_id: SID,
@@ -50,35 +50,35 @@ describe("toAction", () => {
     });
   });
 
-  it("should mark a PostToolUseFailure as an error", () => {
+  it("should mark the call as an error when the event is PostToolUseFailure", () => {
     const name = spoolName(1_765_000_000_000_000, 1, "PostToolUseFailure");
     expect(actionFor({ tool_name: "Bash", tool_input: {}, error: "exit 1", hook_event_name: "PostToolUseFailure" }, name)?.is_error).toBe(true);
     expect(actionFor({ tool_name: "Bash", tool_input: {} }, name)?.is_error).toBe(true);
   });
 
-  it.each([{ is_error: true }, { interrupted: true }])("should mark a response reporting %j as an error", (response) => {
+  it.each([{ is_error: true }, { interrupted: true }])("should mark the call as an error when the response reports %j", (response) => {
     expect(actionFor({ tool_name: "Bash", tool_input: {}, tool_response: response })?.is_error).toBe(true);
   });
 
-  it("should replace an input holding a secret and name the tool as the summary when the summary holds one", () => {
+  it("should replace the input and name the tool as the summary when either holds a secret", () => {
     const action = actionFor({ tool_name: "Bash", tool_input: { command: `echo ${fakeSecrets.githubToken}` } });
     expect(JSON.stringify(action)).not.toContain(fakeSecrets.githubToken);
     expect(action?.summary).toBe("Bash");
     expect(action?.input).toEqual({ redacted: expect.any(String) });
   });
 
-  it("should cut a summary at its limit", () => {
+  it("should cut the summary when it is over its limit", () => {
     expect(actionFor({ tool_name: "Bash", tool_input: { command: "a".repeat(2000) } })?.summary).toHaveLength(SUMMARY_MAX);
   });
 
-  it("should truncate an input over the byte limit, keeping its start", () => {
+  it("should truncate the input and keep its start when it is over the byte limit", () => {
     const action = actionFor({ tool_name: "Write", tool_input: { content: `é${"b".repeat(9000)}` } });
     const input = action?.input as { truncated: string };
     expect(Buffer.byteLength(JSON.stringify(input))).toBeLessThanOrEqual(INPUT_MAX_BYTES);
     expect(input.truncated.startsWith('{"content":"é')).toBe(true);
   });
 
-  it("should use an empty object for a call with no input", () => {
+  it("should use an empty object when the call has no input", () => {
     expect(actionFor({ tool_name: "Stop" })?.input).toEqual({});
   });
 
@@ -92,17 +92,17 @@ describe("toAction", () => {
     expect(actionFor({ tool_name: "Bash", tool_use_id: "has space" })?.tool_use_id).toMatch(/^spool-/);
   });
 
-  it("should take the event from the payload before the file name", () => {
+  it("should take the event from the payload rather than the file name when they differ", () => {
     expect(actionFor({ tool_name: "Bash", hook_event_name: "PostToolUseFailure" })?.is_error).toBe(true);
   });
 
-  it("should name the tool unknown when the payload names none, and leave the host out when there is none", () => {
+  it("should name the tool unknown and leave the host null when the payload and the machine give none", () => {
     const action = toAction(NAME, { session_id: SID }, { host: "" });
     expect(action?.tool_name).toBe("unknown");
     expect(action?.host).toBeNull();
   });
 
-  it("should default the host to this machine's", () => {
+  it("should default the host to this machine's name when none is given", () => {
     expect(toAction(NAME, { session_id: SID })?.host).toBe(os.hostname() || null);
   });
 
@@ -117,11 +117,11 @@ describe("toAction", () => {
 });
 
 describe("text the hub would refuse", () => {
-  it("should strip NUL and lone surrogates and keep paired ones", () => {
+  it("should strip NUL and lone surrogates and keep paired ones when text holds both", () => {
     expect(sendable("a\0b\uD800c\uDC00d\u{1F600}e")).toBe("abcd\u{1F600}e");
   });
 
-  it("should strip them from the summary, cwd, tool name, host and every string in the input, keys included", () => {
+  it("should strip them from every field and every string in the input when a payload holds them", () => {
     const action = toAction(
       NAME,
       { session_id: SID, tool_use_id: "t", tool_name: "Ba\0sh", cwd: "/a\0b", tool_input: { command: "l\0s\uD800", nested: [{ "k\0": "v\uDC00" }] } },
@@ -159,8 +159,19 @@ describe("repoOf", () => {
     ["apps/pcs/pcs-api", "pcs-api"],
     ["libs/rse-cft-lib", "rse-cft-lib"],
     ["platops/flux", "flux"]
-  ])("should name the clone for %s", (sub, expected) => {
+  ])("should name the clone when the cwd is %s", (sub, expected) => {
     expect(repoOf(path.join(root, sub))).toBe(expected);
+  });
+
+  it("should answer from memory when the same directory is asked about again", () => {
+    const dir = path.join(root, "apps", "pcs", "pcs-api", "src");
+    expect(repoOf(dir)).toBe("pcs-api");
+    fs.renameSync(path.join(root, "workspace.yaml"), path.join(root, "workspace.moved"));
+    try {
+      expect(repoOf(dir)).toBe("pcs-api");
+    } finally {
+      fs.renameSync(path.join(root, "workspace.moved"), path.join(root, "workspace.yaml"));
+    }
   });
 
   it.each([
@@ -168,7 +179,7 @@ describe("repoOf", () => {
     ["a directory that is no clone", "docs"],
     ["a product's docs", "apps/pcs/docs"],
     ["a product directory above its clones", "apps/pcs"]
-  ])("should be null for %s", (_label, sub) => {
+  ])("should be null when the cwd is %s", (_label, sub) => {
     expect(repoOf(path.join(root, sub))).toBeNull();
   });
 
@@ -176,7 +187,7 @@ describe("repoOf", () => {
     ["a relative path", "apps/pcs/pcs-api"],
     ["no cwd", null],
     ["a directory outside any workspace", os.tmpdir()]
-  ])("should be null for %s", (_label, cwd) => {
+  ])("should be null when the cwd is %s", (_label, cwd) => {
     expect(repoOf(cwd)).toBeNull();
   });
 });

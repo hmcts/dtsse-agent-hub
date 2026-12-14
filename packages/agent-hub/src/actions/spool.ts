@@ -84,6 +84,17 @@ export function spoolPayload(event: ActionEvent, payload: unknown, now: number =
   return true;
 }
 
+/** How long the gate leaves a shipper that could not authenticate, or cannot run here, alone. */
+export const HOLD_OFF_SECONDS = 30 * 60;
+
+/** Moves the gate's next start out to `seconds` from now, by writing the marker it reads as the last start forward. */
+export function holdOffSpawn(seconds: number = HOLD_OFF_SECONDS, env: Env = process.env, nowSeconds: number = Math.floor(Date.now() / 1000)): void {
+  try {
+    ensureActionDirs(env);
+    fs.writeFileSync(spawnedFile(env), String(nowSeconds + seconds - SPAWN_GAP_SECONDS), { mode: 0o600 });
+  } catch {}
+}
+
 /**
  * Starts the shipper unless one is alive, and at most once per `SPAWN_GAP_SECONDS`, so a shipper that cannot run
  * (no node it accepts, no dist/) costs one start a minute rather than one per tool call. It exits quietly when it
