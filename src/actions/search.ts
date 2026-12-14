@@ -18,7 +18,7 @@ export function searchWords(query: string): string[] {
       .trim()
       .slice(0, MAX_TERM)
       .trim();
-    if (word.replace(/ /g, "").length >= MIN_WORD && !words.includes(word)) {
+    if (word.replaceAll(" ", "").length >= MIN_WORD && !words.includes(word)) {
       words.push(word);
     }
     if (words.length === MAX_TERMS) {
