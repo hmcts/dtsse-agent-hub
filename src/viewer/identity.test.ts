@@ -32,7 +32,7 @@ describe("devIdentity", () => {
 
 describe("viewerFrom", () => {
   it("should be the anonymous dev identity when sign-in is disabled and there is no persona", async () => {
-    expect(await viewerFrom(jar({}), { AUTH_DISABLED: "true" })).toEqual({ ...devIdentity(), modelRoute: "gateway" });
+    expect(await viewerFrom(jar({}), { AUTH_DISABLED: "true" })).toEqual({ ...devIdentity(), modelRoute: "gateway", actionLogReader: false });
   });
 
   it.each([
@@ -43,6 +43,39 @@ describe("viewerFrom", () => {
     ["bedrock", "gateway"]
   ])("should put the persona %s on the %s route when sign-in is disabled", async (persona, route) => {
     expect((await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: persona }), { AUTH_DISABLED: "true" }))?.modelRoute).toBe(route);
+  });
+
+  it.each([
+    ["action-log-reader", true],
+    ["action-log-reader-2", true],
+    ["action-log-readers", false],
+    ["second", false]
+  ])("should make the persona %s a reader of the action log: %s, when sign-in is disabled", async (persona, reader) => {
+    expect((await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: persona }), { AUTH_DISABLED: "true" }))?.actionLogReader).toBe(reader);
+  });
+
+  it.each(["development", "test", undefined])("should make an action-log-reader persona a reader when NODE_ENV is %s", async (NODE_ENV) => {
+    const viewer = await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: "action-log-reader" }), { AUTH_DISABLED: "true", NODE_ENV });
+
+    expect(viewer?.actionLogReader).toBe(true);
+  });
+
+  it("should make no persona a reader in a production build", async () => {
+    const viewer = await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: "action-log-reader" }), { AUTH_DISABLED: "true", NODE_ENV: "production" });
+
+    expect(viewer?.actionLogReader).toBe(false);
+  });
+
+  it.each(["production", "development"])("should never make the AUTH_DEV_USER person a reader when NODE_ENV is %s", async (NODE_ENV) => {
+    const viewer = await viewerFrom(jar({}), { AUTH_DISABLED: "true", AUTH_DEV_USER: "real-oid|Real Person", NODE_ENV });
+
+    expect(viewer?.actionLogReader).toBe(false);
+  });
+
+  it.each([true, false])("should carry the session's ActionLog.Reader role of %s onto the viewer", async (actionLogReader) => {
+    const cookie = await sealSession({ oid: "real-oid", tid: "real-tid", name: "Real Person", aiGateway: false, actionLogReader }, SECRET);
+
+    expect((await viewerFrom(jar({ ah_session: cookie }), SIGNED_IN))?.actionLogReader).toBe(actionLogReader);
   });
 
   it("should take the persona cookie when sign-in is disabled", async () => {
@@ -57,7 +90,8 @@ describe("viewerFrom", () => {
       tid: "real-tid",
       name: "Real Person",
       email: "real@example.com",
-      modelRoute: "gateway"
+      modelRoute: "gateway",
+      actionLogReader: false
     });
   });
 
@@ -79,20 +113,20 @@ describe("viewerFrom", () => {
 
   it("should be the session's person on their own licence when the cookie opens without the AIGateway.User role", async () => {
     const identity = { oid: "real-oid", tid: "real-tid", name: "Real Person", email: "real@example.com" };
-    const cookie = await sealSession({ ...identity, aiGateway: false }, SECRET);
+    const cookie = await sealSession({ ...identity, aiGateway: false, actionLogReader: false }, SECRET);
 
-    expect(await viewerFrom(jar({ ah_session: cookie }), SIGNED_IN)).toEqual({ ...identity, modelRoute: "own-licence" });
+    expect(await viewerFrom(jar({ ah_session: cookie }), SIGNED_IN)).toEqual({ ...identity, modelRoute: "own-licence", actionLogReader: false });
   });
 
   it("should put the session's person on the gateway route when the cookie carries the AIGateway.User role", async () => {
-    const cookie = await sealSession({ oid: "real-oid", tid: "real-tid", name: "Real Person", aiGateway: true }, SECRET);
+    const cookie = await sealSession({ oid: "real-oid", tid: "real-tid", name: "Real Person", aiGateway: true, actionLogReader: false }, SECRET);
 
     expect((await viewerFrom(jar({ ah_session: cookie }), SIGNED_IN))?.modelRoute).toBe("gateway");
   });
 
   // The two routes are the whole of the answer, whichever way the role goes: there is no third for anyone to land on.
   it.each([true, false])("should put nobody signed in on a route outside the two when their AIGateway.User role is %s", async (aiGateway) => {
-    const cookie = await sealSession({ oid: "real-oid", tid: "real-tid", name: "Real Person", aiGateway }, SECRET);
+    const cookie = await sealSession({ oid: "real-oid", tid: "real-tid", name: "Real Person", aiGateway, actionLogReader: false }, SECRET);
 
     expect((await viewerFrom(jar({ ah_session: cookie }), SIGNED_IN))?.modelRoute).toMatch(/^(gateway|own-licence)$/);
   });

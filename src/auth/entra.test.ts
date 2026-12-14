@@ -171,7 +171,8 @@ describe("completeSignIn", () => {
       tid: "a-tenant",
       name: "A Person",
       email: "a.person@justice.gov.uk",
-      aiGateway: false
+      aiGateway: false,
+      actionLogReader: false
     });
   });
 
@@ -185,6 +186,18 @@ describe("completeSignIn", () => {
     granted({ ...IDENTITY, ...(roles === undefined ? {} : { roles }) });
 
     expect((await completeSignIn(SETTINGS, CURRENT, beginSignIn("/"))).aiGateway).toBe(expected);
+  });
+
+  it.each([
+    ["the role among others", ["Something.Else", "ActionLog.Reader"], true],
+    ["only another role", ["AIGateway.User"], false],
+    ["the role in another case", ["actionlog.reader"], false],
+    ["roles that are not a list", "ActionLog.Reader", false],
+    ["no roles claim", undefined, false]
+  ])("should record the ActionLog.Reader role when the id token carries %s", async (_label, roles, expected) => {
+    granted({ ...IDENTITY, ...(roles === undefined ? {} : { roles }) });
+
+    expect((await completeSignIn(SETTINGS, CURRENT, beginSignIn("/"))).actionLogReader).toBe(expected);
   });
 
   it("should take the email from preferred_username when the email claim is absent", async () => {

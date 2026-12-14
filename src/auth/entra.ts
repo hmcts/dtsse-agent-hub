@@ -111,7 +111,8 @@ export async function completeSignIn(settings: AuthSettings, currentUrl: URL, si
     tid,
     name: typeof claims?.name === "string" ? claims.name : (email ?? oid),
     ...(email === undefined ? {} : { email }),
-    aiGateway: hasAiGatewayRole(claims?.roles)
+    aiGateway: hasAppRole(claims?.roles, AI_GATEWAY_ROLE),
+    actionLogReader: hasAppRole(claims?.roles, ACTION_LOG_READER_ROLE)
   };
 }
 
@@ -121,8 +122,11 @@ export async function completeSignIn(settings: AuthSettings, currentUrl: URL, si
  */
 const AI_GATEWAY_ROLE = "AIGateway.User";
 
-function hasAiGatewayRole(roles: unknown): boolean {
-  return Array.isArray(roles) && roles.includes(AI_GATEWAY_ROLE);
+/** The app role whose holders may read every person's agent action log, not only their own. Delivered like `AIGateway.User`. */
+const ACTION_LOG_READER_ROLE = "ActionLog.Reader";
+
+function hasAppRole(roles: unknown, role: string): boolean {
+  return Array.isArray(roles) && roles.includes(role);
 }
 
 /**

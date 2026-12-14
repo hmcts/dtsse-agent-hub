@@ -77,7 +77,7 @@ const { agentAddress, assistantConversation, assistantFolder, assistantFolderNam
 
 const ALICE: Person = { oid: "dev-alice", name: "Dev alice (sign-in disabled)", email: "alice@dev.invalid" };
 const BOB: Person = { oid: "dev-bob", name: "Dev bob (sign-in disabled)", email: "bob@dev.invalid" };
-const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const };
+const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false };
 
 const CONFLUENCE_PARENT = { id: "280959611", title: "Guides", space_id: "280952876", space_key: "CCD", space_name: "Core Case Data" };
 
@@ -334,7 +334,7 @@ describe("the person's assistant", () => {
       await insertUser(ALICE);
       await createVirtualAgent(prisma, { owner: ALICE, modelRoute: rowRoute, name: "assistant" });
 
-      const home = await openAssistant({ ...ALICE, tid: "dev", modelRoute: viewerRoute });
+      const home = await openAssistant({ ...ALICE, tid: "dev", modelRoute: viewerRoute, actionLogReader: false });
 
       expect(home.assistant.needed).toEqual(needed);
       // The row's route and not the viewer's, because the Connections list words how this assistant reaches Claude.
@@ -597,7 +597,7 @@ describe("conversations", () => {
     const id = ((await actions.startConversation({ product: "probate", body: "hi" })) as { id: string }).id;
 
     expect(await assistantConversation(VIEWER, id)).toMatchObject({ id, productLabel: "Probate", agentStatus: "offline" });
-    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway" }, id)).toBeUndefined();
+    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false }, id)).toBeUndefined();
     actAs("bob");
     expect(await actions.sendAssistantMessage({ conversationId: id, body: "hi" })).toEqual({ ok: false, error: "that conversation no longer exists" });
   });
@@ -622,7 +622,7 @@ describe("conversations", () => {
     expect((await jsonOf(owner)).entries).toMatchObject([{ role: "tool_use", content: { id: "t1", name: "Agent" } }]);
 
     expect((await uiTranscript("bob", agentId)).status).toBe(404);
-    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway" }, id)).toBeUndefined();
+    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false }, id)).toBeUndefined();
   });
 
   it("should carry a session's skills to the conversation page and the new chat when it registers", async () => {

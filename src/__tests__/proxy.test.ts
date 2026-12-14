@@ -9,7 +9,7 @@ const SECRET = "a-test-session-secret-long-enough-to-be-plausible";
 /** A virtual agent id, as the viewer's old ticket route took one. */
 const TICKET_AGENT = "0f8a6a1e-0000-4000-8000-000000000001";
 
-const PERSON = { oid: "abc", tid: "tenant", name: "A Person", aiGateway: false };
+const PERSON = { oid: "abc", tid: "tenant", name: "A Person", aiGateway: false, actionLogReader: false };
 
 function ask(url: string, cookies: Record<string, string> = {}): NextRequest {
   const request = new NextRequest(new URL(url, "https://agent-hub.example"));

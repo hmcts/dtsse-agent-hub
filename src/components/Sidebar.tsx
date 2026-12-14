@@ -1,7 +1,7 @@
 import type { ChannelSummary } from "@/channels/store";
 import { NavLink } from "@/components/NavLink";
 import { SidebarClose, SidebarDrawer } from "@/components/sidebar/Drawer";
-import { CaretIcon, ChatIcon, HashIcon, HomeIcon, PlusIcon, StackIcon } from "@/components/sidebar/icons";
+import { CaretIcon, ChatIcon, HashIcon, HomeIcon, LogIcon, PlusIcon, StackIcon } from "@/components/sidebar/icons";
 import { TopicSearchShortcut } from "@/components/sidebar/TopicSearchShortcut";
 import type { TopicSummary } from "@/topics/store";
 import type { Identity } from "@/users/identity";
@@ -64,6 +64,10 @@ export function Sidebar({
             <NavLink href="/hub">
               <HomeIcon />
               Home
+            </NavLink>
+            <NavLink href="/hub/actions">
+              <LogIcon />
+              Action log
             </NavLink>
             {/* The CFT Workspace runs on the viewer's virtual agent, so it is offered wherever they are. */}
             {virtualAgents ? (

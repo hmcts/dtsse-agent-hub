@@ -68,6 +68,8 @@ export type ModelRoute = "gateway" | "own-licence";
 
 export interface Viewer extends Identity {
   modelRoute: ModelRoute;
+  /** Holds the `ActionLog.Reader` app role: may read every person's agent action log, not only their own. */
+  actionLogReader: boolean;
 }
 
 /** A persona named `own-licence` or `own-licence-…` is on the own-licence route; every other one is on the gateway. */
@@ -86,6 +88,17 @@ function named(persona: string, name: string): boolean {
   return persona === name || persona.startsWith(`${name}-`);
 }
 
+/**
+ * A persona named `action-log-reader` or `action-log-reader-…` reads everybody's action log; every other one reads
+ * only its own. Never in a production build: the pipeline's `-staging` release runs one with sign-in disabled, where
+ * anyone may set the persona cookie, and the log there holds real people's actions. `AUTH_DEV_USER` is never a reader.
+ */
+const ACTION_LOG_READER_PERSONA = "action-log-reader";
+
+function devActionLogReader(identity: Identity, env: Environment): boolean {
+  return env.NODE_ENV !== "production" && named(identity.oid.slice(DEV_OID_PREFIX.length), ACTION_LOG_READER_PERSONA);
+}
+
 function devModelRoute(identity: Identity): ModelRoute {
   const persona = identity.oid.slice(DEV_OID_PREFIX.length);
   return named(persona, OWN_LICENCE_PERSONA) ? "own-licence" : "gateway";
@@ -96,10 +109,10 @@ export async function viewerFrom(cookie: CookieReader, env: Environment = proces
   if (!authRequired(env)) {
     const configured = configuredDevUser(env);
     if (configured !== undefined) {
-      return { ...configured, modelRoute: "gateway" };
+      return { ...configured, modelRoute: "gateway", actionLogReader: false };
     }
     const persona = devIdentity(cookie(DEV_PERSONA_COOKIE));
-    return { ...persona, modelRoute: devModelRoute(persona) };
+    return { ...persona, modelRoute: devModelRoute(persona), actionLogReader: devActionLogReader(persona, env) };
   }
   const secret = sessionSecret(env);
   if (secret === undefined) {
@@ -109,6 +122,6 @@ export async function viewerFrom(cookie: CookieReader, env: Environment = proces
   if (session === undefined) {
     return undefined;
   }
-  const { aiGateway, ...identity } = session;
-  return { ...identity, modelRoute: modelRouteFor(aiGateway) };
+  const { aiGateway, actionLogReader, ...identity } = session;
+  return { ...identity, modelRoute: modelRouteFor(aiGateway), actionLogReader };
 }

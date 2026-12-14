@@ -79,7 +79,7 @@ describe("viewer cookies", () => {
   });
 
   it("should not open as a ticket, and a session should not open as one, when either is presented as the other", async () => {
-    const session = await sealSession({ oid: "owner-oid", tid: "tenant", name: "An Owner", aiGateway: false }, SECRET);
+    const session = await sealSession({ oid: "owner-oid", tid: "tenant", name: "An Owner", aiGateway: false, actionLogReader: false }, SECRET);
 
     expect(await openTicket(await sealViewerCookie(GRANT, SECRET), SECRET)).toBeUndefined();
     expect(await openViewerCookie(session, SECRET)).toBeUndefined();

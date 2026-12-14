@@ -149,6 +149,16 @@ export function FormIcon() {
   );
 }
 
+/** A list of lines with a marker beside each: a log of things done in order. */
+export function LogIcon() {
+  return (
+    <Icon>
+      <path d="M7.5 5.5h8M7.5 10h8M7.5 14.5h8" />
+      <path d="M4 5.5h.01M4 10h.01M4 14.5h.01" />
+    </Icon>
+  );
+}
+
 /** Two pages side by side with a tick between them: one service checked against another, which is what a visual regression verification does. */
 export function VerificationIcon() {
   return (

@@ -51,12 +51,27 @@ export interface ActionRow {
   toolUseId: string;
   toolName: string;
   summary: string;
-  input: unknown;
   isError: boolean;
   cwd: string | null;
   repo: string | null;
   host: string | null;
   occurredAt: Date;
+}
+
+const ACTION_ID = /^\d{1,18}$/;
+
+/**
+ * One action's input and whose it is, or `undefined` when there is no such action. The list leaves inputs out, since
+ * up to 4 KiB each would be most of its weight for rows nobody opens; a row's own is read when it is opened.
+ */
+export async function readActionInput(db: Database, id: string): Promise<{ userOid: string; input: unknown } | undefined> {
+  if (!ACTION_ID.test(id)) {
+    return undefined;
+  }
+  const [row] = await db.$queryRaw<{ userOid: string; input: unknown }[]>`
+    SELECT user_oid AS "userOid", input FROM agent_action WHERE id = ${id}::bigint
+  `;
+  return row;
 }
 
 export interface ActionQuery {
@@ -118,7 +133,7 @@ export async function listActions(db: Database, { userOid, from, to, q, before, 
   }
   const rows = await db.$queryRaw<(Omit<ActionRow, "id"> & { id: bigint })[]>`
     SELECT a.id, a.user_oid AS "userOid", u.name AS "userName", u.email AS "userEmail", a.session_id AS "sessionId",
-           a.tool_use_id AS "toolUseId", a.tool_name AS "toolName", a.summary, a.input, a.is_error AS "isError", a.cwd,
+           a.tool_use_id AS "toolUseId", a.tool_name AS "toolName", a.summary, a.is_error AS "isError", a.cwd,
            a.repo, a.host, a.occurred_at AS "occurredAt"
       FROM agent_action a
       JOIN "user" u ON u.oid = a.user_oid
