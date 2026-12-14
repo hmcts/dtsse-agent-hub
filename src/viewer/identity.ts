@@ -88,11 +88,15 @@ function named(persona: string, name: string): boolean {
   return persona === name || persona.startsWith(`${name}-`);
 }
 
-/** A persona named `action-log-reader` or `action-log-reader-…` reads everybody's action log; every other one reads only its own. */
+/**
+ * A persona named `action-log-reader` or `action-log-reader-…` reads everybody's action log; every other one reads
+ * only its own. Never in a production build: the pipeline's `-staging` release runs one with sign-in disabled, where
+ * anyone may set the persona cookie, and the log there holds real people's actions. `AUTH_DEV_USER` is never a reader.
+ */
 const ACTION_LOG_READER_PERSONA = "action-log-reader";
 
-function devActionLogReader(identity: Identity): boolean {
-  return named(identity.oid.slice(DEV_OID_PREFIX.length), ACTION_LOG_READER_PERSONA);
+function devActionLogReader(identity: Identity, env: Environment): boolean {
+  return env.NODE_ENV !== "production" && named(identity.oid.slice(DEV_OID_PREFIX.length), ACTION_LOG_READER_PERSONA);
 }
 
 function devModelRoute(identity: Identity): ModelRoute {
@@ -105,10 +109,10 @@ export async function viewerFrom(cookie: CookieReader, env: Environment = proces
   if (!authRequired(env)) {
     const configured = configuredDevUser(env);
     if (configured !== undefined) {
-      return { ...configured, modelRoute: "gateway", actionLogReader: true };
+      return { ...configured, modelRoute: "gateway", actionLogReader: false };
     }
     const persona = devIdentity(cookie(DEV_PERSONA_COOKIE));
-    return { ...persona, modelRoute: devModelRoute(persona), actionLogReader: devActionLogReader(persona) };
+    return { ...persona, modelRoute: devModelRoute(persona), actionLogReader: devActionLogReader(persona, env) };
   }
   const secret = sessionSecret(env);
   if (secret === undefined) {

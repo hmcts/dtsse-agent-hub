@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import { MIN_PEOPLE_QUERY } from "@/access/rules";
+import { FIELD } from "@/components/actions/look";
 import { useSuggestions } from "@/components/useSuggestions";
 
 export interface PickedPerson {
@@ -13,8 +14,6 @@ interface Candidate extends PickedPerson {
   email: string | null;
 }
 
-const FIELD =
-  "rounded-md border border-hub-line bg-hub-pane px-3 py-1.5 text-[15px] text-hub-text placeholder:text-hub-muted focus:border-hub-link focus:outline-hidden";
 const SMALL_BUTTON = "rounded-md border border-hub-line px-2 py-0.5 text-[13px] text-hub-text hover:bg-hub-raised";
 
 /**

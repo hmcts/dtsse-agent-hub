@@ -54,6 +54,24 @@ describe("viewerFrom", () => {
     expect((await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: persona }), { AUTH_DISABLED: "true" }))?.actionLogReader).toBe(reader);
   });
 
+  it.each(["development", "test", undefined])("should make an action-log-reader persona a reader when NODE_ENV is %s", async (NODE_ENV) => {
+    const viewer = await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: "action-log-reader" }), { AUTH_DISABLED: "true", NODE_ENV });
+
+    expect(viewer?.actionLogReader).toBe(true);
+  });
+
+  it("should make no persona a reader in a production build", async () => {
+    const viewer = await viewerFrom(jar({ [DEV_PERSONA_COOKIE]: "action-log-reader" }), { AUTH_DISABLED: "true", NODE_ENV: "production" });
+
+    expect(viewer?.actionLogReader).toBe(false);
+  });
+
+  it.each(["production", "development"])("should never make the AUTH_DEV_USER person a reader when NODE_ENV is %s", async (NODE_ENV) => {
+    const viewer = await viewerFrom(jar({}), { AUTH_DISABLED: "true", AUTH_DEV_USER: "real-oid|Real Person", NODE_ENV });
+
+    expect(viewer?.actionLogReader).toBe(false);
+  });
+
   it.each([true, false])("should carry the session's ActionLog.Reader role of %s onto the viewer", async (actionLogReader) => {
     const cookie = await sealSession({ oid: "real-oid", tid: "real-tid", name: "Real Person", aiGateway: false, actionLogReader }, SECRET);
 
@@ -73,7 +91,7 @@ describe("viewerFrom", () => {
       name: "Real Person",
       email: "real@example.com",
       modelRoute: "gateway",
-      actionLogReader: true
+      actionLogReader: false
     });
   });
 

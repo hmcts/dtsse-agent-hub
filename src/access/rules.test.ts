@@ -23,7 +23,6 @@ import {
   canOpenVirtualAgentPort,
   canOwnerReadCredential,
   canPersonDirectAgent,
-  canPickActionLogPerson,
   canPodReadCredential,
   canPostVideo,
   canReadDeck,
@@ -46,6 +45,7 @@ import {
   canUseCredentialRoutes,
   canUseDocmosisLibrary,
   canViewActionsOf,
+  canViewOthersActions,
   canViewTranscript,
   canVirtualAgentStoreCredential,
   canWriteUpload,
@@ -1100,13 +1100,13 @@ describe("action log access", () => {
     });
   });
 
-  describe("canPickActionLogPerson", () => {
+  describe("canViewOthersActions", () => {
     it("should offer a reader anyone, themselves included", () => {
-      expect(canPickActionLogPerson(READER)).toBe(true);
+      expect(canViewOthersActions(READER)).toBe(true);
     });
 
     it("should offer nobody to a person without the role", () => {
-      expect(canPickActionLogPerson(MEMBER)).toBe(false);
+      expect(canViewOthersActions(MEMBER)).toBe(false);
     });
   });
 });

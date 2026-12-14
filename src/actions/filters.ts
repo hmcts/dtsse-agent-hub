@@ -1,4 +1,4 @@
-import { ukDayStart, ukIsoDate } from "../web/format.ts";
+import { DAY_MS, ukDayStart, ukIsoDate } from "../web/format.ts";
 
 /** What the action log page reads from its query string, and the address that reproduces it. */
 
@@ -7,7 +7,8 @@ export const DEFAULT_DAYS = 7;
 export const MAX_Q = 100;
 export const MAX_PERSON = 64;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2999;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PERSON = /^[A-Za-z0-9_-]+$/;
 const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)_(\d{1,18})$/;
@@ -35,7 +36,8 @@ function single(value: string | string[] | undefined): string {
 }
 
 function realDate(value: string): boolean {
-  const parsed = ISO_DATE.test(value) ? new Date(`${value}T00:00:00.000Z`) : undefined;
+  const year = Number(value.slice(0, 4));
+  const parsed = ISO_DATE.test(value) && year >= MIN_YEAR && year <= MAX_YEAR ? new Date(`${value}T00:00:00.000Z`) : undefined;
   return parsed !== undefined && !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value);
 }
 
@@ -60,6 +62,14 @@ export function parseCursor(value: string): Cursor | undefined {
     return undefined;
   }
   return { occurredAt, id: match[2] as string };
+}
+
+/** Who the picker shows for `oid`, a name when the hub knows them and the oid itself when it does not, so the filter is never hidden. */
+export function pickedPerson(found: { oid: string; name: string } | undefined, oid: string): { oid: string; name: string } | null {
+  if (found !== undefined) {
+    return found;
+  }
+  return oid === "" ? null : { oid, name: `Unknown person (${oid})` };
 }
 
 export function cursorOf(row: { occurredAt: Date; id: string }): string {

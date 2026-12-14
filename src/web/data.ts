@@ -11,6 +11,7 @@ import {
   canReadMessage,
   canReadNotify,
   canReadVideo,
+  canViewOthersActions,
   isOwner
 } from "../access/rules.ts";
 import { type ActionPage, type ActionQuery, listActions } from "../actions/store.ts";
@@ -141,7 +142,7 @@ export async function actions(viewer: Viewer, filters: Omit<ActionQuery, "userOi
 
 /** Who the action log's person picker shows as chosen, for a reader who named `oid`; nobody for anyone else. */
 export async function actionLogPerson(viewer: Viewer, oid: string): Promise<{ oid: string; name: string } | undefined> {
-  if (!viewer.actionLogReader || oid === "") {
+  if (!canViewOthersActions(viewer) || oid === "") {
     return undefined;
   }
   const person = await prisma.user.findUnique({ where: { oid }, select: { oid: true, name: true } });

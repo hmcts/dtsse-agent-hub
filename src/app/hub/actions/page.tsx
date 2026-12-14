@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { ACTIONS_PAGE_SIZE, type ActionFilters, actionFilters, actionRange, actionsHref, cursorOf } from "@/actions/filters";
+import { canViewOthersActions } from "@/access/rules";
+import { ACTIONS_PAGE_SIZE, type ActionFilters, actionFilters, actionRange, actionsHref, cursorOf, pickedPerson } from "@/actions/filters";
+import { FIELD } from "@/components/actions/look";
 import { PersonPicker } from "@/components/actions/PersonPicker";
 import { EmptyState } from "@/components/EmptyState";
 import { PaneBody, PaneHeader } from "@/components/Pane";
@@ -12,10 +14,13 @@ import { actionLogPerson, actions } from "@/web/data";
 
 export const dynamic = "force-dynamic";
 
-const FIELD =
-  "rounded-md border border-hub-line bg-hub-pane px-3 py-1.5 text-[15px] text-hub-text placeholder:text-hub-muted [color-scheme:dark] focus:border-hub-link focus:outline-hidden";
+/** The person picker, once who the address names has been looked up, so the rest of the form does not wait for it. */
+async function PickerSlot({ viewer, found, oid }: { viewer: Viewer; found: Promise<{ oid: string; name: string } | undefined>; oid: string }) {
+  return <PersonPicker initial={pickedPerson(await found, oid)} self={{ oid: viewer.oid, name: viewer.name }} />;
+}
 
 async function ActionList({ viewer, filters }: { viewer: Viewer; filters: ActionFilters }) {
+  const others = canViewOthersActions(viewer);
   const { from, to } = actionRange(filters);
   const page = await actions(viewer, { person: filters.person, from, to, q: filters.q, before: filters.before, limit: ACTIONS_PAGE_SIZE });
   if (page.rows.length === 0) {
@@ -32,7 +37,7 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
               <th scope="col" className="px-3 py-2 font-normal">
                 Time
               </th>
-              {viewer.actionLogReader ? (
+              {others ? (
                 <th scope="col" className="px-3 py-2 font-normal">
                   Person
                 </th>
@@ -54,7 +59,7 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
                 <td className="whitespace-nowrap px-3 py-2 text-hub-muted">
                   <Timestamp iso={row.occurredAt.toISOString()} />
                 </td>
-                {viewer.actionLogReader ? (
+                {others ? (
                   <td className="px-3 py-2 text-hub-text" title={row.userEmail ?? undefined}>
                     {row.userName}
                   </td>
@@ -97,13 +102,18 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
 export default async function Actions({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const viewer = await requireViewer();
   const filters = actionFilters(await searchParams, new Date());
-  const picked = await actionLogPerson(viewer, filters.person);
+  const others = canViewOthersActions(viewer);
+  const found = actionLogPerson(viewer, filters.person);
   return (
     <>
-      <PaneHeader title="Action log" subtitle={`${viewer.actionLogReader ? "What agents ran" : "What your agents ran"}, newest first. Dates are UK days.`} />
+      <PaneHeader title="Action log" subtitle={`${others ? "What agents ran" : "What your agents ran"}, newest first. Dates are UK days.`} />
       <PaneBody>
-        <form action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
-          {viewer.actionLogReader ? <PersonPicker initial={picked ?? null} self={{ oid: viewer.oid, name: viewer.name }} /> : null}
+        <form key={actionsHref(filters)} action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
+          {others ? (
+            <Suspense fallback={<p className="text-[13px] text-hub-muted">Loading the person filter…</p>}>
+              <PickerSlot viewer={viewer} found={found} oid={filters.person} />
+            </Suspense>
+          ) : null}
           <div className="flex flex-col gap-1">
             <label htmlFor="actions-from" className="text-[13px] text-hub-muted">
               From

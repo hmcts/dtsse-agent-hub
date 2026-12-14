@@ -37,7 +37,7 @@ const DAY_MONTH_YEAR = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, day: "
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
+export const DAY_MS = 24 * HOUR_MS;
 
 function parse(iso: string): Date | undefined {
   const date = new Date(iso);

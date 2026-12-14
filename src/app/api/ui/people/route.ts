@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { canPickActionLogPerson, canSuggestPerson, peopleLookup } from "@/access/rules";
+import { canSuggestPerson, canViewOthersActions, peopleLookup } from "@/access/rules";
 import { json } from "@/agent-api/http";
 import { prisma } from "@/store/prisma";
 import { searchUsers } from "@/users/store";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 /**
  * People the share dialog can offer: `?q=`, matched against the names and addresses of everyone who has used the hub.
  *
- * `?for=actions` is the action log's person picker, which may offer the viewer themselves too (`canPickActionLogPerson`)
+ * `?for=actions` is the action log's person picker, which may offer the viewer themselves too (`canViewOthersActions`)
  * and anyone at all, but only to a reader: for anyone else it offers nobody, since their log is fixed to themselves.
  *
  * It is an access surface of its own — it says who uses the hub — so what it may answer is `peopleLookup`'s and
@@ -29,9 +29,12 @@ export async function GET(request: NextRequest): Promise<Response> {
   }
   // One more than the rules allow, so taking the viewer out of the matches cannot shorten the answer below the cap.
   const forActions = request.nextUrl.searchParams.get("for") === "actions";
+  if (forActions && !canViewOthersActions(viewer)) {
+    return json({ people: [] });
+  }
   const matched = await searchUsers(prisma, lookup.query, lookup.limit + 1);
   const people = matched
-    .filter((person) => (forActions ? canPickActionLogPerson(viewer) : canSuggestPerson(viewer.oid, person)))
+    .filter((person) => forActions || canSuggestPerson(viewer.oid, person))
     .slice(0, lookup.limit)
     .map((person) => ({ oid: person.oid, name: person.name, email: person.email }));
   return json({ people });

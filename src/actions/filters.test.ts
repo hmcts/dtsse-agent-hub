@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFilters, actionRange, actionsHref, cursorOf, MAX_PERSON, MAX_Q, parseCursor } from "./filters.ts";
+import { actionFilters, actionRange, actionsHref, cursorOf, MAX_PERSON, MAX_Q, parseCursor, pickedPerson } from "./filters.ts";
 
 const WINTER = new Date("2026-12-14T09:00:00.000Z");
 const SUMMER_LATE = new Date("2026-07-15T23:30:00.000Z");
@@ -49,6 +49,35 @@ describe("actionFilters", () => {
 
   it("should read a cursor when it is well formed", () => {
     expect(actionFilters({ before: "2026-12-14T09:00:00.123Z_42" }, WINTER).before).toEqual({ occurredAt: new Date("2026-12-14T09:00:00.123Z"), id: "42" });
+  });
+});
+
+describe("years", () => {
+  it.each(["9999-12-31", "0050-06-01", "1999-12-31", "3000-01-01"])("should ignore the date %j, which is outside 2000 to 2999", (date) => {
+    const filters = actionFilters({ from: date, to: date }, WINTER);
+
+    expect(filters).toMatchObject({ fromDate: "2026-12-08", toDate: "2026-12-14" });
+    expect(Number.isNaN(actionRange(filters).to.getTime())).toBe(false);
+  });
+
+  it.each(["2000-01-01", "2999-12-31"])("should accept %s and give a valid range", (date) => {
+    const range = actionRange(actionFilters({ from: date, to: date }, WINTER));
+
+    expect(Number.isNaN(range.from.getTime()) || Number.isNaN(range.to.getTime())).toBe(false);
+  });
+});
+
+describe("pickedPerson", () => {
+  it("should be the person found", () => {
+    expect(pickedPerson({ oid: "a", name: "Ada" }, "a")).toEqual({ oid: "a", name: "Ada" });
+  });
+
+  it("should keep the filter, as an unknown person, when nobody has that oid", () => {
+    expect(pickedPerson(undefined, "ghost")).toEqual({ oid: "ghost", name: "Unknown person (ghost)" });
+  });
+
+  it("should be nobody when no person is named", () => {
+    expect(pickedPerson(undefined, "")).toBeNull();
   });
 });
 
