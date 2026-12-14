@@ -7,7 +7,7 @@ const ACTION_SWEEP_INTERVAL_MS = 10 * 60_000;
 const ACTION_SWEEP_BATCH = 10_000;
 
 /** "actnswep". Distinct from the migration and the other sweeps' locks. */
-const ACTION_SWEEP_LOCK_KEY = 0x6163746e_73776570n;
+const ACTION_SWEEP_LOCK_KEY = 0x6163746e73776570n;
 
 export interface ActionSweepOptions {
   retentionDays?: number;

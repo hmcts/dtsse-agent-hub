@@ -128,7 +128,8 @@ export async function listActions(db: Database, { userOid, from, to, q, before, 
     conditions.push(sql`(a.occurred_at, a.id) < (${before.occurredAt}, ${before.id}::bigint)`);
   }
   for (const term of q === undefined ? [] : searchWords(q)) {
-    conditions.push(sql`a.search @@ ${wordQuery(sql`${term}::text`)}`);
+    const word = sql`${term}::text`;
+    conditions.push(sql`a.search @@ ${wordQuery(word)}`);
   }
   const rows = await db.$queryRaw<(Omit<ActionRow, "id"> & { id: bigint })[]>`
     SELECT a.id, a.user_oid AS "userOid", u.name AS "userName", u.email AS "userEmail", a.session_id AS "sessionId",
