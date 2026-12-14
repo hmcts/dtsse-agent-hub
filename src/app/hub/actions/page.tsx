@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { canViewOthersActions } from "@/access/rules";
 import { ACTIONS_PAGE_SIZE, type ActionFilters, actionFilters, actionRange, actionsHref, cursorOf, pickedPerson } from "@/actions/filters";
+import { ActionExpander } from "@/components/actions/ActionExpander";
 import { FIELD } from "@/components/actions/look";
 import { PersonPicker } from "@/components/actions/PersonPicker";
 import { PickerFallback } from "@/components/actions/PickerFallback";
@@ -70,13 +71,7 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
                   {row.isError ? <span className="ml-2 rounded-sm bg-red-900 px-1.5 py-0.5 text-xs font-normal text-red-100">Error</span> : null}
                 </td>
                 <td className="px-3 py-2 text-hub-text">
-                  <details>
-                    <summary className="cursor-pointer break-words rounded-sm focus-visible:outline-2 focus-visible:outline-hub-link">{row.summary}</summary>
-                    {/* biome-ignore lint/a11y/noNoninteractiveTabindex: the input is scrollable and holds nothing focusable, so a keyboard cannot reach it otherwise */}
-                    <pre tabIndex={0} className="mt-2 max-h-80 overflow-auto rounded-md bg-hub-raised p-3 text-xs text-hub-text">
-                      {JSON.stringify(row.input, null, 2)}
-                    </pre>
-                  </details>
+                  <ActionExpander id={row.id} summary={row.summary} />
                 </td>
                 <td className="px-3 py-2 text-hub-muted">{row.repo}</td>
               </tr>
@@ -103,13 +98,14 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
 export default async function Actions({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const viewer = await requireViewer();
   const filters = actionFilters(await searchParams, new Date());
+  const formKey = actionsHref(filters, filters.before === undefined ? undefined : cursorOf(filters.before));
   const others = canViewOthersActions(viewer);
   const found = actionLogPerson(viewer, filters.person);
   return (
     <>
       <PaneHeader title="Action log" subtitle={`${others ? "What agents ran" : "What your agents ran"}, newest first. Dates are UK days.`} />
       <PaneBody>
-        <form key={actionsHref(filters)} action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
+        <form key={formKey} action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
           {others ? (
             <Suspense fallback={<PickerFallback person={filters.person} />}>
               <PickerSlot viewer={viewer} found={found} oid={filters.person} />
@@ -137,7 +133,7 @@ export default async function Actions({ searchParams }: { searchParams: Promise<
             Apply filters
           </button>
         </form>
-        <Suspense key={actionsHref(filters, filters.before === undefined ? undefined : cursorOf(filters.before))} fallback={<SkeletonFeed rows={6} />}>
+        <Suspense key={formKey} fallback={<SkeletonFeed rows={6} />}>
           <ActionList viewer={viewer} filters={filters} />
         </Suspense>
       </PaneBody>

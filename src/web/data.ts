@@ -11,10 +11,11 @@ import {
   canReadMessage,
   canReadNotify,
   canReadVideo,
+  canViewActionsOf,
   canViewOthersActions,
   isOwner
 } from "../access/rules.ts";
-import { type ActionPage, type ActionQuery, listActions } from "../actions/store.ts";
+import { type ActionPage, type ActionQuery, listActions, readActionInput } from "../actions/store.ts";
 import type { Skill } from "../agents/skills.ts";
 import { isUuid } from "../agents/store.ts";
 import { UUID_RE } from "../assistant/artefact-store.ts";
@@ -138,6 +139,12 @@ export async function topics(prefix: string) {
 export async function actions(viewer: Viewer, filters: Omit<ActionQuery, "userOid"> & { person?: string }): Promise<ActionPage> {
   const { person, ...query } = filters;
   return await listActions(prisma, { ...query, userOid: actionLogOwner(viewer, person) });
+}
+
+/** One action's input, or `undefined` when there is no such action or the viewer may not read its owner's, which look the same. */
+export async function actionInput(viewer: Viewer, id: string): Promise<{ input: unknown } | undefined> {
+  const action = await readActionInput(prisma, id);
+  return action !== undefined && canViewActionsOf(viewer, action.userOid) ? { input: action.input } : undefined;
 }
 
 /** Who the action log's person picker shows as chosen, for a reader who named `oid`; nobody for anyone else. */

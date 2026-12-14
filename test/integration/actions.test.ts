@@ -1,7 +1,9 @@
+import { NextRequest } from "next/server";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { listActions } from "../../src/actions/store.ts";
 import { sweepActions } from "../../src/actions/sweep.ts";
 import { POST as upload } from "../../src/app/api/agent/actions/route.ts";
+import { GET as actionInputRoute } from "../../src/app/api/ui/actions/[id]/input/route.ts";
 import { actionLogPerson, actions } from "../../src/web/data.ts";
 import { devUser, insertUser, prisma } from "./database.ts";
 import { call, jsonOf } from "./routes.ts";
@@ -172,7 +174,8 @@ describe("listActions", () => {
     const everyone = await listActions(prisma, { ...WIDE, limit: 10 });
 
     expect(mine.rows.map((row) => row.toolUseId)).toEqual(["b", "a"]);
-    expect(mine.rows[0]).toMatchObject({ userName: ALICE.name, userEmail: ALICE.email, toolName: "Bash", input: { command: "b" } });
+    expect(mine.rows[0]).toMatchObject({ userName: ALICE.name, userEmail: ALICE.email, toolName: "Bash" });
+    expect(mine.rows[0]).not.toHaveProperty("input");
     expect(everyone.rows.map((row) => row.toolUseId)).toEqual(["c", "b", "a"]);
     expect(everyone.more).toBe(false);
   });
@@ -358,6 +361,42 @@ describe("actions, the read seam", () => {
     expect(await actionLogPerson(READER_BOB, "no-such-oid")).toBeUndefined();
     expect(await actionLogPerson(READER_BOB, "")).toBeUndefined();
     expect(await actionLogPerson(MEMBER_BOB, ALICE.oid)).toBeUndefined();
+  });
+});
+
+describe("GET /api/ui/actions/{id}/input", () => {
+  beforeEach(async () => {
+    await insertUser(ALICE);
+    await insertUser(BOB);
+  });
+
+  async function readInput(as: string, id: string): Promise<Response> {
+    const request = new NextRequest(`http://localhost:3000/api/ui/actions/${id}/input`, { headers: { cookie: `ah_dev_persona=${as}` } });
+    return await actionInputRoute(request, { params: Promise.resolve({ id }) });
+  }
+
+  async function aliceAction(): Promise<string> {
+    await accepted(ALICE, [action("a", { input: { command: "ls", deep: { n: 1 } } })]);
+    return (await prisma.agentAction.findFirstOrThrow()).id.toString();
+  }
+
+  it("should give a person the input of their own action", async () => {
+    const response = await readInput("alice", await aliceAction());
+
+    expect(response.status).toBe(200);
+    expect(await jsonOf(response)).toEqual({ input: { command: "ls", deep: { n: 1 } } });
+  });
+
+  it("should give a reader the input of anyone's action", async () => {
+    expect((await readInput("action-log-reader", await aliceAction())).status).toBe(200);
+  });
+
+  it("should answer 404 when the action is another person's and the viewer is no reader", async () => {
+    expect((await readInput("bob", await aliceAction())).status).toBe(404);
+  });
+
+  it.each(["999999999", "not-a-number", "1234567890123456789"])("should answer 404 when the id %s is no action", async (id) => {
+    expect((await readInput("alice", id)).status).toBe(404);
   });
 });
 
