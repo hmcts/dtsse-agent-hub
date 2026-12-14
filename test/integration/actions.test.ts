@@ -134,7 +134,11 @@ describe("POST /api/agent/actions", () => {
     // Written out as text: JSON.stringify of a value this deep can itself overflow a smaller stack than this machine's.
     const body = JSON.stringify({ actions: [action("a", { input: "DEEP" })] }).replace('"DEEP"', `${"[".repeat(5000)}"x"${"]".repeat(5000)}`);
     const deep = await upload(
-      new Request("http://localhost:3000/api/agent/actions", { method: "POST", headers: { "x-dev-user": devUser(ALICE), "content-type": "application/json" }, body }),
+      new Request("http://localhost:3000/api/agent/actions", {
+        method: "POST",
+        headers: { "x-dev-user": devUser(ALICE), "content-type": "application/json" },
+        body
+      }),
       { params: Promise.resolve({}) }
     );
 
