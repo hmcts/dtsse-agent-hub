@@ -25,6 +25,7 @@ export const spoolDir = (env: Env = process.env): string => path.join(actionsDir
 export const outboxDir = (env: Env = process.env): string => path.join(actionsDir(env), "outbox");
 export const shipperPidFile = (env: Env = process.env): string => path.join(actionsDir(env), "shipper.pid");
 export const actionsLogFile = (env: Env = process.env): string => path.join(actionsDir(env), "log");
+export const retryFile = (env: Env = process.env): string => path.join(actionsDir(env), "retry-at");
 const spawnedFile = (env: Env): string => path.join(actionsDir(env), "spawned");
 
 /** Past this many waiting files, no more are written until a shipper has cleared some. */

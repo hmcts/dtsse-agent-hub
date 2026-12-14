@@ -1178,7 +1178,7 @@ describe("createApi feedback scenarios", () => {
 });
 
 describe("postActions", () => {
-  it("should post the batch to the actions route with the caller's credential and the given timeout", async () => {
+  it("should post the batch to the actions route with the caller's credential when given a timeout", async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     const client = createApi({
       env: {},

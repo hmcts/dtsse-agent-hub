@@ -3,11 +3,11 @@
 // but disk, and a batch is only deleted once the hub has answered it.
 import fs from "node:fs";
 import path from "node:path";
-import { type Api, ApiError, CredentialError } from "../api.ts";
+import { type Api, ApiError, CredentialError, isMissingRoute } from "../api.ts";
 import { acquirePidFile, appendLog, readJson, readPidFile, releasePidFile, removeFile, rotateLogFile, writeJson } from "../session.ts";
 import type { ActionRecord } from "../wire.ts";
 import { toAction } from "./record.ts";
-import { actionsLogFile, ensureActionDirs, holdOffSpawn, outboxDir, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
+import { actionsLogFile, ensureActionDirs, holdOffSpawn, outboxDir, retryFile, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
 
 export const MAX_BATCH_ACTIONS = 200;
 export const MAX_BATCH_BYTES = 200 * 1000;
@@ -15,6 +15,10 @@ export const MAX_BATCHES = 500;
 export const POLL_MS = 2000;
 export const IDLE_EXIT_MS = 10 * 60 * 1000;
 export const UPLOAD_TIMEOUT_MS = 10_000;
+// The best-effort send on the way out must not hold up a SIGTERM for long.
+export const FINAL_UPLOAD_TIMEOUT_MS = 3000;
+// A credential that fails this many times in a row is taken as refused rather than as one slow token call.
+export const AUTH_FAILURES_TO_STAND_DOWN = 3;
 export const BACKOFF_START_MS = 5000;
 export const BACKOFF_MAX_MS = 5 * 60 * 1000;
 // A refusal of the credential is not going to clear itself in minutes, and each retry may cost an `az` call.
@@ -192,13 +196,36 @@ function capOutbox(maxBatches: number): void {
   }
 }
 
-type Upload = { shipped: number; failed: boolean; auth: boolean };
+export type FailureKind = "unreachable" | "auth" | "missing-route";
 
-// What no amount of retrying in minutes will change: no credential, a refused one, or a hub with no such route yet.
-const mustStandDown = (e: unknown): boolean =>
-  e instanceof CredentialError || (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404));
+type Upload = { shipped: number; failed: FailureKind | null };
 
-async function upload(api: Pick<Api, "postActions">, { signal, max = Number.POSITIVE_INFINITY }: { signal?: AbortSignal; max?: number } = {}): Promise<Upload> {
+/** A route the hub does not have, rather than a 404 the route itself answered with. */
+function failureKind(e: unknown): FailureKind {
+  if (e instanceof CredentialError || (e instanceof ApiError && (e.status === 401 || e.status === 403))) {
+    return "auth";
+  }
+  return isMissingRoute(e) ? "missing-route" : "unreachable";
+}
+
+/**
+ * When uploads may next be tried, kept on disk so that a shipper started a moment after another stopped does not
+ * go straight back to a hub the last one just failed to reach. Compacting is local and never waits on this.
+ */
+export type RetrySchedule = { at: number; reason: FailureKind; backoff: number; authFailures: number };
+
+function readSchedule(): RetrySchedule | null {
+  const raw = readJson(retryFile()) as Partial<RetrySchedule> | null;
+  if (!raw || typeof raw.at !== "number" || typeof raw.backoff !== "number" || typeof raw.authFailures !== "number" || typeof raw.reason !== "string") {
+    return null;
+  }
+  return raw as RetrySchedule;
+}
+
+async function upload(
+  api: Pick<Api, "postActions">,
+  { signal, max = Number.POSITIVE_INFINITY, timeoutMs = UPLOAD_TIMEOUT_MS }: { signal?: AbortSignal; max?: number; timeoutMs?: number } = {}
+): Promise<Upload> {
   let shipped = 0;
   let sent = 0;
   for (const { file } of batchFiles()) {
@@ -212,7 +239,7 @@ async function upload(api: Pick<Api, "postActions">, { signal, max = Number.POSI
       continue;
     }
     try {
-      await api.postActions({ actions }, { timeoutMs: UPLOAD_TIMEOUT_MS, signal });
+      await api.postActions({ actions }, { timeoutMs, signal });
     } catch (e) {
       if (e instanceof ApiError && REFUSED_FOR_GOOD.has(e.status)) {
         say(`hub refused batch ${path.basename(file)} (${actions.length} actions), dropped: ${e.message}`);
@@ -220,13 +247,13 @@ async function upload(api: Pick<Api, "postActions">, { signal, max = Number.POSI
         continue;
       }
       say(`upload failed: ${e instanceof Error ? e.message : String(e)}`);
-      return { shipped, failed: true, auth: mustStandDown(e) };
+      return { shipped, failed: failureKind(e) };
     }
     removeFile(file);
     shipped += actions.length;
     sent++;
   }
-  return { shipped, failed: false, auth: false };
+  return { shipped, failed: null };
 }
 
 /** For a process that can never ship: the raw payloads in the spool, tool responses and all, would otherwise stay for ever. */
@@ -277,27 +304,28 @@ export async function runShipper({
   rotateLogFile(actionsLogFile());
   say("shipper started");
   const state: { open: Open | null } = { open: null };
-  let backoff = 0;
-  let retryAt = 0;
+  // The last time the spool had anything in it. A backlog in the outbox is not activity: with the hub away it would
+  // keep a shipper polling on an offline machine for ever, and the next tool call starts one again anyway.
   let lastBusy = now();
 
-  // Set by a refused credential or a hub with no route: while it holds, a backlog is not a reason to stay alive.
-  let authBlocked = false;
-
-  const attempt = async (options?: { signal?: AbortSignal; max?: number }): Promise<void> => {
+  const attempt = async (options: { signal?: AbortSignal; max?: number; timeoutMs?: number } = {}): Promise<void> => {
     const result = await upload(api, options);
-    if (result.failed) {
-      authBlocked = result.auth;
-      backoff = backoff === 0 ? BACKOFF_START_MS : Math.min(backoff * 2, authBlocked ? AUTH_BACKOFF_MAX_MS : BACKOFF_MAX_MS);
-      retryAt = now() + backoff;
-    } else {
-      authBlocked = false;
-      backoff = 0;
-      retryAt = 0;
+    if (result.failed === null) {
+      removeFile(retryFile());
       if (result.shipped > 0) {
         say(`shipped ${result.shipped} actions`);
       }
+      return;
     }
+    // Stopping is not the hub's fault.
+    if (options.signal?.aborted) {
+      return;
+    }
+    const before = readSchedule();
+    const authFailures = result.failed === "auth" ? (before?.authFailures ?? 0) + 1 : 0;
+    const standDown = result.failed === "missing-route" || authFailures >= AUTH_FAILURES_TO_STAND_DOWN;
+    const backoff = Math.min(Math.max((before?.backoff ?? 0) * 2, BACKOFF_START_MS), standDown ? AUTH_BACKOFF_MAX_MS : BACKOFF_MAX_MS);
+    writeJson(retryFile(), { at: now() + backoff, reason: result.failed, backoff, authFailures } satisfies RetrySchedule, { compact: true });
   };
 
   // Closed batches go at once; the open one waits to fill or to age, so requests come at most every few seconds.
@@ -321,19 +349,13 @@ export async function runShipper({
       }
       try {
         const at = now();
+        if (spoolNames().length > 0) {
+          lastBusy = at;
+        }
         compact(state, { now: at, host, patterns });
         capOutbox(maxBatches);
-        if (spoolNames().length > 0 || batchFiles().length > 0) {
-          if (!authBlocked) {
-            lastBusy = at;
-          }
-          if (at >= retryAt && uploadDue(at)) {
-            const wasBlocked = authBlocked;
-            await attempt({ signal });
-            if (authBlocked && !wasBlocked) {
-              lastBusy = at;
-            }
-          }
+        if (uploadDue(at) && at >= (readSchedule()?.at ?? 0)) {
+          await attempt({ signal });
         }
         if (at - lastBusy >= idleMs) {
           return "idle";
@@ -344,10 +366,10 @@ export async function runShipper({
       await sleep(pollMs, signal);
     }
     // Told to stop: what is waiting goes now rather than at the next start, if the hub is likely to take it.
-    if (!authBlocked && now() >= retryAt && batchFiles().length > 0) {
+    if (batchFiles().length > 0 && now() >= (readSchedule()?.at ?? 0)) {
       try {
-        // Not the aborted signal, which would end it before it began; one batch, so stopping stays quick.
-        await attempt({ max: 1 });
+        // Not the aborted signal, which would end it before it began; one batch and a short timeout, so stopping stays quick.
+        await attempt({ max: 1, timeoutMs: FINAL_UPLOAD_TIMEOUT_MS });
       } catch (e) {
         say(`final upload failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -361,10 +383,6 @@ export async function runShipper({
       releasePidFile(pidFile);
       // A hook that spooled after the last pass but before the release saw a live shipper and started none, so
       // look once more; whoever holds the pid file by now has that file to ship.
-      if (ended === "idle" && authBlocked) {
-        holdOffSpawn();
-        break;
-      }
       if (ended !== "idle" || spoolNames().length === 0 || !acquire()) {
         break;
       }

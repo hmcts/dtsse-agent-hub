@@ -10,6 +10,7 @@ import {
   BACKOFF_MAX_MS,
   BACKOFF_START_MS,
   discardSpool,
+  FINAL_UPLOAD_TIMEOUT_MS,
   IDLE_EXIT_MS,
   MAX_BATCH_ACTIONS,
   MAX_BATCH_BYTES,
@@ -19,7 +20,7 @@ import {
   UPLOAD_AFTER_MS,
   UPLOAD_TIMEOUT_MS
 } from "./shipper.ts";
-import { actionsDir, actionsLogFile, ensureActionDirs, HOLD_OFF_SECONDS, outboxDir, SPAWN_GAP_SECONDS, shipperPidFile, spoolDir, spoolName } from "./spool.ts";
+import { actionsDir, actionsLogFile, ensureActionDirs, HOLD_OFF_SECONDS, outboxDir, retryFile, shipperPidFile, spoolDir, spoolName } from "./spool.ts";
 
 const home = useTempClaudeHome();
 let start = 0;
@@ -94,7 +95,7 @@ describe("runShipper", () => {
     spool("b");
     const api = down();
 
-    await runShipper({ api, ...harness(400) });
+    await runShipper({ api, ...harness(400), idleMs: 24 * 3600 * 1000 });
 
     const gaps = api.calls.slice(1).map((c, i) => c.at - (api.calls[i] as { at: number }).at);
     expect(gaps[0]).toBeGreaterThanOrEqual(BACKOFF_START_MS);
@@ -460,8 +461,26 @@ describe("runShipper", () => {
     expect(fs.existsSync(shipperPidFile())).toBe(false);
   });
 
-  it("should stay alive when a batch is waiting for an unreachable hub", async () => {
+  it("should exit when the spool has been quiet for the idle period, whatever waits in the outbox", async () => {
     spool("a");
+    const api = down();
+
+    const ran = await runShipper({
+      api,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      }
+    });
+
+    expect(ran).toBe(true);
+    expect(clock - start).toBeGreaterThanOrEqual(IDLE_EXIT_MS);
+    expect(clock - start).toBeLessThan(IDLE_EXIT_MS + 2 * POLL_MS);
+    expect(outbox()).toHaveLength(1);
+    expect(fs.existsSync(shipperPidFile())).toBe(false);
+  });
+
+  it("should stay alive while new calls keep reaching the spool, though the hub is down", async () => {
     let passes = 0;
 
     await runShipper({
@@ -469,6 +488,7 @@ describe("runShipper", () => {
       now: () => clock,
       sleep: async (ms) => {
         clock += ms;
+        spool(`t${passes}`);
         if (++passes >= IDLE_EXIT_MS / POLL_MS + 10) {
           stop.abort();
         }
@@ -477,7 +497,6 @@ describe("runShipper", () => {
     });
 
     expect(passes).toBeGreaterThan(IDLE_EXIT_MS / POLL_MS);
-    expect(outbox()).toHaveLength(1);
   });
 
   it("should log the failure and carry on when a pass fails", async () => {
@@ -574,55 +593,152 @@ describe("runShipper", () => {
     expect(outbox()).toHaveLength(1);
   });
 
-  it.each([
+  const refusals = [
     ["a missing credential", () => new CredentialError("no agent-hub credential")],
     ["a 401", () => new ApiError(401, null, "POST", "/api/agent/actions")],
-    ["a 403", () => new ApiError(403, null, "POST", "/api/agent/actions")],
-    ["a 404", () => new ApiError(404, null, "POST", "/api/agent/actions")]
-  ])("should keep the batch and exit as idle despite it when the hub refuses the credential with %s", async (_label, failure) => {
+    ["a 403", () => new ApiError(403, null, "POST", "/api/agent/actions")]
+  ] as const;
+
+  const gapsOf = (api: { calls: { at: number }[] }) => api.calls.slice(1).map((c, i) => c.at - (api.calls[i] as { at: number }).at);
+
+  it.each(refusals)("should treat %s as an ordinary failure when it happens once", async (_label, failure) => {
+    spool("a");
+    let first = true;
+    const api = fakeApi(() => {
+      if (first) {
+        first = false;
+        throw failure();
+      }
+    });
+
+    await runShipper({ api, ...harness(10) });
+
+    expect(api.calls).toHaveLength(2);
+    expect(gapsOf(api)[0]).toBeLessThan(BACKOFF_START_MS + POLL_MS);
+    expect(outbox()).toEqual([]);
+  });
+
+  it.each(refusals)("should stand down to a 30 minute ceiling when %s has happened three times running", async (_label, failure) => {
     spool("a");
     const api = fakeApi(() => {
       throw failure();
     });
 
-    const ran = await runShipper({
-      api,
-      now: () => clock,
-      sleep: async (ms) => {
-        clock += ms;
-      },
-      host: "box"
-    });
-
-    expect(ran).toBe(true);
-    expect(clock - start).toBeGreaterThanOrEqual(IDLE_EXIT_MS);
-    expect(clock - start).toBeLessThan(IDLE_EXIT_MS + 2 * POLL_MS + UPLOAD_AFTER_MS);
-    expect(outbox()).toHaveLength(1);
-    expect(fs.existsSync(shipperPidFile())).toBe(false);
-    const held = Number(fs.readFileSync(path.join(actionsDir(), "spawned"), "utf8"));
-    expect(held).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000) + HOLD_OFF_SECONDS - SPAWN_GAP_SECONDS - 5);
-  });
-
-  it("should let the backoff grow past the ordinary ceiling when the credential is refused", async () => {
-    spool("a");
-    const api = fakeApi(() => {
-      throw new CredentialError("no agent-hub credential");
-    });
-
     await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
 
-    const gaps = api.calls.slice(1).map((c, i) => c.at - (api.calls[i] as { at: number }).at);
+    const gaps = gapsOf(api);
+    expect(gaps[2]).toBeLessThan(BACKOFF_MAX_MS);
     expect(Math.max(...gaps)).toBeGreaterThan(BACKOFF_MAX_MS);
     expect(Math.max(...gaps)).toBeLessThan(AUTH_BACKOFF_MAX_MS + POLL_MS);
   });
 
-  it("should stay alive when the hub is unreachable rather than refusing the credential", async () => {
+  it("should stand down at once when the hub has no such route", async () => {
     spool("a");
+    const api = fakeApi(() => {
+      throw new ApiError(404, { error: "<!DOCTYPE html><html>" }, "POST", "/api/agent/actions");
+    });
 
-    await runShipper({ api: down(), ...harness(600) });
+    await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
 
-    expect(stop.signal.aborted).toBe(true);
-    expect(sleeps).toBe(600);
+    expect(Math.max(...gapsOf(api))).toBeGreaterThan(BACKOFF_MAX_MS);
+  });
+
+  it("should keep to the ordinary ceiling when a 404 is the route's own answer", async () => {
+    spool("a");
+    const api = fakeApi(() => {
+      throw new ApiError(404, { error: "no such agent" }, "POST", "/api/agent/actions");
+    });
+
+    await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
+
+    expect(Math.max(...gapsOf(api))).toBeLessThan(BACKOFF_MAX_MS + POLL_MS);
+  });
+
+  it("should not count three failures when a failure of another kind comes between", async () => {
+    spool("a");
+    const kinds = [
+      () => new CredentialError("x"),
+      () => new CredentialError("x"),
+      () => new Error("net"),
+      () => new CredentialError("x"),
+      () => new CredentialError("x")
+    ];
+    const api = fakeApi((_body, call) => {
+      const failure = kinds[call - 1];
+      if (failure) {
+        throw failure();
+      }
+    });
+
+    await runShipper({ api, ...harness(1200), idleMs: 24 * 3600 * 1000 });
+
+    expect(Math.max(...gapsOf(api).slice(0, 4))).toBeLessThan(BACKOFF_MAX_MS + POLL_MS);
+  });
+
+  it("should keep to its schedule across a restart when a hub failure is on disk", async () => {
+    spool("a");
+    const first = down();
+    await runShipper({ api: first, ...harness(6) });
+    expect(first.calls).toHaveLength(1);
+    const scheduled = JSON.parse(fs.readFileSync(retryFile(), "utf8")) as { at: number; reason: string; backoff: number };
+    expect(scheduled).toMatchObject({ reason: "unreachable", backoff: BACKOFF_START_MS });
+
+    const second = fakeApi();
+    stop = new AbortController();
+    sleeps = 0;
+    clock = scheduled.at - 3000;
+    await runShipper({ api: second, now: () => clock, sleep: async () => stop.abort(), signal: stop.signal });
+    expect(second.calls).toEqual([]);
+
+    stop = new AbortController();
+    clock = scheduled.at;
+    await runShipper({ api: second, ...harness(1) });
+    expect(second.calls).toHaveLength(1);
+    expect(fs.existsSync(retryFile())).toBe(false);
+  });
+
+  it("should compact the spool on every pass while uploads are held back", async () => {
+    fs.writeFileSync(retryFile(), JSON.stringify({ at: clock + 3600_000, reason: "auth", backoff: 1800_000, authFailures: 3 }));
+    spool("a");
+    const api = fakeApi();
+
+    await runShipper({ api, ...harness(1) });
+
+    expect(fs.readdirSync(spoolDir())).toEqual([]);
+    expect(readBatch(batch(1)).map((a) => a.tool_use_id)).toEqual(["a"]);
+    expect(api.calls).toEqual([]);
+  });
+
+  it("should ignore a schedule file that is not one when it reads it", async () => {
+    fs.writeFileSync(retryFile(), "nonsense");
+    spool("a");
+    const api = fakeApi();
+
+    await runShipper({ api, ...harness(1) });
+
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it("should neither back off nor write a schedule when an upload is aborted by the stop signal, and still send one batch on the way out", async () => {
+    spool("a");
+    fs.writeFileSync(path.join(outboxDir(), batch(9)), JSON.stringify({ actions: [{ tool_use_id: "older" }] }));
+    const timeouts: (number | undefined)[] = [];
+    let calls = 0;
+    const api = {
+      postActions: async (_body: ActionsBody, opts?: { signal?: AbortSignal; timeoutMs?: number }) => {
+        timeouts.push(opts?.timeoutMs);
+        if (calls++ === 0) {
+          stop.abort();
+          throw new Error("aborted");
+        }
+        return { accepted: 1 };
+      }
+    };
+
+    await runShipper({ api, now: () => clock, sleep: async () => {}, signal: stop.signal });
+
+    expect(timeouts).toEqual([UPLOAD_TIMEOUT_MS, FINAL_UPLOAD_TIMEOUT_MS]);
+    expect(fs.existsSync(retryFile())).toBe(false);
   });
 
   it("should ship again when a refused credential has been put right", async () => {
