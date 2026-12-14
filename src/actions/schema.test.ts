@@ -76,6 +76,27 @@ describe("actionsBody", () => {
     expect(failure([action({ [field]: value })]).path).toBe(`actions.0.${field}`);
   });
 
+  it.each(["summary", "tool_name", "cwd", "repo", "host"])("should name %s when it holds a NUL character or half of a surrogate pair", (field) => {
+    expect(failure([action({ [field]: "a\u0000b" })])).toEqual({
+      path: `actions.0.${field}`,
+      message: "must not contain a NUL character or half of a surrogate pair"
+    });
+    expect(failure([action({ [field]: "a\ud800b" })]).path).toBe(`actions.0.${field}`);
+  });
+
+  it.each([
+    ["a NUL character", "x\u0000"],
+    ["a lone surrogate", "\udc00"],
+    ["a NUL in an object key", { "k\u0000": 1 }],
+    ["a lone surrogate nested in an array", [{ a: ["\ud83d"] }]]
+  ])("should refuse an input holding %s", (_, input) => {
+    expect(failure([action({ input })]).path).toBe("actions.0.input");
+  });
+
+  it("should accept a paired surrogate in text and input", () => {
+    expect(actionsBody.safeParse({ actions: [action({ summary: "😀", input: { text: "😀" } })] }).success).toBe(true);
+  });
+
   it("should accept an empty summary", () => {
     expect(actionsBody.safeParse({ actions: [action({ summary: "" })] }).success).toBe(true);
   });

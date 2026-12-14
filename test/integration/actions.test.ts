@@ -2,11 +2,15 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { listActions } from "../../src/actions/store.ts";
 import { sweepActions } from "../../src/actions/sweep.ts";
 import { POST as upload } from "../../src/app/api/agent/actions/route.ts";
-import { insertUser, prisma, resetDatabase } from "./database.ts";
+import { insertUser, prisma } from "./database.ts";
 import { call, jsonOf } from "./routes.ts";
 import { ALICE, BOB, pod, started, virtualAgentSuite } from "./virtual-agent-suite.ts";
 
 virtualAgentSuite();
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
 
 const BASE = Date.parse("2026-12-14T09:00:00.000Z");
 const MINUTE = 60_000;
@@ -98,6 +102,24 @@ describe("POST /api/agent/actions", () => {
     expect(await prisma.agentAction.count()).toBe(0);
   });
 
+  it.each([
+    ["summary", "a\u0000b"],
+    ["tool_name", "\ud800"],
+    ["input", { nested: ["x\u0000"] }]
+  ])("should answer 400 and store nothing when %s holds text Postgres cannot store", async (field, value) => {
+    const response = await send(ALICE, [action("a"), action("b", { [field]: value })]);
+
+    expect(response.status).toBe(400);
+    expect((await jsonOf(response)).error).toContain(`actions.1.${field}`);
+    expect(await prisma.agentAction.count()).toBe(0);
+  });
+
+  it("should store an input whose numbers jsonb prints in full when the API accepted it", async () => {
+    const input = Array.from({ length: 580 }, () => 1e308);
+
+    expect(await accepted(ALICE, [action("a", { input })])).toBe(1);
+  });
+
   it("should answer 400 when the batch is empty", async () => {
     expect((await send(ALICE, [])).status).toBe(400);
   });
@@ -111,13 +133,8 @@ describe("POST /api/agent/actions", () => {
 
 describe("listActions", () => {
   beforeEach(async () => {
-    await resetDatabase();
     await insertUser(ALICE);
     await insertUser(BOB);
-  });
-
-  afterAll(async () => {
-    await prisma.$disconnect();
   });
 
   it("should list one person's actions newest first when filtered by user", async () => {
@@ -172,9 +189,14 @@ describe("listActions", () => {
       expect(await found("bash nonexistent")).toEqual([]);
     });
 
-    it("should match nothing when q is punctuation alone and everything when it is blank", async () => {
-      expect(await found("&&")).toEqual([]);
+    it("should apply no text filter when q has no word of two letters or more, or is punctuation alone", async () => {
+      expect(await found("&&")).toEqual(["c", "b", "a"]);
+      expect(await found("a b")).toEqual(["c", "b", "a"]);
       expect(await found("  ")).toEqual(["c", "b", "a"]);
+    });
+
+    it("should ignore the punctuation-only words of q when it has others", async () => {
+      expect(await found("edit &&")).toEqual(["b"]);
     });
 
     it("should treat tsquery syntax as plain text when q carries it", async () => {
@@ -248,7 +270,6 @@ describe("listActions", () => {
 
 describe("sweepActions", () => {
   beforeEach(async () => {
-    await resetDatabase();
     await insertUser(ALICE);
   });
 
