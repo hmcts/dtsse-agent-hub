@@ -1,10 +1,10 @@
 // A spool file's payload as the hub's action record. Pure but for the host name and the workspace lookup, so the
 // shipper can build records without a git call or a network one.
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { workspacePlace, workspaceRoot } from "../agent.ts";
 import { findSecret } from "../secret-scan.ts";
-import { fit, secretIn } from "../transcript-sync.ts";
+import { cut, fit, secretIn } from "../transcript-sync.ts";
 import type { ActionRecord } from "../wire.ts";
 import { parseSpoolName } from "./spool.ts";
 
@@ -14,23 +14,33 @@ const MCP_ARG_MAX = 200;
 const ID_MAX = 200;
 const TOOL_NAME_MAX = 200;
 const CWD_MAX = 1024;
-const REPO_MAX = 200;
 const HOST_MAX = 255;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const TOOL_USE_ID_RE = /^[A-Za-z0-9:_-]+$/;
-
-// Where a clone sits under the workspace root, in path segments: apps/<product>/<repo>, libs/<repo>, platops/<repo>.
-const CLONE_DEPTH: Record<string, number> = { apps: 3, libs: 2, platops: 2 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
-function clip(text: string, max: number): string {
-  const out = text.slice(0, max);
-  return /[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out;
+// What Postgres refuses in text and jsonb, and what no JSON consumer can round-trip: NUL, and a surrogate half with
+// no partner. One of these in a batch would have the hub refuse all of it.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+export const sendable = (text: string): string => text.split("\0").join("").replace(LONE_SURROGATE, "");
+
+function sendableDeep(value: unknown): unknown {
+  if (typeof value === "string") {
+    return sendable(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(sendableDeep);
+  }
+  const record = asRecord(value);
+  return record ? Object.fromEntries(Object.entries(record).map(([key, item]) => [sendable(key), sendableDeep(item)])) : value;
 }
+
+const clip = (text: string, max: number): string => cut(sendable(text), max);
 
 function firstShortString(input: Record<string, unknown>): string {
   for (const value of Object.values(input)) {
@@ -66,7 +76,8 @@ export function summarise(tool: string, input: Record<string, unknown>): string 
 }
 
 /** The input as it may be sent: a secret-shaped one is replaced, and one over the limit is cut. */
-export function sendableInput(input: unknown, patterns?: RegExp[]): unknown {
+export function sendableInput(raw: unknown, patterns?: RegExp[]): unknown {
+  const input = sendableDeep(raw);
   const pattern = secretIn(input, patterns);
   if (pattern) {
     return { redacted: pattern };
@@ -78,54 +89,12 @@ export function sendableInput(input: unknown, patterns?: RegExp[]): unknown {
   return fit(json, (s) => ({ truncated: s }), INPUT_MAX_BYTES);
 }
 
-const roots = new Map<string, string | null>();
-
-function workspaceRoot(dir: string): string | null {
-  const seen: string[] = [];
-  let current = dir;
-  let found: string | null = null;
-  for (;;) {
-    const cached = roots.get(current);
-    if (cached !== undefined) {
-      found = cached;
-      break;
-    }
-    seen.push(current);
-    if (fs.existsSync(path.join(current, "workspace.yaml"))) {
-      found = current;
-      break;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-  for (const visited of seen) {
-    roots.set(visited, found);
-  }
-  return found;
-}
-
-/** The clone a working directory is in, relative to the workspace root, or null outside one. */
+/** The clone a working directory is in, spelled as the agent's metadata spells it, or null outside one. */
 export function repoOf(cwd: string | null): string | null {
   if (!cwd || !path.isAbsolute(cwd)) {
     return null;
   }
-  const root = workspaceRoot(cwd);
-  if (!root) {
-    return null;
-  }
-  const segments = path.relative(root, cwd).split(path.sep);
-  const depth = CLONE_DEPTH[segments[0] ?? ""];
-  if (!depth || segments.length < depth) {
-    return null;
-  }
-  return clip(segments.slice(0, depth).join("/"), REPO_MAX);
-}
-
-export function clearWorkspaceCache(): void {
-  roots.clear();
+  return workspacePlace(cwd, workspaceRoot(cwd))?.repo ?? null;
 }
 
 function toolUseId(payload: Record<string, unknown>, name: string): string {
@@ -158,10 +127,10 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
     return null;
   }
   const event = str(body.hook_event_name) || parsed.event;
-  const tool = clip(str(body.tool_name) || "unknown", TOOL_NAME_MAX);
+  const tool = clip(str(body.tool_name), TOOL_NAME_MAX) || "unknown";
   const rawInput = body.tool_input;
-  const summary = summarise(tool, asRecord(rawInput) ?? {});
-  const cwd = str(body.cwd);
+  const summary = sendable(summarise(tool, asRecord(rawInput) ?? {}));
+  const cwd = clip(str(body.cwd), CWD_MAX);
   return {
     session_id: sessionId,
     tool_use_id: toolUseId(body, name),
@@ -169,9 +138,9 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
     summary: findSecret(summary, patterns) ? tool : clip(summary, SUMMARY_MAX),
     input: sendableInput(rawInput, patterns),
     is_error: failed(event, body),
-    cwd: cwd ? clip(cwd, CWD_MAX) : null,
+    cwd: cwd || null,
     repo: repoOf(cwd),
-    host: host ? clip(host, HOST_MAX) : null,
+    host: clip(host, HOST_MAX) || null,
     occurred_at: new Date(Math.floor(parsed.micros / 1000)).toISOString()
   };
 }

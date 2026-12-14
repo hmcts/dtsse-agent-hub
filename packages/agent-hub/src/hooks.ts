@@ -350,7 +350,7 @@ export async function runHook(
   // is spooled the same way and left to the shipper, and is neither a session event nor an error.
   if (isActionEvent(event)) {
     if (input) {
-      spoolPayload(event, input);
+      spoolPayload(event, input, Date.now(), env);
       ensureShipper(env);
     }
     return "";

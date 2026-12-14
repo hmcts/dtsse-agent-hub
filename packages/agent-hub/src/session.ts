@@ -85,6 +85,13 @@ export function writeJson(file: string, value: unknown): void {
   fs.renameSync(tmp, file);
 }
 
+/** For files read back by machines only, where `writeJson`'s indentation is just size. */
+export function writeJsonCompact(file: string, value: unknown): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
 export function readText(file: string): string {
   try {
     return fs.readFileSync(file, "utf8").trim();
@@ -374,7 +381,7 @@ export function readPidFile(file: string): number | null {
 }
 
 // Exclusive-create pidfile. A file left by a dead process is reclaimed once.
-export function acquirePidFile(file: string): boolean {
+export function acquirePidFile(file: string, alive: (pid: number) => boolean = pidAlive): boolean {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       fs.writeFileSync(file, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
@@ -387,7 +394,7 @@ export function acquirePidFile(file: string): boolean {
       if (owner === process.pid) {
         return true;
       }
-      if (owner && pidAlive(owner)) {
+      if (owner && alive(owner)) {
         return false;
       }
       removeFile(file);

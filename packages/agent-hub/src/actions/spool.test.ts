@@ -1,17 +1,46 @@
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useTempClaudeHome } from "../__fixtures__/claude-home.ts";
+import { fakeShipper } from "../__fixtures__/fake-shipper.ts";
 import { runCli } from "../cli.ts";
 import { runHook } from "../hooks.ts";
-import { actionsDir, actionsLogFile, ensureShipper, isActionEvent, parseSpoolName, shipperPidFile, spoolDir, spoolName, spoolPayload } from "./spool.ts";
+import {
+  actionsDir,
+  actionsLogFile,
+  ensureShipper,
+  isActionEvent,
+  parseSpoolName,
+  SPAWN_GAP_SECONDS,
+  SPOOL_MAX_FILES,
+  shipperAlive,
+  shipperPidFile,
+  spoolDir,
+  spoolName,
+  spoolPayload
+} from "./spool.ts";
 
 const home = useTempClaudeHome();
 const SID = "0f8a6a1e-1234-4000-8000-000000000001";
 
+const shippers: ChildProcess[] = [];
+
 beforeEach(() => {
   fs.rmSync(actionsDir(), { recursive: true, force: true });
 });
+
+afterEach(() => {
+  for (const child of shippers.splice(0)) {
+    child.kill();
+  }
+});
+
+function liveShipper(): number {
+  const child = fakeShipper();
+  shippers.push(child);
+  return child.pid as number;
+}
 
 // Stands in for the compiled CLI, so a started shipper can be seen without running one.
 function recorder(name: string): { cli: string; marker: string } {
@@ -51,10 +80,50 @@ describe("spool names", () => {
   });
 });
 
-describe("ensureShipper", () => {
+describe("actionsDir", () => {
+  it("should be the plain actions directory when no hub is named", () => {
+    expect(actionsDir({})).toBe(path.join(home().hub, "actions"));
+  });
+
+  it("should add the sanitised hub URL and dev user when either is named", () => {
+    expect(actionsDir({ AGENT_HUB_URL: "http://localhost:3000/", AGENT_HUB_DEV_USER: "oid|Al ice" })).toBe(
+      path.join(home().hub, "actions", "http___localhost_3000_-oid_Al_ice")
+    );
+    expect(actionsDir({ AGENT_HUB_URL: "https://hub" })).toBe(path.join(home().hub, "actions", "https___hub-"));
+    expect(actionsDir({ AGENT_HUB_DEV_USER: "u" })).toBe(path.join(home().hub, "actions", "-u"));
+  });
+});
+
+describe("shipperAlive", () => {
+  it.each([null, 0, -3, 2147483646])("should be false for %s", (pid) => {
+    expect(shipperAlive(pid)).toBe(false);
+  });
+
+  it("should be false for a live process that is not running ship-actions", () => {
+    expect(shipperAlive(process.pid)).toBe(false);
+  });
+
+  it("should be false for a process of another user, as the bash gate reads it", () => {
+    expect(shipperAlive(1)).toBe(false);
+  });
+
+  it("should be true for a live ship-actions process", () => {
+    expect(shipperAlive(liveShipper())).toBe(true);
+  });
+});
+
+describe("ensureShipper rate", () => {
+  it("should start the shipper at most once in the spawn gap, so one that cannot run costs one start a minute", () => {
+    const env = { ...process.env, AGENT_HUB_CLI_JS: recorder("gap").cli };
+
+    expect(ensureShipper(env, 1000)).toBe(true);
+    expect(ensureShipper(env, 1000 + SPAWN_GAP_SECONDS - 1)).toBe(false);
+    expect(ensureShipper(env, 1000 + SPAWN_GAP_SECONDS)).toBe(true);
+  });
+
   it("should start nothing while the pid file names a live process", () => {
     fs.mkdirSync(actionsDir(), { recursive: true });
-    fs.writeFileSync(shipperPidFile(), `${process.pid}\n`);
+    fs.writeFileSync(shipperPidFile(), `${liveShipper()}\n`);
 
     expect(ensureShipper({ AGENT_HUB_CLI_JS: recorder("alive").cli })).toBe(false);
   });
@@ -94,7 +163,7 @@ describe("a post-tool hook that reaches node", () => {
 
   it("should spool a failure under its own event name, for a session with no valid id too", async () => {
     fs.mkdirSync(actionsDir(), { recursive: true });
-    fs.writeFileSync(shipperPidFile(), `${process.pid}\n`);
+    fs.writeFileSync(shipperPidFile(), `${liveShipper()}\n`);
 
     await runHook("PostToolUseFailure", { tool_name: "Bash" }, { ...process.env });
 
@@ -113,6 +182,16 @@ describe("a post-tool hook that reaches node", () => {
 });
 
 describe("spoolPayload", () => {
+  it("should write nothing once the spool holds its limit", () => {
+    fs.mkdirSync(spoolDir(), { recursive: true });
+    for (let i = 0; i < SPOOL_MAX_FILES; i++) {
+      fs.writeFileSync(path.join(spoolDir(), `f${i}`), "");
+    }
+
+    expect(spoolPayload("PostToolUse", { a: 1 })).toBe(false);
+    expect(fs.readdirSync(spoolDir())).toHaveLength(SPOOL_MAX_FILES);
+  });
+
   it("should write a private file named for the time given", () => {
     spoolPayload("PostToolUse", { a: 1 }, 1_765_000_000_123);
 

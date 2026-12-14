@@ -60,22 +60,60 @@ if [ "${1:-}" = "hook" ]; then
     # below. stdin streams straight into the spool file with one `cat`: bash's `read` takes a pipe a byte per
     # syscall, which a Read's tool_response of a few hundred KiB turns into real CPU. `read` and `kill -0` check the
     # shipper, and node starts only when none is alive. An empty file is discarded by the shipper. The file name is
-    # the format parseSpoolName() reads in src/actions/spool.ts; src/bin.test.ts holds the two in step.
+    # the format parseSpoolName() reads in src/actions/spool.ts, and the directory is actionsDir() there;
+    # src/bin.test.ts holds the two in step.
     case "${2:-}" in
         PostToolUse | PostToolUseFailure)
             umask 077
             actions="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/agent-hub/actions"
+            # One directory per hub target, so a shipper is never fed another hub's calls. The C locale makes the
+            # substitution below replace each byte, which is what actionsDir() does with the UTF-8 bytes of the value.
+            if [ -n "${AGENT_HUB_URL:-}${AGENT_HUB_DEV_USER:-}" ]; then
+                LC_ALL=C
+                hub_url="${AGENT_HUB_URL:-}"
+                dev_user="${AGENT_HUB_DEV_USER:-}"
+                actions="$actions/${hub_url//[^A-Za-z0-9]/_}-${dev_user//[^A-Za-z0-9]/_}"
+            fi
             # Microseconds without the separator, which a locale may spell as a comma. Bash before 5 has no
             # EPOCHREALTIME and pays one fork for date.
             now="${EPOCHREALTIME:-}"
             now="${now//[.,]/}"
             [ -n "$now" ] || now="$(date +%s)000000"
             [ -d "$actions/spool" ] || mkdir -p "$actions/spool" "$actions/outbox" 2>/dev/null
-            { cat >"$actions/spool/$now-$$.$2.json"; } 2>/dev/null || exit 0
+            # A pid file outlives its process across a container restart, and its number may then be anyone's, so
+            # where /proc names the process it has to be running ship-actions. No /proc (macOS): kill -0 alone.
             shipper=""
             { read -r shipper <"$actions/shipper.pid"; } 2>/dev/null
-            if [ -z "$shipper" ] || ! kill -0 "$shipper" 2>/dev/null; then
-                if command -v node >/dev/null 2>&1; then
+            case "$shipper" in '' | *[!0-9]*) shipper="" ;; esac
+            alive=0
+            if [ -n "$shipper" ] && kill -0 "$shipper" 2>/dev/null; then
+                alive=1
+                if [ -r "/proc/$shipper/cmdline" ]; then
+                    alive=0
+                    while IFS= read -r -d '' arg; do
+                        [ "$arg" = "ship-actions" ] && alive=1
+                    done <"/proc/$shipper/cmdline"
+                fi
+            fi
+            # With no shipper to empty it the spool must not grow without bound, and bash has no builtin to delete
+            # a file, so the check is made before the write. This costs nothing while a shipper is alive.
+            full=0
+            if [ "$alive" -eq 0 ]; then
+                waiting=("$actions/spool"/*)
+                [ "${#waiting[@]}" -ge 2000 ] && full=1
+            fi
+            if [ "$full" -eq 0 ]; then
+                { cat >"$actions/spool/$now-$$.$2.json"; } 2>/dev/null || exit 0
+            fi
+            if [ "$alive" -eq 0 ]; then
+                # At most one attempt a minute, so a shipper that cannot start (no node it accepts, no dist/) does
+                # not make every tool call fork node.
+                secs="${now%??????}"
+                last=""
+                { read -r last <"$actions/spawned"; } 2>/dev/null
+                case "$last" in '' | *[!0-9]*) last=0 ;; esac
+                if [ $((secs - 10#$last)) -ge 60 ] && command -v node >/dev/null 2>&1; then
+                    { printf '%s' "$secs" >"$actions/spawned"; } 2>/dev/null
                     find_cli
                     # A new session where setsid exists, so a hook's process group being killed does not take the
                     # shipper with it; every descriptor is the log's or /dev/null, so no pipe is held open.

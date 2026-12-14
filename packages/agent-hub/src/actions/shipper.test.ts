@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,8 @@ import {
 import { actionsLogFile, ensureActionDirs, outboxDir, shipperPidFile, spoolDir, spoolName } from "./spool.ts";
 
 const home = useTempClaudeHome();
+let start = 0;
+let late = false;
 const SID = "0f8a6a1e-1234-4000-8000-000000000001";
 
 let clock: number;
@@ -28,6 +31,8 @@ beforeEach(() => {
   fs.rmSync(path.join(home().hub, "actions"), { recursive: true, force: true });
   ensureActionDirs();
   clock = Date.now();
+  start = clock;
+  late = false;
   sleeps = 0;
   stop = new AbortController();
 });
@@ -56,6 +61,7 @@ function spool(toolUseId: string, extra: Record<string, unknown> = {}, event = "
   return file;
 }
 
+const batch = (seq: number, pid: number = process.pid): string => `${String(seq).padStart(10, "0")}-${pid}.json`;
 const outbox = () => fs.readdirSync(outboxDir()).sort();
 const readBatch = (name: string) => (JSON.parse(fs.readFileSync(path.join(outboxDir(), name), "utf8")) as ActionsBody).actions;
 const logText = () => fs.readFileSync(actionsLogFile(), "utf8");
@@ -94,8 +100,8 @@ describe("runShipper", () => {
     expect(gaps[2]).toBeGreaterThanOrEqual(BACKOFF_START_MS * 4);
     expect(Math.max(...gaps)).toBeLessThan(BACKOFF_MAX_MS + POLL_MS);
     expect(gaps.at(-1)).toBeGreaterThanOrEqual(BACKOFF_MAX_MS);
-    expect(outbox()).toEqual(["0000000001.json"]);
-    expect(readBatch("0000000001.json").map((a) => a.tool_use_id)).toEqual(["a", "b"]);
+    expect(outbox()).toEqual([batch(1)]);
+    expect(readBatch(batch(1)).map((a) => a.tool_use_id)).toEqual(["a", "b"]);
     expect(fs.readdirSync(spoolDir())).toEqual([]);
     expect(api.calls[0]?.timeoutMs).toBe(UPLOAD_TIMEOUT_MS);
     expect(logText()).toContain("upload failed: connect ECONNREFUSED");
@@ -222,29 +228,29 @@ describe("runShipper", () => {
 
   it("should drop the oldest batches when the outbox is over its cap", async () => {
     for (let i = 1; i <= 5; i++) {
-      fs.writeFileSync(path.join(outboxDir(), `${String(i).padStart(10, "0")}.json`), JSON.stringify({ actions: [{ tool_use_id: `b${i}` }] }));
+      fs.writeFileSync(path.join(outboxDir(), batch(i)), JSON.stringify({ actions: [{ tool_use_id: `b${i}` }] }));
     }
 
     await runShipper({ api: down(), maxBatches: 2, ...harness(1) });
 
-    expect(outbox()).toEqual(["0000000004.json", "0000000005.json"]);
+    expect(outbox()).toEqual([batch(4), batch(5)]);
     expect(logText()).toContain("dropped the 3 oldest");
   });
 
   it("should add to the newest batch while it has room, and start another when it is full", async () => {
-    fs.writeFileSync(path.join(outboxDir(), "0000000001.json"), JSON.stringify({ actions: [{ tool_use_id: "old", tool_name: "Bash" }] }));
+    fs.writeFileSync(path.join(outboxDir(), batch(1)), JSON.stringify({ actions: [{ tool_use_id: "old", tool_name: "Bash" }] }));
     spool("new");
     await runShipper({ api: down(), ...harness(1) });
-    expect(readBatch("0000000001.json").map((a) => a.tool_use_id)).toEqual(["old", "new"]);
+    expect(readBatch(batch(1)).map((a) => a.tool_use_id)).toEqual(["old", "new"]);
 
     const full = Array.from({ length: MAX_BATCH_ACTIONS }, (_, i) => ({ tool_use_id: `f${i}` }));
-    fs.writeFileSync(path.join(outboxDir(), "0000000002.json"), JSON.stringify({ actions: full }));
+    fs.writeFileSync(path.join(outboxDir(), batch(2)), JSON.stringify({ actions: full }));
     spool("next");
     stop = new AbortController();
     sleeps = 0;
     await runShipper({ api: down(), ...harness(1) });
-    expect(outbox()).toEqual(["0000000001.json", "0000000002.json", "0000000003.json"]);
-    expect(readBatch("0000000003.json").map((a) => a.tool_use_id)).toEqual(["next"]);
+    expect(outbox()).toEqual([batch(1), batch(2), batch(3)]);
+    expect(readBatch(batch(3)).map((a) => a.tool_use_id)).toEqual(["next"]);
   });
 
   it("should start a new batch before one passes the byte limit", async () => {
@@ -253,17 +259,17 @@ describe("runShipper", () => {
       spool(`big${i}`, { cwd: `/${big}` });
     }
     const filler = Array.from({ length: 10 }, (_, i) => ({ tool_use_id: `p${i}`, pad: "y".repeat((MAX_BATCH_BYTES - 1000) / 10) }));
-    fs.writeFileSync(path.join(outboxDir(), "0000000001.json"), JSON.stringify({ actions: filler }));
+    fs.writeFileSync(path.join(outboxDir(), batch(1)), JSON.stringify({ actions: filler }));
 
     await runShipper({ api: down(), ...harness(1) });
 
     expect(outbox()).toHaveLength(2);
-    expect(readBatch("0000000002.json").length).toBeGreaterThan(0);
+    expect(readBatch(batch(2)).length).toBeGreaterThan(0);
   });
 
   it("should delete a batch file that holds no actions", async () => {
-    fs.writeFileSync(path.join(outboxDir(), "0000000001.json"), "not json");
-    fs.writeFileSync(path.join(outboxDir(), "0000000002.json"), JSON.stringify({ actions: [] }));
+    fs.writeFileSync(path.join(outboxDir(), batch(1)), "not json");
+    fs.writeFileSync(path.join(outboxDir(), batch(2)), JSON.stringify({ actions: [] }));
     fs.writeFileSync(path.join(outboxDir(), "readme.txt"), "ignored");
     const api = fakeApi();
 
@@ -275,16 +281,151 @@ describe("runShipper", () => {
   });
 
   it("should exit quietly when another shipper holds the pid file", async () => {
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "ship-actions"], { stdio: "ignore" });
+    try {
+      fs.writeFileSync(shipperPidFile(), `${other.pid}\n`);
+      spool("a");
+      const api = fakeApi();
+
+      const ran = await runShipper({ api, ...harness(5) });
+
+      expect(ran).toBe(false);
+      expect(api.calls).toEqual([]);
+      expect(fs.readFileSync(shipperPidFile(), "utf8").trim()).toBe(String(other.pid));
+      expect(fs.readdirSync(spoolDir())).toHaveLength(1);
+    } finally {
+      other.kill();
+    }
+  });
+
+  it("should reclaim a pid file whose number now belongs to some other process", async () => {
     fs.writeFileSync(shipperPidFile(), `${process.ppid}\n`);
+
+    expect(await runShipper({ api: fakeApi(), ...harness(1) })).toBe(true);
+  });
+
+  it("should stop when the pid file no longer names it", async () => {
     spool("a");
     const api = fakeApi();
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "ship-actions"], { stdio: "ignore" });
+    try {
+      let passes = 0;
+      await runShipper({
+        api,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+          if (++passes === 1) {
+            fs.writeFileSync(shipperPidFile(), `${other.pid}\n`);
+            spool("b");
+          }
+        },
+        signal: stop.signal
+      });
 
-    const ran = await runShipper({ api, ...harness(5) });
+      expect(passes).toBe(1);
+      expect(api.calls).toHaveLength(1);
+      expect(fs.readFileSync(shipperPidFile(), "utf8").trim()).toBe(String(other.pid));
+    } finally {
+      other.kill();
+    }
+  });
 
-    expect(ran).toBe(false);
-    expect(api.calls).toEqual([]);
-    expect(fs.readFileSync(shipperPidFile(), "utf8").trim()).toBe(String(process.ppid));
-    expect(fs.readdirSync(spoolDir())).toHaveLength(1);
+  it("should name each batch for its seq and its pid, ordered by seq and then pid", async () => {
+    fs.writeFileSync(path.join(outboxDir(), batch(2, 99)), JSON.stringify({ actions: [{ tool_use_id: "from-99" }] }));
+    fs.writeFileSync(path.join(outboxDir(), batch(2, 7)), JSON.stringify({ actions: [{ tool_use_id: "from-7" }] }));
+    fs.writeFileSync(path.join(outboxDir(), batch(1, 500)), JSON.stringify({ actions: [{ tool_use_id: "first" }] }));
+    const api = fakeApi();
+
+    await runShipper({ api, ...harness(1) });
+
+    expect(api.calls.map((c) => c.body.actions[0]?.tool_use_id)).toEqual(["first", "from-7", "from-99"]);
+  });
+
+  it("should look at the spool once more after an idle exit, and carry on when something has arrived", async () => {
+    let passes = 0;
+    const api = fakeApi();
+
+    await runShipper({
+      api,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        passes++;
+        if (clock - start >= IDLE_EXIT_MS && !late) {
+          late = true;
+          spool("late");
+        }
+        if (late && api.calls.length > 0) {
+          stop.abort();
+        }
+      },
+      signal: stop.signal
+    });
+
+    expect(api.calls.map((c) => c.body.actions[0]?.tool_use_id)).toEqual(["late"]);
+    expect(passes).toBeGreaterThan(IDLE_EXIT_MS / POLL_MS);
+  });
+
+  it("should leave an idle exit be when the spool is still empty, or another shipper took the pid file in the gap", async () => {
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "ship-actions"], { stdio: "ignore" });
+    try {
+      let armed = false;
+      const ran = await runShipper({
+        api: fakeApi(),
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+          if (clock - start >= IDLE_EXIT_MS - POLL_MS && !armed) {
+            armed = true;
+            fs.rmSync(shipperPidFile());
+            fs.writeFileSync(shipperPidFile(), `${other.pid}\n`);
+          }
+        },
+        signal: stop.signal
+      });
+
+      expect(ran).toBe(true);
+      expect(fs.readFileSync(shipperPidFile(), "utf8").trim()).toBe(String(other.pid));
+    } finally {
+      other.kill();
+    }
+  });
+
+  it("should rotate the log by size during a run and write nothing for a pass that did nothing", async () => {
+    fs.writeFileSync(actionsLogFile(), "x".repeat(1024 * 1024 + 10));
+    const api = fakeApi();
+    spool("a");
+
+    await runShipper({ api, ...harness(6) });
+
+    expect(fs.existsSync(`${actionsLogFile()}.1`)).toBe(true);
+    expect(logText().split("\n").filter(Boolean)).toEqual([
+      expect.stringContaining("shipper started"),
+      expect.stringContaining("shipped 1 actions"),
+      expect.stringContaining("shipper stopped")
+    ]);
+  });
+
+  it("should keep filling the one open batch across passes, and leave the outbox alone on a pass with an empty spool", async () => {
+    spool("a");
+
+    await runShipper({
+      api: down(),
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        if (++sleeps === 1) {
+          spool("b");
+        } else if (sleeps > 2) {
+          stop.abort();
+        }
+      },
+      signal: stop.signal
+    });
+
+    expect(outbox()).toEqual([batch(1)]);
+    expect(readBatch(batch(1)).map((a) => a.tool_use_id)).toEqual(["a", "b"]);
   });
 
   it("should reclaim a pid file left by a dead shipper and release it on exit", async () => {

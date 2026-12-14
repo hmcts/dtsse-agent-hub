@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeSecrets } from "../__fixtures__/claude-home.ts";
-import { clearWorkspaceCache, INPUT_MAX_BYTES, repoOf, SUMMARY_MAX, summarise, toAction } from "./record.ts";
+import { INPUT_MAX_BYTES, repoOf, SUMMARY_MAX, sendable, summarise, toAction } from "./record.ts";
 import { spoolName } from "./spool.ts";
 
 const NAME = spoolName(1_765_000_000_123_456, 4242, "PostToolUse");
@@ -116,6 +116,27 @@ describe("toAction", () => {
   });
 });
 
+describe("text the hub would refuse", () => {
+  it("should strip NUL and lone surrogates and keep paired ones", () => {
+    expect(sendable("a\0b\uD800c\uDC00d\u{1F600}e")).toBe("abcd\u{1F600}e");
+  });
+
+  it("should strip them from the summary, cwd, tool name, host and every string in the input, keys included", () => {
+    const action = toAction(
+      NAME,
+      { session_id: SID, tool_use_id: "t", tool_name: "Ba\0sh", cwd: "/a\0b", tool_input: { command: "l\0s\uD800", nested: [{ "k\0": "v\uDC00" }] } },
+      { host: "bo\0x" }
+    );
+    expect(action).toMatchObject({ tool_name: "Bash", cwd: "/ab", host: "box", summary: "ls", input: { command: "ls", nested: [{ k: "v" }] } });
+    expect(JSON.stringify(action)).not.toMatch(/\\u0000|\\ud800|\\udc00/i);
+  });
+
+  it("should fall back to unknown and null when nothing is left of a name or a cwd", () => {
+    const action = toAction(NAME, { session_id: SID, tool_name: "\0", cwd: "\0" }, { host: "\0" });
+    expect(action).toMatchObject({ tool_name: "unknown", cwd: null, host: null });
+  });
+});
+
 describe("repoOf", () => {
   let root: string;
 
@@ -126,34 +147,26 @@ describe("repoOf", () => {
     fs.mkdirSync(path.join(root, "libs", "rse-cft-lib"), { recursive: true });
     fs.mkdirSync(path.join(root, "platops", "flux"), { recursive: true });
     fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.mkdirSync(path.join(root, "apps", "pcs", "docs"), { recursive: true });
   });
-
-  beforeEach(clearWorkspaceCache);
 
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
   it.each([
-    ["apps/pcs/pcs-api/src/deep", "apps/pcs/pcs-api"],
-    ["apps/pcs/pcs-api", "apps/pcs/pcs-api"],
-    ["libs/rse-cft-lib", "libs/rse-cft-lib"],
-    ["platops/flux", "platops/flux"]
+    ["apps/pcs/pcs-api/src/deep", "pcs-api"],
+    ["apps/pcs/pcs-api", "pcs-api"],
+    ["libs/rse-cft-lib", "rse-cft-lib"],
+    ["platops/flux", "flux"]
   ])("should name the clone for %s", (sub, expected) => {
     expect(repoOf(path.join(root, sub))).toBe(expected);
-  });
-
-  it("should answer a second call in the same directory from its cache", () => {
-    const dir = path.join(root, "apps", "pcs", "pcs-api", "src");
-    expect(repoOf(dir)).toBe("apps/pcs/pcs-api");
-    fs.renameSync(path.join(root, "workspace.yaml"), path.join(root, "workspace.moved"));
-    expect(repoOf(dir)).toBe("apps/pcs/pcs-api");
-    fs.renameSync(path.join(root, "workspace.moved"), path.join(root, "workspace.yaml"));
   });
 
   it.each([
     ["the workspace root", ""],
     ["a directory that is no clone", "docs"],
+    ["a product's docs", "apps/pcs/docs"],
     ["a product directory above its clones", "apps/pcs"]
   ])("should be null for %s", (_label, sub) => {
     expect(repoOf(path.join(root, sub))).toBeNull();

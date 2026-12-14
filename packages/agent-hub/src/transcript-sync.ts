@@ -181,7 +181,7 @@ export function secretIn(content: unknown, patterns?: RegExp[]): string | null {
   return findSecret(stringLeaves(content).join("\n"), patterns) || findSecret(JSON.stringify(content), patterns);
 }
 
-function cut(text: string, length: number): string {
+export function cut(text: string, length: number): string {
   const out = text.slice(0, length);
   return /[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out;
 }

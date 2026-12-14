@@ -7,8 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type TempClaudeHome, tempClaudeHome } from "./__fixtures__/claude-home.ts";
+import { fakeShipper } from "./__fixtures__/fake-shipper.ts";
+import { actionsDir, SPOOL_MAX_FILES } from "./actions/spool.ts";
 import { denyOutput, UNDELIVERED_REASON } from "./questions.ts";
 import { EXIT_NO_CREDENTIAL } from "./virtual/phases.ts";
 import { virtualAgent } from "./virtual-agent.ts";
@@ -517,6 +519,12 @@ describe("bin/agent-hub for the action log", () => {
   const spoolDir = () => path.join(home.hub, "actions", "spool");
   const spooled = () => (fs.existsSync(spoolDir()) ? fs.readdirSync(spoolDir()) : []);
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const shippers: ReturnType<typeof fakeShipper>[] = [];
+  const liveShipper = (): number => {
+    const child = fakeShipper();
+    shippers.push(child);
+    return child.pid as number;
+  };
 
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-actions-bin-"));
@@ -528,6 +536,12 @@ describe("bin/agent-hub for the action log", () => {
   beforeEach(() => {
     fs.rmSync(path.join(home.hub, "actions"), { recursive: true, force: true });
     fs.rmSync(ranFile, { force: true });
+  });
+
+  afterEach(() => {
+    for (const child of shippers.splice(0)) {
+      child.kill();
+    }
   });
 
   afterAll(() => {
@@ -557,7 +571,7 @@ describe("bin/agent-hub for the action log", () => {
 
   it("should spool the payload for a session that never enabled comms, without starting node while a shipper is alive", async () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
-    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
 
     const result = run("PostToolUse", payload);
     await wait(400);
@@ -576,7 +590,7 @@ describe("bin/agent-hub for the action log", () => {
 
   it("should name a PostToolUseFailure in its spool file", () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
-    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
 
     run("PostToolUseFailure", payload);
 
@@ -662,7 +676,7 @@ describe("bin/agent-hub for the action log", () => {
 
   it("should use a date-derived name when the shell has no EPOCHREALTIME", () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
-    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
     const result = spawnSync(
       "bash",
       ["-c", `unset EPOCHREALTIME; EPOCHREALTIME=; source <(sed 's/^now="\${EPOCHREALTIME:-}"/now=""/' ${JSON.stringify(BIN)}) hook PostToolUse`],
@@ -676,5 +690,99 @@ describe("bin/agent-hub for the action log", () => {
 
     expect(result.status).toBe(0);
     expect(spooled()[0]).toMatch(/^\d{10}000000-\d+\.PostToolUse\.json$/);
+  });
+
+  it("should start the shipper when the pid file names a live process that is not one", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+
+    run("PostToolUse", payload);
+
+    expect(await started()).toBe("ship-actions");
+  });
+
+  it("should not trust a pid file that holds anything but digits", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), "-1\n");
+
+    run("PostToolUse", payload);
+
+    expect(await started()).toBe("ship-actions");
+  });
+
+  it("should write no more spool files once the limit is reached while no shipper is alive, and still try to start one", async () => {
+    fs.mkdirSync(spoolDir(), { recursive: true });
+    for (let i = 0; i < SPOOL_MAX_FILES; i++) {
+      fs.writeFileSync(path.join(spoolDir(), `${String(i).padStart(16, "0")}-1.PostToolUse.json`), "{}");
+    }
+
+    const result = run("PostToolUse", payload);
+
+    expect(result.status).toBe(0);
+    expect(spooled()).toHaveLength(SPOOL_MAX_FILES);
+    expect(await started()).toBe("ship-actions");
+  });
+
+  it("should keep writing past the limit while a shipper is alive, which is the one emptying it", () => {
+    fs.mkdirSync(spoolDir(), { recursive: true });
+    for (let i = 0; i < SPOOL_MAX_FILES; i++) {
+      fs.writeFileSync(path.join(spoolDir(), `${String(i).padStart(16, "0")}-1.PostToolUse.json`), "{}");
+    }
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
+
+    run("PostToolUse", payload);
+
+    expect(spooled()).toHaveLength(SPOOL_MAX_FILES + 1);
+  });
+
+  it("should start a shipper at most once a minute while none is alive", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    const justNow = Math.floor(Date.now() / 1000);
+    fs.writeFileSync(path.join(home.hub, "actions", "spawned"), String(justNow));
+
+    run("PostToolUse", payload);
+    await wait(500);
+    expect(fs.existsSync(ranFile)).toBe(false);
+    expect(spooled()).toHaveLength(1);
+
+    fs.writeFileSync(path.join(home.hub, "actions", "spawned"), String(justNow - 61));
+    run("PostToolUse", payload);
+    expect(await started()).toBe("ship-actions");
+    expect(Number(fs.readFileSync(path.join(home.hub, "actions", "spawned"), "utf8"))).toBeGreaterThanOrEqual(justNow);
+  });
+
+  it("should read a spawn time written with a leading zero as a number, not as octal", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "spawned"), "08");
+
+    run("PostToolUse", payload);
+
+    expect(await started()).toBe("ship-actions");
+  });
+
+  // The directory is spelled twice, here in bash and in actionsDir(); each environment must land in the same one.
+  it.each([
+    ["no hub named", {}],
+    ["a URL", { AGENT_HUB_URL: "http://localhost:3000/" }],
+    ["a dev user", { AGENT_HUB_DEV_USER: "oid-1|Alice Smith|alice@example.com" }],
+    ["both", { AGENT_HUB_URL: "https://agent-hub.aat.platform.hmcts.net", AGENT_HUB_DEV_USER: "u é" }]
+  ])("should spool where actionsDir() says for %s", (_label, hubEnv) => {
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = home.claude;
+    try {
+      const expected = actionsDir(hubEnv);
+      fs.mkdirSync(path.join(expected, "spool"), { recursive: true });
+      fs.writeFileSync(path.join(expected, "shipper.pid"), `${liveShipper()}\n`);
+
+      run("PostToolUse", payload, hubEnv);
+
+      expect(fs.readdirSync(path.join(expected, "spool"))).toHaveLength(1);
+    } finally {
+      if (saved === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR;
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = saved;
+      }
+    }
   });
 });
