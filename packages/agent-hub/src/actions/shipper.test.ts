@@ -17,7 +17,8 @@ import {
   POLL_MS,
   runShipper,
   UPLOAD_AFTER_MS,
-  UPLOAD_TIMEOUT_MS
+  UPLOAD_TIMEOUT_MS,
+  UPLOADS_PER_PASS
 } from "./shipper.ts";
 import { actionsLogFile, ensureActionDirs, outboxDir, retryFile, shipperPidFile, spoolDir, spoolName } from "./spool.ts";
 
@@ -139,6 +140,20 @@ describe("runShipper", () => {
     expect(api.calls[2]?.body.actions[0]?.tool_use_id).toBe(`t${String(MAX_BATCH_ACTIONS).padStart(4, "0")}`);
     expect(outbox()).toEqual([]);
     expect(logText()).toContain("shipped 250 actions");
+  });
+
+  it("should send no more than its per-pass share of a backlog in a pass, and one more on the way out, when a backlog waits", async () => {
+    for (let n = 1; n <= UPLOADS_PER_PASS + 2; n++) {
+      fs.writeFileSync(path.join(outboxDir(), batch(n)), JSON.stringify({ actions: [{ tool_use_id: `b${n}` }] }));
+    }
+    const api = fakeApi();
+
+    await runShipper({ api, ...harness(1) });
+
+    const inPass = api.calls.filter((c) => c.timeoutMs === UPLOAD_TIMEOUT_MS).map((c) => c.body.actions[0]?.tool_use_id);
+    const onStop = api.calls.filter((c) => c.timeoutMs === FINAL_UPLOAD_TIMEOUT_MS).map((c) => c.body.actions[0]?.tool_use_id);
+    expect([inPass, onStop]).toEqual([["b1", "b2", "b3", "b4", "b5"], ["b6"]]);
+    expect(outbox()).toEqual([batch(UPLOADS_PER_PASS + 2)]);
   });
 
   it("should reset the backoff when an upload succeeds", async () => {

@@ -15,6 +15,8 @@ export const MAX_BATCHES = 500;
 export const POLL_MS = 2000;
 export const IDLE_EXIT_MS = 10 * 60 * 1000;
 export const UPLOAD_TIMEOUT_MS = 10_000;
+// A pass sends at most this many batches, so draining a backlog after an outage never holds up compacting the spool.
+export const UPLOADS_PER_PASS = 5;
 // The best-effort send on the way out must not hold up a SIGTERM for long.
 export const FINAL_UPLOAD_TIMEOUT_MS = 3000;
 // A credential that fails this many times in a row is taken as refused rather than as one slow token call.
@@ -368,7 +370,7 @@ export async function runShipper({
       await guarded("cap", () => capOutbox(maxBatches));
       await guarded("upload", async () => {
         if (uploadDue(at) && at >= (readSchedule()?.at ?? 0)) {
-          await attempt({ signal });
+          await attempt({ signal, max: UPLOADS_PER_PASS });
         }
       });
       if (at - lastBusy >= idleMs) {
