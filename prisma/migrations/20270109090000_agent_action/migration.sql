@@ -42,7 +42,7 @@ CREATE INDEX "agent_action_virtual_agent_id_idx" ON "agent_action" ("virtual_age
 
 CREATE INDEX "agent_action_search_idx" ON "agent_action" USING GIN ("search");
 
--- At the default target the planner estimates a prefix match on `search` at one row for a word in an eighth of the
--- table and at thousands for a rare one, so it picks the full-text index for the first and walks the date index for
--- the second, each taking 100-200ms over two million rows. A target of 2000 gets both estimates right: 1-10ms.
+-- At the default statistics target the planner misestimates how many rows a prefix match on `search` returns, so it
+-- picks the wrong index: the full-text index for a word that is in much of the table, and the date index for one that
+-- is rare. A larger target gives it estimates that choose the right one.
 ALTER TABLE "agent_action" ALTER COLUMN "search" SET STATISTICS 2000;

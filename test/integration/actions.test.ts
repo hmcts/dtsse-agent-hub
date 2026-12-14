@@ -130,6 +130,16 @@ describe("POST /api/agent/actions", () => {
     }
   );
 
+  it("should answer 400 when an input nests thousands of levels deep or holds a huge array", async () => {
+    let deep: unknown = "x";
+    for (let depth = 0; depth < 5000; depth += 1) {
+      deep = [deep];
+    }
+
+    expect((await send(ALICE, [action("a", { input: deep })])).status).toBe(400);
+    expect((await send(ALICE, [action("b", { input: new Array(100_000).fill(0) })])).status).toBe(400);
+  });
+
   it("should answer 400 when the batch is empty", async () => {
     expect((await send(ALICE, [])).status).toBe(400);
   });

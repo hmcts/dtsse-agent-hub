@@ -16,8 +16,8 @@ export interface ActionSweepOptions {
 
 /**
  * Deletes a batch of the actions the hub stored longer ago than `retentionDays`, by `created_at` and not by what an
- * action says about itself: `occurred_at` is the client's and nothing bounds it above, so an action stamped in the
- * future would never age out.
+ * action says about itself: `occurred_at` is whatever the client's clock said, so retention measured against it would
+ * keep or drop an action by a host's clock rather than by how long the hub has held it.
  *
  * The same transaction-scoped `pg_try_advisory_xact_lock` as the other sweeps, so one pod sweeps per tick.
  * `undefined` means another pod held the lock.
