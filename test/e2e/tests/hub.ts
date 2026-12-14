@@ -232,3 +232,37 @@ export async function buildChannel(page: Page, name: string, topics: string[]): 
   await page.waitForURL(/\/hub\/channels\/[0-9a-f-]{36}$/);
   return new URL(page.url()).pathname;
 }
+
+/**
+ * Sends the persona's tool calls to the action log through the agent API, or returns `false` where the deployment
+ * checks real Entra tokens, so a spec needing them can skip. Each is stamped now, which is inside the log's default week.
+ */
+export async function sendActions(
+  request: APIRequestContext,
+  persona: string,
+  actions: { tool: string; summary: string; input?: unknown; error?: boolean }[]
+): Promise<boolean> {
+  const session = unique("e2e-actions");
+  const response = await request.post("/api/agent/actions", {
+    headers: { "x-dev-user": devUser(persona) },
+    data: {
+      actions: actions.map((action, index) => ({
+        session_id: session,
+        tool_use_id: `${session}-${index}`,
+        tool_name: action.tool,
+        summary: action.summary,
+        input: action.input ?? {},
+        is_error: action.error ?? false,
+        cwd: null,
+        repo: "apps/dtsse/dtsse-agent-hub",
+        host: "e2e",
+        occurred_at: new Date().toISOString()
+      }))
+    }
+  });
+  if (response.status() === 401) {
+    return false;
+  }
+  expect(response.status()).toBe(200);
+  return true;
+}

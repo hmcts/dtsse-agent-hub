@@ -13,6 +13,8 @@ export interface Session {
   email?: string;
   /** Whether the id token carried the `AIGateway.User` app role. Read at sign-in, so a change waits for the next. */
   aiGateway: boolean;
+  /** Whether the id token carried the `ActionLog.Reader` app role, read at sign-in like `aiGateway`. */
+  actionLogReader: boolean;
 }
 
 export const SESSION_COOKIE = "ah_session";
@@ -29,7 +31,7 @@ export async function readSession(cookie: string | undefined, secret: string): P
   if (payload === undefined) {
     return undefined;
   }
-  const { oid, tid, name, email, aiGateway } = payload;
+  const { oid, tid, name, email, aiGateway, actionLogReader } = payload;
   if (typeof oid !== "string" || typeof tid !== "string" || typeof name !== "string") {
     return undefined;
   }
@@ -40,6 +42,9 @@ export async function readSession(cookie: string | undefined, secret: string): P
     ...(typeof email === "string" ? { email } : {}),
     // Anything but `true`, including a cookie sealed before the role was read, is no role: wrongly withholding it
     // lasts until the person next signs in, where wrongly granting it would put someone outside the group on Bedrock.
-    aiGateway: aiGateway === true
+    aiGateway: aiGateway === true,
+    // Withheld for a cookie sealed before the role was read, for the same reason: wrongly granting it exposes
+    // everybody's actions, and wrongly withholding it lasts only until the next sign-in.
+    actionLogReader: actionLogReader === true
   };
 }

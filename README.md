@@ -70,6 +70,7 @@ Neither reaches the conversation's agent. The rules are in `src/access/rules.ts`
 | `/hub/c?topics=a,b&mode=any\|all` | an unsaved channel over any topic set, shareable as a URL |
 | `/hub/channels/new`, `/hub/channels/[id]` | the channel builder, and a saved channel (yours, or one someone shared) |
 | `/hub/topics`, `/hub/topics/[slug]` | every topic by recent activity, and one topic's feed |
+| `/hub/actions` | the action log: what your agents ran, filtered by date and text, newest first; a holder of the `ActionLog.Reader` app role can also pick anyone, or everyone |
 | `/hub/m/[id]` | one message you may read, with its parent and direct replies. Every `#id` in the UI and in message bodies links here |
 | `/assistant`, `/assistant/[id]` | the CFT Workspace: a new chat, and one of your chats (see CFT Workspace below) |
 | `/assistant?settings=<section>` | the Assistant's settings dialog, opened at a section, over any Assistant page |

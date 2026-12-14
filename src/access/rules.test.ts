@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type AgentRef,
+  actionLogOwner,
   agentLookup,
   attachmentDownload,
   type ConversationShare,
@@ -22,6 +23,7 @@ import {
   canOpenVirtualAgentPort,
   canOwnerReadCredential,
   canPersonDirectAgent,
+  canPickActionLogPerson,
   canPodReadCredential,
   canPostVideo,
   canReadDeck,
@@ -43,6 +45,7 @@ import {
   canSuggestPerson,
   canUseCredentialRoutes,
   canUseDocmosisLibrary,
+  canViewActionsOf,
   canViewTranscript,
   canVirtualAgentStoreCredential,
   canWriteUpload,
@@ -1049,6 +1052,61 @@ describe("the people lookup rules", () => {
 
     it("should not offer the viewer themselves", () => {
       expect(canSuggestPerson(OWNER, { oid: OWNER })).toBe(false);
+    });
+  });
+});
+
+describe("action log access", () => {
+  const READER = { oid: OWNER, actionLogReader: true };
+  const MEMBER = { oid: OWNER, actionLogReader: false };
+
+  describe("canViewActionsOf", () => {
+    it("should let anyone read their own actions", () => {
+      expect(canViewActionsOf(MEMBER, OWNER)).toBe(true);
+    });
+
+    it("should not let a person without the role read another person's actions", () => {
+      expect(canViewActionsOf(MEMBER, COLLEAGUE)).toBe(false);
+    });
+
+    it("should let a reader read another person's actions", () => {
+      expect(canViewActionsOf(READER, COLLEAGUE)).toBe(true);
+    });
+  });
+
+  describe("actionLogOwner", () => {
+    it.each([undefined, ""])("should pin a person without the role to themselves when the request names %j", (requested) => {
+      expect(actionLogOwner(MEMBER, requested)).toBe(OWNER);
+    });
+
+    it("should pin a person without the role to themselves when the request names someone else", () => {
+      expect(actionLogOwner(MEMBER, COLLEAGUE)).toBe(OWNER);
+    });
+
+    it("should keep a person without the role on themselves when the request names them", () => {
+      expect(actionLogOwner(MEMBER, OWNER)).toBe(OWNER);
+    });
+
+    it.each([undefined, ""])("should leave a reader on everyone when the request names %j", (requested) => {
+      expect(actionLogOwner(READER, requested)).toBeUndefined();
+    });
+
+    it("should let a reader pick anyone", () => {
+      expect(actionLogOwner(READER, COLLEAGUE)).toBe(COLLEAGUE);
+    });
+
+    it("should let a reader pick themselves", () => {
+      expect(actionLogOwner(READER, OWNER)).toBe(OWNER);
+    });
+  });
+
+  describe("canPickActionLogPerson", () => {
+    it("should offer a reader anyone, themselves included", () => {
+      expect(canPickActionLogPerson(READER)).toBe(true);
+    });
+
+    it("should offer nobody to a person without the role", () => {
+      expect(canPickActionLogPerson(MEMBER)).toBe(false);
     });
   });
 });

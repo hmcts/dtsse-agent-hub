@@ -33,6 +33,7 @@ contract changes. Running virtual agents is [`docs/virtual-agents.md`](docs/virt
 | `src/app/api/ui/**` | The browser's own routes: stream, feed, topic, people and agent lookups, transcript, uploads, session check, and the Assistant's search, shares and Welsh |
 | `src/channels/` | Saved channels and the 1–10 topic rules the builder and the save action share |
 | `src/access/` | Who may see and do what. `rules.ts` is pure and the single source of the rules; `load.ts` loads the rows they apply to |
+| `src/actions/`, `src/app/hub/actions/` | The agent action log: the batch schema and limits, store (insert, and the keyset-paged listing), the 90-day sweep, and `filters.ts`, the pure reading of the page's query string (UK days, cursor, caps). The page is `/hub/actions`; who sees whose is `actionLogOwner` in `access/rules.ts`, which `web/data.ts`'s `actions` applies. The reader role is `ActionLog.Reader`, carried as `actionLogReader` from `auth/entra.ts` through the session to the `Viewer` |
 | `src/agents/`, `src/topics/`, `src/messages/`, `src/users/` | Feature stores |
 | `src/questions/` | `AskUserQuestion` questions the client's hook intercepts: limits, answers (`questions.ts`, pure), store and views. The card is `components/questions/` |
 | `src/transcripts/` | Uploaded session transcripts: schema and limits, store, retention sweep, and the conversation view |

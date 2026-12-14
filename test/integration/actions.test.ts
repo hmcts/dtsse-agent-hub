@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { listActions } from "../../src/actions/store.ts";
 import { sweepActions } from "../../src/actions/sweep.ts";
 import { POST as upload } from "../../src/app/api/agent/actions/route.ts";
+import { actionLogPerson, actions } from "../../src/web/data.ts";
 import { insertUser, prisma, resetDatabase } from "./database.ts";
 import { call, jsonOf } from "./routes.ts";
 import { ALICE, BOB, pod, started, virtualAgentSuite } from "./virtual-agent-suite.ts";
@@ -243,6 +244,72 @@ describe("listActions", () => {
       expect(next.rows.map((row) => row.id)).toEqual(naive.slice(4));
       expect(naive.length).toBeGreaterThan(4);
     });
+  });
+});
+
+describe("actions, the read seam", () => {
+  const MEMBER_ALICE = { ...ALICE, tid: "dev", modelRoute: "gateway" as const, actionLogReader: false };
+  const READER_BOB = { ...BOB, tid: "dev", modelRoute: "gateway" as const, actionLogReader: true };
+  const MEMBER_BOB = { ...READER_BOB, actionLogReader: false };
+  const READER_ALICE = { ...MEMBER_ALICE, actionLogReader: true };
+
+  beforeEach(async () => {
+    await resetDatabase();
+    await insertUser(ALICE);
+    await insertUser(BOB);
+    await accepted(ALICE, [
+      action("a1", { occurred_at: at(0), summary: "run the pcs-api build", repo: "apps/pcs/pcs-api" }),
+      action("a2", { occurred_at: at(MINUTE), summary: "read the ccd config" })
+    ]);
+    await accepted(BOB, [action("b1", { occurred_at: at(2 * MINUTE), summary: "run the pcs-api tests" }), action("b2", { occurred_at: at(-2 * DAY_MS) })]);
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  const ids = (page: { rows: { toolUseId: string }[] }) => page.rows.map((row) => row.toolUseId);
+
+  it.each([[undefined], [""], [BOB.oid]])("should give a person without the role only their own actions when the request names %j", async (person) => {
+    expect(ids(await actions(MEMBER_ALICE, { ...WIDE, limit: 10, ...(person === undefined ? {} : { person }) }))).toEqual(["a2", "a1"]);
+  });
+
+  it("should give a reader everybody's actions when the request names nobody", async () => {
+    expect(ids(await actions(READER_BOB, { ...WIDE, limit: 10 }))).toEqual(["b1", "a2", "a1", "b2"]);
+  });
+
+  it("should give a reader one person's actions when the request names them", async () => {
+    expect(ids(await actions(READER_BOB, { ...WIDE, person: ALICE.oid, limit: 10 }))).toEqual(["a2", "a1"]);
+    expect(ids(await actions(READER_BOB, { ...WIDE, person: BOB.oid, limit: 10 }))).toEqual(["b1", "b2"]);
+  });
+
+  it("should keep the date range for a reader and for a person without the role", async () => {
+    const range = { from: new Date(BASE - DAY_MS), to: new Date(BASE + DAY_MS), limit: 10 };
+
+    expect(ids(await actions(READER_BOB, range))).toEqual(["b1", "a2", "a1"]);
+    expect(ids(await actions(MEMBER_BOB, range))).toEqual(["b1"]);
+  });
+
+  it("should search within what the viewer may read when a query is given", async () => {
+    expect(ids(await actions(READER_BOB, { ...WIDE, q: "pcs-api", limit: 10 }))).toEqual(["b1", "a1"]);
+    expect(ids(await actions(MEMBER_ALICE, { ...WIDE, q: "pcs-api", limit: 10 }))).toEqual(["a1"]);
+    expect(ids(await actions(MEMBER_ALICE, { ...WIDE, q: "apps/pcs", limit: 10 }))).toEqual(["a1"]);
+  });
+
+  it("should page by the cursor and say whether there is more", async () => {
+    const first = await actions(READER_ALICE, { ...WIDE, limit: 3 });
+    const last = first.rows.at(-1)!;
+    const second = await actions(READER_ALICE, { ...WIDE, limit: 3, before: { occurredAt: last.occurredAt, id: last.id } });
+
+    expect([ids(first), first.more]).toEqual([["b1", "a2", "a1"], true]);
+    expect([ids(second), second.more]).toEqual([["b2"], false]);
+  });
+
+  it("should name the person a reader picked, and nobody for anyone else or for no one", async () => {
+    expect(await actionLogPerson(READER_BOB, ALICE.oid)).toEqual({ oid: ALICE.oid, name: ALICE.name });
+    expect(await actionLogPerson(READER_BOB, "no-such-oid")).toBeUndefined();
+    expect(await actionLogPerson(READER_BOB, "")).toBeUndefined();
+    expect(await actionLogPerson(MEMBER_BOB, ALICE.oid)).toBeUndefined();
   });
 });
 

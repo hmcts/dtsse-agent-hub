@@ -24,7 +24,7 @@ export const BOB = persona("bob");
 
 /** That persona as a page's viewer. Every one of these suites runs with `AUTH_DISABLED=true`. */
 export function viewer(who: Person): Viewer {
-  return { ...who, tid: "dev", modelRoute: "own-licence" };
+  return { ...who, tid: "dev", modelRoute: "own-licence", actionLogReader: false };
 }
 
 interface PodSession {

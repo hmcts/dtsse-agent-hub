@@ -152,8 +152,8 @@ describe("a form carrying a credential", () => {
   });
 });
 
-/** The topic searches, whose one field is the search itself and belongs in a shareable URL. */
-const GET_FORMS = new Set(["src/app/hub/topics/page.tsx", "src/components/Sidebar.tsx"]);
+/** The searches and the action log's filters, whose fields are the query and belong in a shareable URL. */
+const GET_FORMS = new Set(["src/app/hub/topics/page.tsx", "src/app/hub/actions/page.tsx", "src/components/Sidebar.tsx"]);
 
 function sources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

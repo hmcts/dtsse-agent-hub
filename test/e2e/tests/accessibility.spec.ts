@@ -41,7 +41,7 @@ test.describe("accessibility @nightly", () => {
     await context.addCookies([{ name: PERSONA_COOKIE, value: PERSONA, url: baseURL! }]);
   });
 
-  for (const path of ["/hub", "/hub/topics", "/hub/channels/new", "/hub/c?topics=e2e-a11y", "/hub/topics/e2e-a11y"]) {
+  for (const path of ["/hub", "/hub/topics", "/hub/actions", "/hub/channels/new", "/hub/c?topics=e2e-a11y", "/hub/topics/e2e-a11y"]) {
     test(`should raise no WCAG A or AA violations on ${path} @nightly @a11y`, async ({ page }) => {
       await audit(page, path);
     });

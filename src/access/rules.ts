@@ -609,6 +609,33 @@ export function canSuggestPerson(viewerOid: string, person: { oid: string }): bo
 }
 
 /**
+ * Whose agent actions `viewer` may read: their own, or anyone's when they hold the `ActionLog.Reader` app role.
+ */
+export function canViewActionsOf(viewer: { oid: string; actionLogReader: boolean }, ownerOid: string): boolean {
+  return viewer.actionLogReader || viewer.oid === ownerOid;
+}
+
+/**
+ * The person an action log read is filtered to, or `undefined` for everyone's. `requested` is whatever the query
+ * string said and is never trusted: anyone who may not read it is pinned to themselves, and only a reader may leave
+ * the filter empty to see everyone.
+ */
+export function actionLogOwner(viewer: { oid: string; actionLogReader: boolean }, requested: string | undefined): string | undefined {
+  if (requested === undefined || requested === "") {
+    return viewer.actionLogReader ? undefined : viewer.oid;
+  }
+  return canViewActionsOf(viewer, requested) ? requested : viewer.oid;
+}
+
+/**
+ * Whether a matched person may be offered in the action log's person picker, which is the one place a viewer may
+ * need to pick themselves: a reader may pick anyone, and anyone else has no picker.
+ */
+export function canPickActionLogPerson(viewer: { actionLogReader: boolean }): boolean {
+  return viewer.actionLogReader;
+}
+
+/**
  * What a launch token may read through `GET /api/agent/messages/{id}`: what its own virtual agent's sessions could
  * see as agents, never what its owner could. Posts, and directs to or from any of `sessionAgentIds`, which covers an
  * agent's reply into its own UI thread (`targetAgent: null`, authored by the session). A direct between the owner and

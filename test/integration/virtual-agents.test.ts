@@ -162,7 +162,7 @@ describe("the web UI's reads and actions", () => {
 
 /** What the Assistant's settings read and post to for the virtual agent the Assistant runs on. */
 describe("the Assistant's settings for its agent", () => {
-  const ALICE_VIEWER = { ...ALICE, tid: "dev", modelRoute: "gateway" as const };
+  const ALICE_VIEWER = { ...ALICE, tid: "dev", modelRoute: "gateway" as const, actionLogReader: false };
 
   it("should give the owner their assistant's name, state and ports, linked on the viewer under the port's prefix", async () => {
     vi.stubEnv("AGENT_HUB_VIEWER_HOST", "agent-hub-viewer.example");
@@ -180,10 +180,10 @@ describe("the Assistant's settings for its agent", () => {
 
   it("should give nobody else anything, and the owner nothing before they have an assistant", async () => {
     await insertUser(BOB);
-    expect(await assistantAgent({ ...BOB, tid: "dev", modelRoute: "gateway" })).toBeUndefined();
+    expect(await assistantAgent({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false })).toBeUndefined();
     await started(ALICE, "assistant");
 
-    expect(await assistantAgent({ ...BOB, tid: "dev", modelRoute: "gateway" })).toBeUndefined();
+    expect(await assistantAgent({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false })).toBeUndefined();
   });
 
   it("should clear the old pod's reported ports and its run of apply errors when the owner restarts it", async () => {
@@ -195,7 +195,7 @@ describe("the Assistant's settings for its agent", () => {
     await actions.restartVirtualAgent(form({ id }));
 
     expect(await row(id)).toMatchObject({ exposedPorts: [], localOnlyPorts: [], applyFailures: 0 });
-    expect((await assistantAgent({ ...ALICE, tid: "dev", modelRoute: "gateway" }))?.exposedPorts).toEqual([]);
+    expect((await assistantAgent({ ...ALICE, tid: "dev", modelRoute: "gateway", actionLogReader: false }))?.exposedPorts).toEqual([]);
   });
 
   it("should replace a running agent's pod when the owner restarts it, and leave one that is not running alone", async () => {
@@ -686,7 +686,7 @@ describe("/hub/agents/{id}", () => {
     await expect(visit(session)).rejects.toMatchObject(redirectedTo("/assistant"));
     await expect(visit(first.id)).rejects.toMatchObject(redirectedTo("/assistant?settings=assistant"));
     expect(await agentAddress({ ...ALICE, tid: "dev" }, later.id)).toEqual({ kind: "virtual", assistant: false });
-    expect((await assistantAgent({ ...ALICE, tid: "dev", modelRoute: "gateway" }))?.id).toBe(first.id);
+    expect((await assistantAgent({ ...ALICE, tid: "dev", modelRoute: "gateway", actionLogReader: false }))?.id).toBe(first.id);
   });
 
   it("should send the owner to the Assistant's settings when a session a virtual agent registered is visited, including one a /clear superseded", async () => {

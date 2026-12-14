@@ -38,7 +38,10 @@ async function connect({
     headers.set("origin", origin);
   }
   if (signedIn) {
-    headers.set("cookie", `${SESSION_COOKIE}=${await sealSession({ oid: "an-oid", tid: "a-tenant", name: "A Person", aiGateway }, SECRET)}`);
+    headers.set(
+      "cookie",
+      `${SESSION_COOKIE}=${await sealSession({ oid: "an-oid", tid: "a-tenant", name: "A Person", aiGateway, actionLogReader: false }, SECRET)}`
+    );
   }
   return await POST(new NextRequest(`${HUB}/auth/microsoft/connect`, { method: "POST", headers, body: "redirect=%2Fassistant%3Fsettings%3Dconnections" }));
 }

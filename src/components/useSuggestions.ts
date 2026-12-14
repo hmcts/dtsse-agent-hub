@@ -11,6 +11,8 @@ import { useEffect, useState } from "react";
  * and show a different line per option. `useSkillMenu` does not fit either of them, as it matches a "/" token inside
  * a message being typed, locally, against a list the page already has.
  *
+ * `path` may carry a query of its own, which `q` is added to.
+ *
  * `path` and `field` are strings rather than callbacks so that the effect can depend on them: a caller passing an
  * inline function would make a new one each render and fetch on every one.
  */
@@ -73,7 +75,7 @@ export function useSuggestions<T>({
     setStatus("searching");
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`${path}?q=${encodeURIComponent(asked)}`, { signal: controller.signal })
+      fetch(`${path}${path.includes("?") ? "&" : "?"}q=${encodeURIComponent(asked)}`, { signal: controller.signal })
         .then(async (response) => {
           if (!response.ok) {
             throw new Error(`suggestions answered ${response.status}`);
