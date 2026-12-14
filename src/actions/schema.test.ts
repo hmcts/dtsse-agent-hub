@@ -71,9 +71,40 @@ describe("actionsBody", () => {
     ["repo", "a".repeat(201)],
     ["host", "a".repeat(256)],
     ["occurred_at", "yesterday"],
-    ["occurred_at", "2026-12-14T09:00:00"]
+    ["occurred_at", "2026-12-14T09:00:00"],
+    ["occurred_at", "1999-12-31T23:59:59Z"],
+    ["occurred_at", "3000-01-01T00:00:00Z"],
+    ["occurred_at", "2999-12-31T23:59:59-05:00"]
   ])("should name %s when it is %j", (field, value) => {
     expect(failure([action({ [field]: value })]).path).toBe(`actions.0.${field}`);
+  });
+
+  it.each(["summary", "tool_name", "cwd", "repo", "host"])("should name %s when it holds a NUL character or half of a surrogate pair", (field) => {
+    expect(failure([action({ [field]: "a\u0000b" })])).toEqual({
+      path: `actions.0.${field}`,
+      message: "must not contain a NUL character or half of a surrogate pair"
+    });
+    expect(failure([action({ [field]: "a\ud800b" })]).path).toBe(`actions.0.${field}`);
+  });
+
+  it.each([
+    ["a NUL character", "x\u0000"],
+    ["a lone surrogate", "\udc00"],
+    ["a NUL in an object key", { "k\u0000": 1 }],
+    ["a lone surrogate nested in an array", [{ a: ["\ud83d"] }]]
+  ])("should refuse an input holding %s", (_, input) => {
+    expect(failure([action({ input })]).path).toBe("actions.0.input");
+  });
+
+  it("should accept a paired surrogate in text and input", () => {
+    expect(actionsBody.safeParse({ actions: [action({ summary: "😀", input: { text: "😀" } })] }).success).toBe(true);
+  });
+
+  it("should accept the first and last moments of the years allowed", () => {
+    expect(
+      actionsBody.safeParse({ actions: [action({ occurred_at: "2000-01-01T00:00:00Z" }), action({ tool_use_id: "b", occurred_at: "2999-12-31T23:59:59Z" })] })
+        .success
+    ).toBe(true);
   });
 
   it("should accept an empty summary", () => {

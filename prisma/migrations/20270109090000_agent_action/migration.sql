@@ -22,9 +22,10 @@ CREATE TABLE "agent_action" (
   -- put through the same replacement. A prefix match (`term:*`) covers a part-typed word.
   "search"           TSVECTOR       GENERATED ALWAYS AS (to_tsvector('simple', regexp_replace("tool_name" || ' ' || "summary" || ' ' || coalesce("repo", ''), '[^[:alnum:]]+', ' ', 'g'))) STORED,
   CONSTRAINT "agent_action_user_oid_session_id_tool_use_id_key" UNIQUE ("user_oid", "session_id", "tool_use_id"),
-  -- The API refuses input over 4 KiB as the client serialised it. jsonb's text form adds a space after every `:` and
-  -- `,`, so this backstop sits at twice that rather than at the API's limit.
-  CONSTRAINT "agent_action_input_size" CHECK (octet_length("input"::text) <= 8192)
+  -- The API refuses input over 4 KiB as the client serialised it, but jsonb prints a number in full: `1e308` is 309
+  -- digits, so 4 KiB of such numbers is about 210 KB as jsonb text. This is a backstop for a write that skipped the API,
+  -- and sits above anything the API accepts.
+  CONSTRAINT "agent_action_input_size" CHECK (octet_length("input"::text) <= 262144)
 );
 
 -- One person's calls, newest first, which is also the keyset order of the paged list.
@@ -35,6 +36,9 @@ CREATE INDEX "agent_action_occurred_at_id_idx" ON "agent_action" ("occurred_at" 
 
 -- The retention sweep.
 CREATE INDEX "agent_action_created_at_idx" ON "agent_action" ("created_at");
+
+-- Deleting a virtual agent sets its actions' `virtual_agent_id` to null, which without this reads the whole table.
+CREATE INDEX "agent_action_virtual_agent_id_idx" ON "agent_action" ("virtual_agent_id") WHERE "virtual_agent_id" IS NOT NULL;
 
 CREATE INDEX "agent_action_search_idx" ON "agent_action" USING GIN ("search");
 

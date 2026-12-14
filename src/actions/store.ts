@@ -1,8 +1,8 @@
-import { searchTerms } from "../assistant/search.ts";
 import { clientPrisma } from "../store/client-namespace.ts";
 import type { Prisma } from "../store/generated/client.js";
 import type { Database, PrismaClient } from "../store/prisma.ts";
 import type { NewAction } from "./schema.ts";
+import { searchWords } from "./search.ts";
 
 export interface ActionCaller {
   userOid: string;
@@ -11,8 +11,9 @@ export interface ActionCaller {
 
 /**
  * Stores a batch of actions for `caller` and returns how many were new. An action whose session and tool call the
- * person has already sent is skipped, so a client may resend a batch it is unsure arrived. No NOTIFY: nothing
- * listens for the log.
+ * person has already sent is skipped, so a client may resend a batch it is unsure arrived. Rows are inserted in key
+ * order, so two uploads that share keys take their unique-key locks in the same order and cannot deadlock. No NOTIFY:
+ * nothing listens for the log.
  */
 export async function insertActions(prisma: PrismaClient, caller: ActionCaller, actions: readonly NewAction[]): Promise<number> {
   const [inserted] = await prisma.$queryRaw<{ accepted: number }[]>`
@@ -31,8 +32,8 @@ export async function insertActions(prisma: PrismaClient, caller: ActionCaller, 
           ${actions.map((action) => action.repo)}::text[],
           ${actions.map((action) => action.host)}::text[],
           ${actions.map((action) => action.occurred_at.toISOString())}::text[]
-        ) WITH ORDINALITY AS b(session_id, tool_use_id, tool_name, summary, input, is_error, cwd, repo, host, occurred_at, position)
-       ORDER BY b.position
+        ) AS b(session_id, tool_use_id, tool_name, summary, input, is_error, cwd, repo, host, occurred_at)
+       ORDER BY b.session_id COLLATE "C", b.tool_use_id COLLATE "C"
       ON CONFLICT (user_oid, session_id, tool_use_id) DO NOTHING
       RETURNING id
     )
@@ -79,10 +80,14 @@ export interface ActionPage {
  * The prefix tsquery for one typed word, which is put through the replacement the `search` column is built with
  * (`20270109090000_agent_action`) so that `pcs-api` finds what `pcs-api` was stored as. Quoted, so nothing typed is
  * read as tsquery syntax: several tokens out of one quoted string become a phrase and never an operator.
+ *
+ * A word the database's own idea of a letter or digit strips to nothing is a NULL tsquery, which is replaced by one
+ * every row satisfies, so that such a word is ignored rather than filtering out every row. An index scan is still
+ * available for the others: only that word's own condition becomes trivially true.
  */
 function wordQuery(word: Prisma.Sql): Prisma.Sql {
   const { sql } = clientPrisma();
-  return sql`to_tsquery('simple', quote_literal(${plainWords(word)}) || ':*')`;
+  return sql`coalesce(to_tsquery('simple', quote_literal(nullif(${plainWords(word)}, '')) || ':*'), to_tsquery('simple', 'x | !x'))`;
 }
 
 function plainWords(word: Prisma.Sql): Prisma.Sql {
@@ -90,29 +95,13 @@ function plainWords(word: Prisma.Sql): Prisma.Sql {
   return sql`btrim(regexp_replace(${word}, '[^[:alnum:]]+', ' ', 'g'))`;
 }
 
-/** The terms with a word in them: one of punctuation alone has nothing for `wordQuery` to quote. */
-async function usableTerms(db: Database, terms: readonly string[]): Promise<string[]> {
-  if (terms.length === 0) {
-    return [];
-  }
-  const { sql } = clientPrisma();
-  const rows = await db.$queryRaw<{ term: string }[]>`
-    SELECT term
-      FROM unnest(${terms}::text[]) WITH ORDINALITY AS u(term, n)
-     WHERE ${plainWords(sql`term`)} <> ''
-     ORDER BY n
-  `;
-  return rows.map((row) => row.term);
-}
-
 /**
  * Actions from `from` up to but not including `to`, newest first, one page of `limit`. Paged by keyset on
  * `(occurred_at, id)`, so a page costs the same however far back it is, and a row stored while somebody pages
  * neither repeats nor drops one.
  *
- * A word is quoted before it becomes a tsquery, as the Assistant's chat search does, so nothing typed is read as
- * query syntax; a word the `simple` dictionary leaves empty is dropped, and a query of nothing but those matches
- * nothing. A blank query is no filter.
+ * The words of `q` (see `searchWords`) must each be a prefix of a word of the action's tool name, summary or repo, as
+ * the `search` column holds them. A `q` with no such word is no filter, as the Assistant's search treats it.
  */
 export async function listActions(db: Database, { userOid, from, to, q, before, limit }: ActionQuery): Promise<ActionPage> {
   const { sql, join } = clientPrisma();
@@ -123,14 +112,8 @@ export async function listActions(db: Database, { userOid, from, to, q, before, 
   if (before !== undefined) {
     conditions.push(sql`(a.occurred_at, a.id) < (${before.occurredAt}, ${before.id}::bigint)`);
   }
-  if (q !== undefined && q.trim() !== "") {
-    const terms = await usableTerms(db, searchTerms(q));
-    if (terms.length === 0) {
-      return { rows: [], more: false };
-    }
-    for (const term of terms) {
-      conditions.push(sql`a.search @@ ${wordQuery(sql`${term}::text`)}`);
-    }
+  for (const term of q === undefined ? [] : searchWords(q)) {
+    conditions.push(sql`a.search @@ ${wordQuery(sql`${term}::text`)}`);
   }
   const rows = await db.$queryRaw<(Omit<ActionRow, "id"> & { id: bigint })[]>`
     SELECT a.id, a.user_oid AS "userOid", u.name AS "userName", u.email AS "userEmail", a.session_id AS "sessionId",
