@@ -55,6 +55,8 @@ export default defineConfig({
         "src/web/data.ts",
         "src/web/feedback-data.ts",
         "src/web/visual-regression-data.ts",
+        "src/actions/store.ts",
+        "src/actions/sweep.ts",
         "src/transcripts/store.ts",
         "src/transcripts/sweep.ts",
         "src/transcripts/views.ts",

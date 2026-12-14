@@ -62,6 +62,8 @@ async function startSweeping(): Promise<void> {
     startOfflineSweep(prisma);
     const { startTranscriptSweep } = await import("./transcripts/sweep.ts");
     startTranscriptSweep(prisma);
+    const { startActionSweep } = await import("./actions/sweep.ts");
+    startActionSweep(prisma);
     const { startUploadSweep } = await import("./assistant/upload-sweep.ts");
     startUploadSweep(prisma);
     const { startLocalConversationSweep } = await import("./assistant/local-sweep.ts");
