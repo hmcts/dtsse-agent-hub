@@ -627,6 +627,27 @@ export function actionLogOwner(viewer: { oid: string; actionLogReader: boolean }
   return canViewActionsOf(viewer, requested) ? requested : viewer.oid;
 }
 
+/** What the people lookup is for: naming someone to share a chat with, or choosing whose actions the action log shows. */
+export type PeoplePurpose = "share" | "actions";
+
+/** Whether `viewer` may be answered a people lookup for `purpose` at all, so a refusal costs no query. */
+export function canAskPeopleFor(viewer: { actionLogReader: boolean }, purpose: PeoplePurpose): boolean {
+  return purpose === "share" || canViewOthersActions(viewer);
+}
+
+/**
+ * How many matches to fetch for `limit` answers. Sharing leaves the viewer out of its matches, so it fetches one more
+ * and taking them out cannot shorten the answer below the cap; the action log leaves nobody out.
+ */
+export function peopleFetchLimit(purpose: PeoplePurpose, limit: number): number {
+  return purpose === "share" ? limit + 1 : limit;
+}
+
+/** The matches `viewer` is offered: for sharing anyone but themselves, for the action log everyone. */
+export function offeredPeople<T extends { oid: string }>(viewer: { oid: string }, purpose: PeoplePurpose, matched: readonly T[]): T[] {
+  return purpose === "actions" ? [...matched] : matched.filter((person) => canSuggestPerson(viewer.oid, person));
+}
+
 /**
  * Whether the action log is more than `viewer`'s own: they get its person picker, its Person column, and the people
  * lookup behind the picker, which offers anyone at all, themselves included. Anyone else gets none of them.

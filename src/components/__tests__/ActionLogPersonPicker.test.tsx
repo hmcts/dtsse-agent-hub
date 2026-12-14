@@ -96,6 +96,51 @@ describe("PersonPicker", () => {
     expect(screen.queryByRole("button", { name: "Show only me" })).toBeNull();
   });
 
+  it("should keep the filter and its buttons when the lookup says something", async () => {
+    answering([]);
+    render(<PersonPicker initial={{ oid: ADA.oid, name: ADA.name }} self={SELF} />);
+
+    await type("zz");
+
+    expect(screen.getByText("Nobody who has used the hub matches.")).toBeTruthy();
+    expect(screen.getByText(ADA.name)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show everyone" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show only me" })).toBeTruthy();
+  });
+
+  it("should refuse to submit text that was typed and not picked, and say why", async () => {
+    answering([ADA]);
+    render(<PersonPicker initial={null} self={SELF} />);
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+
+    await type("ada");
+    fireEvent.keyDown(box, { key: "Escape" });
+
+    let valid = true;
+    act(() => {
+      valid = box.checkValidity();
+    });
+
+    expect(valid).toBe(false);
+    expect(screen.getByText("Choose a person from the list, or clear the box.")).toBeTruthy();
+  });
+
+  it("should allow submitting once a person is picked or the box is cleared", async () => {
+    answering([ADA]);
+    render(<PersonPicker initial={null} self={SELF} />);
+    const box = screen.getByRole("combobox") as HTMLInputElement;
+
+    await type("ada");
+    fireEvent.click(screen.getByRole("option", { name: /Ada Lovelace/ }));
+    expect(box.checkValidity()).toBe(true);
+
+    await type("zz");
+    expect(box.checkValidity()).toBe(false);
+    await type("");
+    expect(box.checkValidity()).toBe(true);
+    expect(screen.queryByText("Choose a person from the list, or clear the box.")).toBeNull();
+  });
+
   it("should say so when nobody matches", async () => {
     answering([]);
     render(<PersonPicker initial={null} self={SELF} />);

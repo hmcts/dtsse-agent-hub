@@ -7,6 +7,7 @@ import {
   type ConversationShare,
   canActAsVirtualAgent,
   canAgentMessageAgent,
+  canAskPeopleFor,
   canAttachUpload,
   canCancelVisualRegressionRun,
   canChangeDeck,
@@ -58,7 +59,9 @@ import {
   MAX_PEOPLE_SUGGESTIONS,
   type MessageRef,
   MIN_PEOPLE_QUERY,
+  offeredPeople,
   POD_SCENARIO_GRANT_MS,
+  peopleFetchLimit,
   peopleLookup,
   podScenarioGrant,
   replyRoute,
@@ -1097,6 +1100,31 @@ describe("action log access", () => {
 
     it("should let a reader pick themselves", () => {
       expect(actionLogOwner(READER, OWNER)).toBe(OWNER);
+    });
+  });
+
+  describe("people lookups", () => {
+    const MATCHED = [{ oid: OWNER }, { oid: COLLEAGUE }];
+
+    it.each([
+      [MEMBER, "share", true],
+      [READER, "share", true],
+      [READER, "actions", true],
+      [MEMBER, "actions", false]
+    ] as const)("should answer %j a %s lookup: %s", (viewer, purpose, answered) => {
+      expect(canAskPeopleFor(viewer, purpose)).toBe(answered);
+    });
+
+    it("should fetch one more than the answer for sharing and no more for the action log", () => {
+      expect([peopleFetchLimit("share", 8), peopleFetchLimit("actions", 8)]).toEqual([9, 8]);
+    });
+
+    it("should leave the viewer out of the people offered for sharing", () => {
+      expect(offeredPeople(MEMBER, "share", MATCHED)).toEqual([{ oid: COLLEAGUE }]);
+    });
+
+    it("should offer the action log everyone, the viewer included", () => {
+      expect(offeredPeople(READER, "actions", MATCHED)).toEqual(MATCHED);
     });
   });
 

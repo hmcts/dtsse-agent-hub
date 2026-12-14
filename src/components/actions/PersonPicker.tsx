@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { MIN_PEOPLE_QUERY } from "@/access/rules";
 import { FIELD } from "@/components/actions/look";
 import { useSuggestions } from "@/components/useSuggestions";
@@ -14,6 +14,7 @@ interface Candidate extends PickedPerson {
   email: string | null;
 }
 
+const NOT_PICKED = "Choose a person from the list, or clear the box.";
 const SMALL_BUTTON = "rounded-md border border-hub-line px-2 py-0.5 text-[13px] text-hub-text hover:bg-hub-raised";
 
 /**
@@ -36,6 +37,18 @@ export function PersonPicker({ initial, self }: { initial: PickedPerson | null; 
     }
   });
   const { shown, open, current } = suggestions;
+  const box = useRef<HTMLInputElement>(null);
+  const [refused, setRefused] = useState(false);
+  const unpicked = suggestions.query.trim() !== "";
+
+  // Text left in the box is not a choice, and submitting it would silently keep the previous one, so the form is not
+  // submitted until the box is cleared or a person is picked.
+  useEffect(() => {
+    box.current?.setCustomValidity(unpicked ? NOT_PICKED : "");
+    if (!unpicked) {
+      setRefused(false);
+    }
+  }, [unpicked]);
   const optionId = (index: number) => `${ids}-option-${index}`;
 
   return (
@@ -46,7 +59,10 @@ export function PersonPicker({ initial, self }: { initial: PickedPerson | null; 
       <input type="hidden" name="person" value={chosen?.oid ?? ""} />
       <div className="relative">
         <input
+          ref={box}
           id={`${ids}-who`}
+          onInvalid={() => setRefused(true)}
+          aria-describedby={`${ids}-note`}
           value={suggestions.query}
           autoComplete="off"
           placeholder="Search by name"
@@ -91,30 +107,35 @@ export function PersonPicker({ initial, self }: { initial: PickedPerson | null; 
             : null}
         </div>
       </div>
-      <p aria-live="polite" className={`flex flex-wrap items-center gap-2 text-[13px] ${suggestions.status === "failed" ? "text-red-400" : "text-hub-muted"}`}>
-        {suggestions.status === "failed" ? (
-          "Search is not working just now. Try again."
-        ) : suggestions.status === "short" ? (
-          `Type at least ${MIN_PEOPLE_QUERY} letters.`
-        ) : suggestions.status === "answered" && shown.length === 0 ? (
-          "Nobody who has used the hub matches."
-        ) : (
-          <>
-            <span>
-              Showing <strong className="font-semibold text-hub-text">{chosen === null ? "everyone" : chosen.name}</strong>.
-            </span>
-            {chosen === null ? null : (
-              <button type="button" onClick={() => setChosen(null)} className={SMALL_BUTTON}>
-                Show everyone
-              </button>
-            )}
-            {chosen?.oid === self.oid ? null : (
-              <button type="button" onClick={() => setChosen(self)} className={SMALL_BUTTON}>
-                Show only me
-              </button>
-            )}
-          </>
+      <p className="flex flex-wrap items-center gap-2 text-[13px] text-hub-muted">
+        <span>
+          Showing <strong className="font-semibold text-hub-text">{chosen === null ? "everyone" : chosen.name}</strong>.
+        </span>
+        {chosen === null ? null : (
+          <button type="button" onClick={() => setChosen(null)} className={SMALL_BUTTON}>
+            Show everyone
+          </button>
         )}
+        {chosen?.oid === self.oid ? null : (
+          <button type="button" onClick={() => setChosen(self)} className={SMALL_BUTTON}>
+            Show only me
+          </button>
+        )}
+      </p>
+      <p
+        id={`${ids}-note`}
+        aria-live="polite"
+        className={`text-[13px] ${refused && unpicked ? "text-red-400" : suggestions.status === "failed" ? "text-red-400" : "text-hub-muted"}`}
+      >
+        {refused && unpicked
+          ? NOT_PICKED
+          : suggestions.status === "failed"
+            ? "Search is not working just now. Try again."
+            : suggestions.status === "short"
+              ? `Type at least ${MIN_PEOPLE_QUERY} letters.`
+              : suggestions.status === "answered" && shown.length === 0
+                ? "Nobody who has used the hub matches."
+                : null}
       </p>
     </div>
   );
