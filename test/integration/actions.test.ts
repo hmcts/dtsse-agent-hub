@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { listActions } from "../../src/actions/store.ts";
 import { sweepActions } from "../../src/actions/sweep.ts";
 import { POST as upload } from "../../src/app/api/agent/actions/route.ts";
-import { insertUser, prisma } from "./database.ts";
+import { devUser, insertUser, prisma } from "./database.ts";
 import { call, jsonOf } from "./routes.ts";
 import { ALICE, BOB, pod, started, virtualAgentSuite } from "./virtual-agent-suite.ts";
 
@@ -131,12 +131,14 @@ describe("POST /api/agent/actions", () => {
   );
 
   it("should answer 400 when an input nests thousands of levels deep or holds a huge array", async () => {
-    let deep: unknown = "x";
-    for (let depth = 0; depth < 5000; depth += 1) {
-      deep = [deep];
-    }
+    // Written out as text: JSON.stringify of a value this deep can itself overflow a smaller stack than this machine's.
+    const body = JSON.stringify({ actions: [action("a", { input: "DEEP" })] }).replace('"DEEP"', `${"[".repeat(5000)}"x"${"]".repeat(5000)}`);
+    const deep = await upload(
+      new Request("http://localhost:3000/api/agent/actions", { method: "POST", headers: { "x-dev-user": devUser(ALICE), "content-type": "application/json" }, body }),
+      { params: Promise.resolve({}) }
+    );
 
-    expect((await send(ALICE, [action("a", { input: deep })])).status).toBe(400);
+    expect(deep.status).toBe(400);
     expect((await send(ALICE, [action("b", { input: new Array(100_000).fill(0) })])).status).toBe(400);
   });
 
