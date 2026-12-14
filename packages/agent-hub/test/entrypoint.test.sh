@@ -333,7 +333,7 @@ needs_no_hai() {
 
 case_first_boot() {
     setup first-boot
-    start FAKE_REPO_SECONDS=1 FAKE_CLAUDE_EXIT_FIRST=1
+    start FAKE_REPO_SECONDS=2 FAKE_CLAUDE_EXIT_FIRST=1
     wait_for 10 test -f "$F/claude.log" && ok "should start Claude when the pod boots" || no "Claude did not start"
     grep -q '^start 1 state=cloning$' "$F/claude.log" && ok "should start Claude while the repositories are still cloning" || no "Claude did not start before the clone finished"
     wait_for 5 test -f "$F/hai.argv.1"

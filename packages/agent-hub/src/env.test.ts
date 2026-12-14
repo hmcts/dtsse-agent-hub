@@ -6,7 +6,7 @@ import { ENV_KEYS } from "./env.ts";
 const BIN = fileURLToPath(new URL("../bin/agent-hub", import.meta.url));
 
 // Names bash itself provides, or locals the script sets, rather than environment this client reads.
-const BASH_OWN = new Set(["BASH_SOURCE", "BASH_REMATCH", "HERE", "CLI"]);
+const BASH_OWN = new Set(["BASH_SOURCE", "BASH_REMATCH", "EPOCHREALTIME", "HERE", "CLI"]);
 
 describe("ENV_KEYS", () => {
   it("should hold every name exactly once when read as a set", () => {

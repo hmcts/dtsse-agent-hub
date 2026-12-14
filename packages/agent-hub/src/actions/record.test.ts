@@ -1,0 +1,206 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fakeSecrets } from "../__fixtures__/claude-home.ts";
+import { INPUT_MAX_BYTES, repoOf, SUMMARY_MAX, sendable, summarise, toAction } from "./record.ts";
+import { spoolName } from "./spool.ts";
+
+const NAME = spoolName(1_765_000_000_123_456, 4242, "PostToolUse");
+const SID = "0f8a6a1e-1234-4000-8000-000000000001";
+
+function actionFor(payload: Record<string, unknown>, name = NAME) {
+  return toAction(name, { session_id: SID, tool_use_id: "toolu_01", ...payload }, { host: "box" });
+}
+
+describe("summarise", () => {
+  it.each([
+    ["Bash", { command: "ls -la" }, "ls -la"],
+    ["Read", { file_path: "/a/b.ts" }, "/a/b.ts"],
+    ["Edit", { file_path: "/a/c.ts", old_string: "x" }, "/a/c.ts"],
+    ["Write", { file_path: "/a/d.ts" }, "/a/d.ts"],
+    ["NotebookEdit", { notebook_path: "/a/n.ipynb" }, "/a/n.ipynb"],
+    ["Grep", { pattern: "foo", path: "src" }, "foo src"],
+    ["Glob", { pattern: "**/*.ts" }, "**/*.ts"],
+    ["WebFetch", { url: "https://example.org" }, "https://example.org"],
+    ["Task", { description: "find it" }, "find it"],
+    ["Agent", { description: "find that" }, "find that"],
+    ["mcp__jenkins__get_build", { build: 12, job: "pcs-api" }, "pcs-api"],
+    ["mcp__x__y", { long: "z".repeat(300) }, ""],
+    ["TodoWrite", { todos: [] }, ""]
+  ])("should summarise %s from its arguments when it is called with them", (tool, input, expected) => {
+    expect(summarise(tool, input)).toBe(expected);
+  });
+});
+
+describe("toAction", () => {
+  it("should build the hub's record when the payload is a PostToolUse", () => {
+    const action = actionFor({ tool_name: "Bash", tool_input: { command: "ls" }, tool_response: { stdout: "x" }, cwd: "/tmp" });
+    expect(action).toEqual({
+      session_id: SID,
+      tool_use_id: "toolu_01",
+      tool_name: "Bash",
+      summary: "ls",
+      input: { command: "ls" },
+      is_error: false,
+      cwd: "/tmp",
+      repo: null,
+      host: "box",
+      occurred_at: "2025-12-06T05:46:40.123Z"
+    });
+  });
+
+  it("should mark the call as an error when the event is PostToolUseFailure", () => {
+    const name = spoolName(1_765_000_000_000_000, 1, "PostToolUseFailure");
+    expect(actionFor({ tool_name: "Bash", tool_input: {}, error: "exit 1", hook_event_name: "PostToolUseFailure" }, name)?.is_error).toBe(true);
+    expect(actionFor({ tool_name: "Bash", tool_input: {} }, name)?.is_error).toBe(true);
+  });
+
+  it.each([{ is_error: true }, { interrupted: true }])("should mark the call as an error when the response reports %j", (response) => {
+    expect(actionFor({ tool_name: "Bash", tool_input: {}, tool_response: response })?.is_error).toBe(true);
+  });
+
+  it("should replace the input and name the tool as the summary when either holds a secret", () => {
+    const action = actionFor({ tool_name: "Bash", tool_input: { command: `echo ${fakeSecrets.githubToken}` } });
+    expect(JSON.stringify(action)).not.toContain(fakeSecrets.githubToken);
+    expect(action?.summary).toBe("Bash");
+    expect(action?.input).toEqual({ redacted: expect.any(String) });
+  });
+
+  it("should cut the summary when it is over its limit", () => {
+    expect(actionFor({ tool_name: "Bash", tool_input: { command: "a".repeat(2000) } })?.summary).toHaveLength(SUMMARY_MAX);
+  });
+
+  it("should truncate the input and keep its start when it is over the byte limit", () => {
+    const action = actionFor({ tool_name: "Write", tool_input: { content: `é${"b".repeat(9000)}` } });
+    const input = action?.input as { truncated: string };
+    expect(Buffer.byteLength(JSON.stringify(input))).toBeLessThanOrEqual(INPUT_MAX_BYTES);
+    expect(input.truncated.startsWith('{"content":"é')).toBe(true);
+  });
+
+  it("should use an empty object when the call has no input", () => {
+    expect(actionFor({ tool_name: "Stop" })?.input).toEqual({});
+  });
+
+  it("should derive a stable tool_use_id from the file name when the payload has none", () => {
+    const a = toAction(NAME, { session_id: SID, tool_name: "Bash" });
+    expect(a?.tool_use_id).toBe("spool-1765000000123456-4242_PostToolUse_json");
+    expect(toAction(NAME, { session_id: SID, tool_name: "Bash" })?.tool_use_id).toBe(a?.tool_use_id);
+  });
+
+  it("should derive an id when the payload's is not one the hub accepts", () => {
+    expect(actionFor({ tool_name: "Bash", tool_use_id: "has space" })?.tool_use_id).toMatch(/^spool-/);
+  });
+
+  it("should take the event from the payload rather than the file name when they differ", () => {
+    expect(actionFor({ tool_name: "Bash", hook_event_name: "PostToolUseFailure" })?.is_error).toBe(true);
+  });
+
+  it("should name the tool unknown and leave the host null when the payload and the machine give none", () => {
+    const action = toAction(NAME, { session_id: SID }, { host: "" });
+    expect(action?.tool_name).toBe("unknown");
+    expect(action?.host).toBeNull();
+  });
+
+  it("should default the host to this machine's name when none is given", () => {
+    expect(toAction(NAME, { session_id: SID })?.host).toBe(os.hostname() || null);
+  });
+
+  it.each([
+    ["a payload that is not an object", "x", NAME],
+    ["no session id", {}, NAME],
+    ["a session id the hub would refuse", { session_id: "a b" }, NAME],
+    ["a file name that is not a spool name", { session_id: SID }, "other.json"]
+  ])("should return null for %s", (_label, payload, name) => {
+    expect(toAction(name, payload)).toBeNull();
+  });
+});
+
+describe("occurred_at", () => {
+  it("should use the current time instead when the spool file's time is in 1970", () => {
+    const name = spoolName(86_400_000_000, 1, "PostToolUse");
+    const action = toAction(name, { session_id: SID, tool_name: "Bash" }, { now: () => Date.UTC(2026, 11, 14) });
+
+    expect(action?.occurred_at).toBe("2026-12-14T00:00:00.000Z");
+  });
+
+  it("should keep the spool file's time when it is in 2000 or later", () => {
+    expect(toAction(spoolName(Date.UTC(2000, 0, 1) * 1000, 1, "PostToolUse"), { session_id: SID })?.occurred_at).toBe("2000-01-01T00:00:00.000Z");
+  });
+});
+
+describe("text the hub would refuse", () => {
+  it("should strip NUL and lone surrogates and keep paired ones when text holds both", () => {
+    expect(sendable("a\0b\uD800c\uDC00d\u{1F600}e")).toBe("abcd\u{1F600}e");
+  });
+
+  it("should strip them from every field and every string in the input when a payload holds them", () => {
+    const action = toAction(
+      NAME,
+      { session_id: SID, tool_use_id: "t", tool_name: "Ba\0sh", cwd: "/a\0b", tool_input: { command: "l\0s\uD800", nested: [{ "k\0": "v\uDC00" }] } },
+      { host: "bo\0x" }
+    );
+    expect(action).toMatchObject({ tool_name: "Bash", cwd: "/ab", host: "box", summary: "ls", input: { command: "ls", nested: [{ k: "v" }] } });
+    expect(JSON.stringify(action)).not.toMatch(/\\u0000|\\ud800|\\udc00/i);
+  });
+
+  it("should fall back to unknown and null when nothing is left of a name or a cwd", () => {
+    const action = toAction(NAME, { session_id: SID, tool_name: "\0", cwd: "\0" }, { host: "\0" });
+    expect(action).toMatchObject({ tool_name: "unknown", cwd: null, host: null });
+  });
+});
+
+describe("repoOf", () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-ws-"));
+    fs.writeFileSync(path.join(root, "workspace.yaml"), "repos: []\n");
+    fs.mkdirSync(path.join(root, "apps", "pcs", "pcs-api", "src", "deep"), { recursive: true });
+    fs.mkdirSync(path.join(root, "libs", "rse-cft-lib"), { recursive: true });
+    fs.mkdirSync(path.join(root, "platops", "flux"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+    fs.mkdirSync(path.join(root, "apps", "pcs", "docs"), { recursive: true });
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["apps/pcs/pcs-api/src/deep", "pcs-api"],
+    ["apps/pcs/pcs-api", "pcs-api"],
+    ["libs/rse-cft-lib", "rse-cft-lib"],
+    ["platops/flux", "flux"]
+  ])("should name the clone when the cwd is %s", (sub, expected) => {
+    expect(repoOf(path.join(root, sub))).toBe(expected);
+  });
+
+  it("should answer from memory when the same directory is asked about again", () => {
+    const dir = path.join(root, "apps", "pcs", "pcs-api", "src");
+    expect(repoOf(dir)).toBe("pcs-api");
+    fs.renameSync(path.join(root, "workspace.yaml"), path.join(root, "workspace.moved"));
+    try {
+      expect(repoOf(dir)).toBe("pcs-api");
+    } finally {
+      fs.renameSync(path.join(root, "workspace.moved"), path.join(root, "workspace.yaml"));
+    }
+  });
+
+  it.each([
+    ["the workspace root", ""],
+    ["a directory that is no clone", "docs"],
+    ["a product's docs", "apps/pcs/docs"],
+    ["a product directory above its clones", "apps/pcs"]
+  ])("should be null when the cwd is %s", (_label, sub) => {
+    expect(repoOf(path.join(root, sub))).toBeNull();
+  });
+
+  it.each([
+    ["a relative path", "apps/pcs/pcs-api"],
+    ["no cwd", null],
+    ["a directory outside any workspace", os.tmpdir()]
+  ])("should be null when the cwd is %s", (_label, cwd) => {
+    expect(repoOf(cwd)).toBeNull();
+  });
+});

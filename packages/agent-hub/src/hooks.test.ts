@@ -411,11 +411,11 @@ describe("runHook", () => {
     enable("unknown-sess");
 
     // Act
-    const out = await hookText("PostToolUse", { session_id: "unknown-sess" });
+    const out = await hookText("Notification", { session_id: "unknown-sess" });
 
     // Assert
     expect(out).toBe("");
-    expect(fs.readFileSync(statePath("unknown-sess", "log"), "utf8")).toMatch(/unknown hook event PostToolUse/);
+    expect(fs.readFileSync(statePath("unknown-sess", "log"), "utf8")).toMatch(/unknown hook event Notification/);
   });
 });
 

@@ -79,9 +79,10 @@ export function readJson(file: string): unknown {
   }
 }
 
-export function writeJson(file: string, value: unknown): void {
+/** `compact` is for files only machines read, where the indentation is just size. */
+export function writeJson(file: string, value: unknown, { compact = false }: { compact?: boolean } = {}): void {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(tmp, compact ? JSON.stringify(value) : `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
 
@@ -121,8 +122,7 @@ export function logPath(sid: string): string {
   return statePath(sid, "log");
 }
 
-export function rotateLog(sid: string): void {
-  const file = logPath(sid);
+export function rotateLogFile(file: string): void {
   try {
     if (fs.statSync(file).size > LOG_MAX_BYTES) {
       fs.renameSync(file, `${file}.1`);
@@ -130,10 +130,20 @@ export function rotateLog(sid: string): void {
   } catch {}
 }
 
+export function rotateLog(sid: string): void {
+  rotateLogFile(logPath(sid));
+}
+
+export function appendLog(file: string, message: string): void {
+  try {
+    fs.appendFileSync(file, `${new Date().toISOString()} [${process.pid}] ${message}\n`);
+  } catch {}
+}
+
 export function log(sid: string, message: string): void {
   try {
     ensureStateDir(sid);
-    fs.appendFileSync(logPath(sid), `${new Date().toISOString()} [${process.pid}] ${message}\n`);
+    appendLog(logPath(sid), message);
   } catch {}
 }
 
@@ -365,7 +375,7 @@ export function readPidFile(file: string): number | null {
 }
 
 // Exclusive-create pidfile. A file left by a dead process is reclaimed once.
-export function acquirePidFile(file: string): boolean {
+export function acquirePidFile(file: string, alive: (pid: number) => boolean = pidAlive): boolean {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       fs.writeFileSync(file, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
@@ -378,7 +388,7 @@ export function acquirePidFile(file: string): boolean {
       if (owner === process.pid) {
         return true;
       }
-      if (owner && pidAlive(owner)) {
+      if (owner && alive(owner)) {
         return false;
       }
       removeFile(file);

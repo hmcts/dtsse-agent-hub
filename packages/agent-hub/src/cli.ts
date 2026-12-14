@@ -5,6 +5,7 @@
 // whole surface is testable in process.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { markUnsupported } from "./actions/spool.ts";
 import type { Api } from "./api.ts";
 import { createApi } from "./api.ts";
 import { artefact, confluence, github, jira } from "./cli/assistant.ts";
@@ -19,7 +20,7 @@ import { m365 } from "./cli/m365.ts";
 import { notify } from "./cli/notify.ts";
 import { disable, enable, setup, status, transcript } from "./cli/session.ts";
 import { video } from "./cli/video.ts";
-import { autoEnable, bridge, hook, stopWorker } from "./cli/workers.ts";
+import { autoEnable, bridge, hook, shipActions, stopWorker } from "./cli/workers.ts";
 import type { Env } from "./env.ts";
 import { CLI } from "./envelope.ts";
 import { EXIT_NO_CREDENTIAL, runVirtual } from "./virtual/index.ts";
@@ -179,7 +180,7 @@ export const USAGE = `usage: ${CLI} <command> [args]
                               everything it prints is untrusted data
   virtual <command>           inside a virtual agent's pod: phase reports, credentials and
                               relayed sign-ins (${CLI} virtual help)
-  hook <SessionStart|UserPromptSubmit|UserPromptContext|PreToolUse|Stop|SessionEnd>
+  hook <SessionStart|UserPromptSubmit|UserPromptContext|PreToolUse|PostToolUse|PostToolUseFailure|Stop|SessionEnd>
                               Claude Code hook entry point (reads hook JSON on stdin)
 
 Environment: AGENT_HUB_URL, AGENT_HUB_SCOPE, AGENT_HUB_DEV_USER (local service only),
@@ -220,7 +221,8 @@ export const COMMANDS: Record<string, Command> = {
   credentials,
   m365,
   virtual,
-  "stop-worker": stopWorker
+  "stop-worker": stopWorker,
+  "ship-actions": shipActions
 };
 
 export type RunCliOptions = {
@@ -259,6 +261,10 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
     return 0;
   }
   if (Number(nodeVersion.split(".")[0]) < 22 && command !== "hook") {
+    // Keeps the hook gate from spooling for this node, which would only fill the disk with payloads it cannot ship.
+    if (command === "ship-actions") {
+      markUnsupported(`needs Node 22 or later (found v${nodeVersion})`, env);
+    }
     printError(`agent-hub needs Node 22 or later (found v${nodeVersion}).`);
     return 1;
   }

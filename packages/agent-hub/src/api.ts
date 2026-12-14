@@ -7,6 +7,8 @@ import type { PortsReport } from "./ports.ts";
 import type { QuestionBody } from "./questions.ts";
 import { virtualAgent } from "./virtual-agent.ts";
 import type {
+  ActionsBody,
+  ActionsResponse,
   AgentsResponse,
   ApiErrorBody,
   Artefact,
@@ -117,6 +119,9 @@ const readBody = (text: string): ApiErrorBody | null => {
 // any slice of one is markup in a log; the body is still on the error for a caller that wants it.
 const isErrorPage = (body: ApiErrorBody | null): boolean => typeof body?.error === "string" && body.error.trimStart().startsWith("<");
 
+/** Why no request could be signed: no credential, or the token provider failed. Nothing reached the hub. */
+export class CredentialError extends Error {}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly body: ApiErrorBody | null;
@@ -153,6 +158,8 @@ export function trimTrailingSlashes(url: string): string {
 
 export type RequestOptions = {
   timeoutMs?: number;
+  /** Abandons the request when it aborts, as well as when the timeout passes. */
+  signal?: AbortSignal;
   headers?: Record<string, string>;
 };
 
@@ -173,6 +180,8 @@ export type Api = {
   post: (id: string, body: PostBody) => Promise<MessageResponse>;
   direct: (id: string, body: DirectBody) => Promise<MessageResponse>;
   transcript: (id: string, body: TranscriptBody, opts?: RequestOptions) => Promise<TranscriptResponse>;
+  /** Tool calls of any session of this person, enabled or not, so it names no agent. */
+  postActions: (body: ActionsBody, opts?: RequestOptions) => Promise<ActionsResponse>;
   subscriptions: (id: string) => Promise<TopicListResponse>;
   subscribe: (id: string, topics: string[]) => Promise<TopicListResponse>;
   unsubscribe: (id: string, topics: string[]) => Promise<TopicListResponse>;
@@ -339,9 +348,13 @@ export function createApi({
     if (devUser) {
       h["X-Dev-User"] = devUser;
     } else if (getToken) {
-      h.Authorization = `Bearer ${await getToken()}`;
+      try {
+        h.Authorization = `Bearer ${await getToken()}`;
+      } catch (e) {
+        throw new CredentialError(e instanceof Error ? e.message : String(e), { cause: e });
+      }
     } else {
-      throw new Error("no agent-hub credential: sign in to Azure, or set AGENT_HUB_DEV_USER against a development hub");
+      throw new CredentialError("no agent-hub credential: sign in to Azure, or set AGENT_HUB_DEV_USER against a development hub");
     }
     return h;
   }
@@ -350,12 +363,12 @@ export function createApi({
     method: string,
     path: string,
     body?: unknown,
-    { timeoutMs = REQUEST_TIMEOUT_MS, headers: extra = {} }: RequestOptions = {}
+    { timeoutMs = REQUEST_TIMEOUT_MS, headers: extra = {}, signal }: RequestOptions = {}
   ): Promise<T> {
     const init: RequestInit = {
       method,
       headers: await headers({ ...extra, ...(body === undefined ? {} : { "Content-Type": "application/json" }) }),
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs)
     };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
@@ -463,6 +476,7 @@ export function createApi({
     setCursor: (id, cursor) => request<null>("POST", `${a(id)}/cursor`, { cursor: String(cursor) }),
     post: (id, body) => request<MessageResponse>("POST", `${a(id)}/posts`, body),
     direct: (id, body) => request<MessageResponse>("POST", `${a(id)}/direct`, body),
+    postActions: (body, opts) => request<ActionsResponse>("POST", "/api/agent/actions", body, opts),
     transcript: (id, body, opts) => request<TranscriptResponse>("POST", `${a(id)}/transcript`, body, opts),
     subscriptions: (id) => request<TopicListResponse>("GET", `${a(id)}/subscriptions`),
     subscribe: (id, topics) => request<TopicListResponse>("PUT", `${a(id)}/subscriptions`, { topics }),

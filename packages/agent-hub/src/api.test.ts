@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMockHub, type MockHub } from "./__fixtures__/mock-hub.ts";
-import { type Api, ApiError, createApi, DEFAULT_URL, isMissingRoute, trimTrailingSlashes } from "./api.ts";
+import { type Api, ApiError, CredentialError, createApi, DEFAULT_URL, isMissingRoute, trimTrailingSlashes } from "./api.ts";
 import { createTokenProvider, DEFAULT_SCOPE, parseAzToken, type RunAz, requireAzureLogin } from "./az-token.ts";
 import { CLIENT_FEATURES, claimedFeatures } from "./features.ts";
 
@@ -1174,5 +1174,98 @@ describe("createApi feedback scenarios", () => {
 
     // Assert
     expect(error.status).toBe(404);
+  });
+});
+
+describe("postActions", () => {
+  it("should post the batch to the actions route with the caller's credential when given a timeout", async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example/",
+      devUser: DEV_USER,
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        seen.push({ url, init });
+        return new Response(JSON.stringify({ accepted: 1 }), { status: 200 });
+      }) as typeof fetch
+    });
+    const body = {
+      actions: [
+        {
+          session_id: "s1",
+          tool_use_id: "t1",
+          tool_name: "Bash",
+          summary: "ls",
+          input: { command: "ls" },
+          is_error: false,
+          cwd: null,
+          repo: null,
+          host: null,
+          occurred_at: "2026-12-14T10:00:00.000Z"
+        }
+      ]
+    };
+
+    expect(await client.postActions(body, { timeoutMs: 5000 })).toEqual({ accepted: 1 });
+
+    expect(seen[0]?.url).toBe("https://hub.example/api/agent/actions");
+    expect(seen[0]?.init.method).toBe("POST");
+    expect(JSON.parse(seen[0]?.init.body as string)).toEqual(body);
+    expect((seen[0]?.init.headers as Record<string, string>)?.["X-Dev-User"]).toBe(DEV_USER);
+  });
+
+  it("should throw an ApiError carrying the status when the hub refuses the batch", async () => {
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example",
+      devUser: DEV_USER,
+      fetchImpl: (async () => new Response(JSON.stringify({ error: "invalid batch" }), { status: 400 })) as typeof fetch
+    });
+
+    await expect(client.postActions({ actions: [] })).rejects.toMatchObject({ status: 400, body: { error: "invalid batch" } });
+  });
+});
+
+describe("a request that cannot be signed", () => {
+  it("should throw a CredentialError when there is no credential at all", async () => {
+    const client = createApi({ env: {}, baseUrl: "https://hub.example", launchToken: "", devUser: "", getToken: null });
+
+    await expect(client.postActions({ actions: [] })).rejects.toBeInstanceOf(CredentialError);
+  });
+
+  it("should throw a CredentialError that keeps the token provider's message when the provider fails", async () => {
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example",
+      getToken: async () => {
+        throw new Error("not logged in to Azure");
+      }
+    });
+
+    await expect(client.postActions({ actions: [] })).rejects.toMatchObject({ name: "Error", message: "not logged in to Azure" });
+    await expect(client.postActions({ actions: [] })).rejects.toBeInstanceOf(CredentialError);
+  });
+});
+
+describe("a request given an abort signal", () => {
+  it("should reject when the signal aborts before the hub answers", async () => {
+    const stop = new AbortController();
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example",
+      devUser: DEV_USER,
+      fetchImpl: ((_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          if (init.signal?.aborted) {
+            reject(init.signal.reason);
+          }
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        })) as typeof fetch
+    });
+
+    const pending = client.postActions({ actions: [] }, { signal: stop.signal, timeoutMs: 60_000 });
+    stop.abort(new Error("stopped"));
+
+    await expect(pending).rejects.toThrow("stopped");
   });
 });
