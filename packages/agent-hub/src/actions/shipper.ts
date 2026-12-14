@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { type Api, ApiError, CredentialError } from "../api.ts";
-import { acquirePidFile, appendLog, readJson, readPidFile, releasePidFile, removeFile, rotateLogFile, writeJsonCompact } from "../session.ts";
+import { acquirePidFile, appendLog, readJson, readPidFile, releasePidFile, removeFile, rotateLogFile, writeJson } from "../session.ts";
 import type { ActionRecord } from "../wire.ts";
 import { toAction } from "./record.ts";
 import { actionsLogFile, ensureActionDirs, holdOffSpawn, outboxDir, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
@@ -126,7 +126,7 @@ function compact(state: { open: Open | null }, { now, host, patterns }: { now: n
     const open = state.open;
     if (open && done.length > 0) {
       try {
-        writeJsonCompact(open.file, { actions: open.actions });
+        writeJson(open.file, { actions: open.actions }, { compact: true });
       } catch (e) {
         // The spool files stay, so the next pass reads them again; the batch must not already hold their records.
         open.actions.length = open.savedCount;
@@ -194,11 +194,17 @@ function capOutbox(maxBatches: number): void {
 
 type Upload = { shipped: number; failed: boolean; auth: boolean };
 
-const isAuthFailure = (e: unknown): boolean => e instanceof CredentialError || (e instanceof ApiError && (e.status === 401 || e.status === 403));
+// What no amount of retrying in minutes will change: no credential, a refused one, or a hub with no such route yet.
+const mustStandDown = (e: unknown): boolean =>
+  e instanceof CredentialError || (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404));
 
-async function upload(api: Pick<Api, "postActions">): Promise<Upload> {
+async function upload(api: Pick<Api, "postActions">, { signal, max = Number.POSITIVE_INFINITY }: { signal?: AbortSignal; max?: number } = {}): Promise<Upload> {
   let shipped = 0;
+  let sent = 0;
   for (const { file } of batchFiles()) {
+    if (signal?.aborted || sent >= max) {
+      break;
+    }
     const actions = readBatch(file);
     if (!actions || actions.length === 0) {
       say(`dropped unreadable batch ${path.basename(file)}`);
@@ -206,7 +212,7 @@ async function upload(api: Pick<Api, "postActions">): Promise<Upload> {
       continue;
     }
     try {
-      await api.postActions({ actions }, { timeoutMs: UPLOAD_TIMEOUT_MS });
+      await api.postActions({ actions }, { timeoutMs: UPLOAD_TIMEOUT_MS, signal });
     } catch (e) {
       if (e instanceof ApiError && REFUSED_FOR_GOOD.has(e.status)) {
         say(`hub refused batch ${path.basename(file)} (${actions.length} actions), dropped: ${e.message}`);
@@ -214,10 +220,11 @@ async function upload(api: Pick<Api, "postActions">): Promise<Upload> {
         continue;
       }
       say(`upload failed: ${e instanceof Error ? e.message : String(e)}`);
-      return { shipped, failed: true, auth: isAuthFailure(e) };
+      return { shipped, failed: true, auth: mustStandDown(e) };
     }
     removeFile(file);
     shipped += actions.length;
+    sent++;
   }
   return { shipped, failed: false, auth: false };
 }
@@ -233,6 +240,9 @@ export function discardSpool(reason: string, env: NodeJS.ProcessEnv = process.en
 }
 
 function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     const timer = setTimeout(done, ms);
     function done(): void {
@@ -271,11 +281,11 @@ export async function runShipper({
   let retryAt = 0;
   let lastBusy = now();
 
-  // Set by a refused credential: while it holds, a backlog is not a reason to stay alive.
+  // Set by a refused credential or a hub with no route: while it holds, a backlog is not a reason to stay alive.
   let authBlocked = false;
 
-  const attempt = async (): Promise<void> => {
-    const result = await upload(api);
+  const attempt = async (options?: { signal?: AbortSignal; max?: number }): Promise<void> => {
+    const result = await upload(api, options);
     if (result.failed) {
       authBlocked = result.auth;
       backoff = backoff === 0 ? BACKOFF_START_MS : Math.min(backoff * 2, authBlocked ? AUTH_BACKOFF_MAX_MS : BACKOFF_MAX_MS);
@@ -319,7 +329,7 @@ export async function runShipper({
           }
           if (at >= retryAt && uploadDue(at)) {
             const wasBlocked = authBlocked;
-            await attempt();
+            await attempt({ signal });
             if (authBlocked && !wasBlocked) {
               lastBusy = at;
             }
@@ -336,7 +346,8 @@ export async function runShipper({
     // Told to stop: what is waiting goes now rather than at the next start, if the hub is likely to take it.
     if (!authBlocked && now() >= retryAt && batchFiles().length > 0) {
       try {
-        await attempt();
+        // Not the aborted signal, which would end it before it began; one batch, so stopping stays quick.
+        await attempt({ max: 1 });
       } catch (e) {
         say(`final upload failed: ${e instanceof Error ? e.message : String(e)}`);
       }

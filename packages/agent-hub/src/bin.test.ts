@@ -654,14 +654,16 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ignored");
   });
 
-  it("should spool and start nothing when node is not installed", async () => {
+  it("should spool and start nothing, and read all of stdin, when node is not installed", async () => {
     const tools = path.join(dir, "no-node");
     fs.mkdirSync(tools, { recursive: true });
     fs.mkdirSync(spoolDir(), { recursive: true });
-    fs.symlinkSync(spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim(), path.join(tools, "bash"));
+    for (const tool of ["bash", "cat"]) {
+      fs.symlinkSync(spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(tools, tool));
+    }
 
     const result = spawnSync(path.join(tools, "bash"), [BIN, "hook", "PostToolUse"], {
-      input: payload,
+      input: "x".repeat(1_000_000),
       encoding: "utf8",
       timeout: 20000,
       env: { PATH: tools, ...home.env, AGENT_HUB_CLI_JS: cli }
@@ -669,7 +671,8 @@ describe("bin/agent-hub for the action log", () => {
     await wait(200);
 
     expect(result.status).toBe(0);
-    expect(spooled()).toHaveLength(1);
+    expect(result.error).toBeUndefined();
+    expect(spooled()).toEqual([]);
     expect(fs.existsSync(ranFile)).toBe(false);
   });
 
@@ -687,7 +690,7 @@ describe("bin/agent-hub for the action log", () => {
     expect(spooled()).toHaveLength(1);
   });
 
-  it("should exit 0 when the spool cannot be written", () => {
+  it("should exit 0 and read all of stdin when the spool cannot be written", () => {
     fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
     fs.writeFileSync(path.join(home.hub, "actions", "spool"), "a file where the directory belongs");
 
@@ -746,16 +749,18 @@ describe("bin/agent-hub for the action log", () => {
     expect(await started()).toBe("ship-actions");
   });
 
-  it("should keep writing past the limit when a shipper is alive to empty it", () => {
+  it("should write no more spool files and read all of stdin when the limit is reached even though a shipper is alive", () => {
     fs.mkdirSync(spoolDir(), { recursive: true });
     for (let i = 0; i < SPOOL_MAX_FILES; i++) {
       fs.writeFileSync(path.join(spoolDir(), `${String(i).padStart(16, "0")}-1.PostToolUse.json`), "{}");
     }
     fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${liveShipper()}\n`);
 
-    run("PostToolUse", payload);
+    const result = run("PostToolUse", "x".repeat(1_000_000));
 
-    expect(spooled()).toHaveLength(SPOOL_MAX_FILES + 1);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(spooled()).toHaveLength(SPOOL_MAX_FILES);
   });
 
   it("should start a shipper at most once a minute when none is alive", async () => {

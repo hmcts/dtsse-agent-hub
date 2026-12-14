@@ -116,6 +116,19 @@ describe("toAction", () => {
   });
 });
 
+describe("occurred_at", () => {
+  it("should use the current time instead when the spool file's time is in 1970", () => {
+    const name = spoolName(86_400_000_000, 1, "PostToolUse");
+    const action = toAction(name, { session_id: SID, tool_name: "Bash" }, { now: () => Date.UTC(2026, 11, 14) });
+
+    expect(action?.occurred_at).toBe("2026-12-14T00:00:00.000Z");
+  });
+
+  it("should keep the spool file's time when it is in 2000 or later", () => {
+    expect(toAction(spoolName(Date.UTC(2000, 0, 1) * 1000, 1, "PostToolUse"), { session_id: SID })?.occurred_at).toBe("2000-01-01T00:00:00.000Z");
+  });
+});
+
 describe("text the hub would refuse", () => {
   it("should strip NUL and lone surrogates and keep paired ones when text holds both", () => {
     expect(sendable("a\0b\uD800c\uDC00d\u{1F600}e")).toBe("abcd\u{1F600}e");

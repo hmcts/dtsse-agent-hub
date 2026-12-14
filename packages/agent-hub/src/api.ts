@@ -158,6 +158,8 @@ export function trimTrailingSlashes(url: string): string {
 
 export type RequestOptions = {
   timeoutMs?: number;
+  /** Abandons the request when it aborts, as well as when the timeout passes. */
+  signal?: AbortSignal;
   headers?: Record<string, string>;
 };
 
@@ -361,12 +363,12 @@ export function createApi({
     method: string,
     path: string,
     body?: unknown,
-    { timeoutMs = REQUEST_TIMEOUT_MS, headers: extra = {} }: RequestOptions = {}
+    { timeoutMs = REQUEST_TIMEOUT_MS, headers: extra = {}, signal }: RequestOptions = {}
   ): Promise<T> {
     const init: RequestInit = {
       method,
       headers: await headers({ ...extra, ...(body === undefined ? {} : { "Content-Type": "application/json" }) }),
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs)
     };
     if (body !== undefined) {
       init.body = JSON.stringify(body);

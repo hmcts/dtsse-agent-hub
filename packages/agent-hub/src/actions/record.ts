@@ -130,10 +130,15 @@ function failed(event: string, payload: Record<string, unknown>): boolean {
 export type ToActionOptions = {
   patterns?: RegExp[];
   host?: string;
+  now?: () => number;
 };
 
+// The hub refuses a time before 2000. A machine whose clock was never set stamps 1970, and one such action would have
+// it refuse its whole batch. The other end, year 3000, is out of reach of a sixteen-digit microsecond count.
+const YEAR_MIN_MS = Date.UTC(2000, 0, 1);
+
 /** Null for a payload with no usable session id, which the hub would refuse whole. */
-export function toAction(name: string, payload: unknown, { patterns, host = os.hostname() }: ToActionOptions = {}): ActionRecord | null {
+export function toAction(name: string, payload: unknown, { patterns, host = os.hostname(), now = Date.now }: ToActionOptions = {}): ActionRecord | null {
   const body = asRecord(payload);
   const parsed = parseSpoolName(name);
   const sessionId = str(body?.session_id);
@@ -145,6 +150,8 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
   const rawInput = body.tool_input;
   const summary = sendable(summarise(tool, asRecord(rawInput) ?? {}));
   const cwd = clip(str(body.cwd), CWD_MAX);
+  const spooledAt = Math.floor(parsed.micros / 1000);
+  const occurredAt = spooledAt >= YEAR_MIN_MS ? spooledAt : now();
   return {
     session_id: sessionId,
     tool_use_id: toolUseId(body, name),
@@ -155,6 +162,6 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
     cwd: cwd || null,
     repo: cut(repoOf(cwd) ?? "", REPO_MAX) || null,
     host: clip(host, HOST_MAX) || null,
-    occurred_at: new Date(Math.floor(parsed.micros / 1000)).toISOString()
+    occurred_at: new Date(occurredAt).toISOString()
   };
 }

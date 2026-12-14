@@ -79,16 +79,10 @@ export function readJson(file: string): unknown {
   }
 }
 
-export function writeJson(file: string, value: unknown): void {
+/** `compact` is for files only machines read, where the indentation is just size. */
+export function writeJson(file: string, value: unknown, { compact = false }: { compact?: boolean } = {}): void {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
-
-/** For files read back by machines only, where `writeJson`'s indentation is just size. */
-export function writeJsonCompact(file: string, value: unknown): void {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+  fs.writeFileSync(tmp, compact ? JSON.stringify(value) : `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
 

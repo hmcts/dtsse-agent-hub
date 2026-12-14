@@ -65,7 +65,7 @@ function spool(toolUseId: string, extra: Record<string, unknown> = {}, event = "
 }
 
 const batch = (seq: number, pid: number = process.pid): string => `${String(seq).padStart(10, "0")}-${pid}.json`;
-const outbox = () => fs.readdirSync(outboxDir()).sort();
+const outbox = () => fs.readdirSync(outboxDir()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 const readBatch = (name: string) => (JSON.parse(fs.readFileSync(path.join(outboxDir(), name), "utf8")) as ActionsBody).actions;
 const logText = () => fs.readFileSync(actionsLogFile(), "utf8");
 
@@ -577,7 +577,8 @@ describe("runShipper", () => {
   it.each([
     ["a missing credential", () => new CredentialError("no agent-hub credential")],
     ["a 401", () => new ApiError(401, null, "POST", "/api/agent/actions")],
-    ["a 403", () => new ApiError(403, null, "POST", "/api/agent/actions")]
+    ["a 403", () => new ApiError(403, null, "POST", "/api/agent/actions")],
+    ["a 404", () => new ApiError(404, null, "POST", "/api/agent/actions")]
   ])("should keep the batch and exit as idle despite it when the hub refuses the credential with %s", async (_label, failure) => {
     spool("a");
     const api = fakeApi(() => {
@@ -680,6 +681,39 @@ describe("runShipper", () => {
     });
 
     expect(readBatch(batch(1)).map((a) => a.tool_use_id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("stopping", () => {
+  it("should hand the abort signal to the request and send no more batches when it has aborted", async () => {
+    for (const n of [1, 2, 3]) {
+      fs.writeFileSync(path.join(outboxDir(), batch(n)), JSON.stringify({ actions: [{ tool_use_id: `b${n}` }] }));
+    }
+    const seen: (AbortSignal | undefined)[] = [];
+    const api = {
+      calls: [] as ActionsBody[],
+      postActions: async (body: ActionsBody, opts?: { signal?: AbortSignal }) => {
+        seen.push(opts?.signal);
+        api.calls.push(body);
+        stop.abort();
+        return { accepted: 1 };
+      }
+    };
+
+    await runShipper({ api, now: () => clock, sleep: async () => {}, signal: stop.signal });
+
+    expect(seen[0]).toBe(stop.signal);
+    expect(api.calls.map((c) => c.actions[0]?.tool_use_id)).toEqual(["b1", "b2"]);
+    expect(outbox()).toEqual([batch(3)]);
+  });
+
+  it("should return at once from a sleep when the signal has already aborted", async () => {
+    stop.abort();
+    const started = Date.now();
+
+    await runShipper({ api: fakeApi(), signal: stop.signal, pollMs: 60_000 });
+
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });
 

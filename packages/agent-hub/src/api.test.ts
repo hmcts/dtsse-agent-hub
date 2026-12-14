@@ -1246,3 +1246,26 @@ describe("a request that cannot be signed", () => {
     await expect(client.postActions({ actions: [] })).rejects.toBeInstanceOf(CredentialError);
   });
 });
+
+describe("a request given an abort signal", () => {
+  it("should reject when the signal aborts before the hub answers", async () => {
+    const stop = new AbortController();
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example",
+      devUser: DEV_USER,
+      fetchImpl: ((_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          if (init.signal?.aborted) {
+            reject(init.signal.reason);
+          }
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        })) as typeof fetch
+    });
+
+    const pending = client.postActions({ actions: [] }, { signal: stop.signal, timeoutMs: 60_000 });
+    stop.abort(new Error("stopped"));
+
+    await expect(pending).rejects.toThrow("stopped");
+  });
+});
