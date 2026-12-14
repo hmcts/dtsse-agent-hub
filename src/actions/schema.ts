@@ -34,7 +34,9 @@ function holdsUnstorable(value: unknown): boolean {
       return true;
     }
     if (Array.isArray(next)) {
-      pending.push(...next);
+      for (const item of next) {
+        pending.push(item);
+      }
     } else if (next !== null && typeof next === "object") {
       for (const [key, item] of Object.entries(next)) {
         if (unstorable(key)) {
@@ -47,15 +49,26 @@ function holdsUnstorable(value: unknown): boolean {
   return false;
 }
 
+/** Whether `value` is within `MAX_INPUT_BYTES` as JSON; a value too deep for `JSON.stringify` is too large. */
+function fitsInput(value: unknown): boolean {
+  try {
+    return contentBytes(value) <= MAX_INPUT_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 const action = z.object({
   session_id: z.string().regex(SESSION_ID_PATTERN, "must be 1-128 letters, digits, '_' and '-'"),
   tool_use_id: z.string().min(1).max(MAX_ENTRY_KEY).regex(ENTRY_KEY_PATTERN, "must be letters, digits, ':', '_' and '-'"),
   tool_name: text(MAX_TOOL_NAME).min(1),
   summary: text(MAX_SUMMARY),
+  // Sized before it is validated as JSON: `z.json()` recurses, and a body is allowed to nest far deeper than 4 KiB of it can.
   input: z
-    .json()
-    .refine((value) => !holdsUnstorable(value), { message: "has text the hub cannot store: a NUL character, or half of a surrogate pair" })
-    .refine((value) => contentBytes(value) <= MAX_INPUT_BYTES, { message: `is larger than ${MAX_INPUT_BYTES} bytes as JSON; truncate it` }),
+    .unknown()
+    .refine(fitsInput, { message: `is larger than ${MAX_INPUT_BYTES} bytes as JSON; truncate it` })
+    .pipe(z.json())
+    .refine((value) => !holdsUnstorable(value), { message: "has text the hub cannot store: a NUL character, or half of a surrogate pair" }),
   is_error: z.boolean(),
   cwd: text(MAX_CWD).nullable(),
   repo: text(MAX_REPO).nullable(),

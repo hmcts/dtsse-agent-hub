@@ -107,6 +107,30 @@ describe("actionsBody", () => {
     ).toBe(true);
   });
 
+  it("should hold an input nested far deeper than the size limit allows as too large, not as an error", () => {
+    let input: unknown = "x";
+    for (let depth = 0; depth < 5000; depth += 1) {
+      input = [input];
+    }
+
+    expect(failure([action({ input })]).path).toBe("actions.0.input");
+  });
+
+  it("should hold an input too deep for JSON.stringify as too large", () => {
+    let input: unknown = "x";
+    for (let depth = 0; depth < 200_000; depth += 1) {
+      input = [input];
+    }
+
+    expect(failure([action({ input })]).path).toBe("actions.0.input");
+  });
+
+  it("should refuse an array of 150,000 elements as too large, not as an error", () => {
+    const input = Array.from({ length: 150_000 }, () => 0);
+
+    expect(failure([action({ input })]).path).toBe("actions.0.input");
+  });
+
   it("should accept an empty summary", () => {
     expect(actionsBody.safeParse({ actions: [action({ summary: "" })] }).success).toBe(true);
   });

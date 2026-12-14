@@ -47,7 +47,7 @@ async function startMonitoring(): Promise<void> {
 
 /**
  * Marks silent agents offline, and expires deliveries to long-offline ones, every 30 seconds; and trims transcripts
- * to their retention and per-agent cap, drops the bytes of Assistant uploads nothing fetched, and collects the local
+ * to their retention and per-agent cap, deletes logged actions past their 90 days, drops the bytes of Assistant uploads nothing fetched, and collects the local
  * chats nothing ever happened in, every 10 minutes; and deletes archived visual regression verifications once their
  * archive period is over; and, with virtual agents on, fails, expires and stops virtual agents and runs the scheduled
  * prompts that are due every minute, and times out and deletes deck builds every 10 minutes; and, with prototype
