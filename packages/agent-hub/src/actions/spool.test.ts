@@ -10,9 +10,8 @@ import {
   actionsDir,
   actionsLogFile,
   ensureShipper,
-  HOLD_OFF_SECONDS,
-  holdOffSpawn,
   isActionEvent,
+  nodeOnPath,
   parseSpoolName,
   SPAWN_GAP_SECONDS,
   SPOOL_MAX_FILES,
@@ -20,7 +19,8 @@ import {
   shipperPidFile,
   spoolDir,
   spoolName,
-  spoolPayload
+  spoolPayload,
+  unsupportedFile
 } from "./spool.ts";
 
 const home = useTempClaudeHome();
@@ -114,14 +114,36 @@ describe("shipperAlive", () => {
   });
 });
 
-describe("holdOffSpawn", () => {
-  it("should keep ensureShipper from starting anything when the hold has not yet passed", () => {
-    const env = { ...process.env, AGENT_HUB_CLI_JS: recorder("hold").cli };
+describe("nodeOnPath", () => {
+  it("should find the first executable file called node, skipping a directory, a plain file and an empty entry", () => {
+    const base = fs.mkdtempSync(path.join(home().root, "path-"));
+    const dirs = ["a", "b", "c", "d"].map((name) => path.join(base, name));
+    for (const d of dirs) {
+      fs.mkdirSync(d);
+    }
+    fs.mkdirSync(path.join(dirs[0] as string, "node"));
+    fs.writeFileSync(path.join(dirs[1] as string, "node"), "", { mode: 0o644 });
+    fs.writeFileSync(path.join(dirs[2] as string, "node"), "", { mode: 0o755 });
+    fs.writeFileSync(path.join(dirs[3] as string, "node"), "", { mode: 0o755 });
 
-    holdOffSpawn(HOLD_OFF_SECONDS, env, 5000);
+    expect(nodeOnPath({ PATH: `:${dirs.join(":")}` })).toBe(path.join(dirs[2] as string, "node"));
+  });
 
-    expect(ensureShipper(env, 5000 + HOLD_OFF_SECONDS - 1)).toBe(false);
-    expect(ensureShipper(env, 5000 + HOLD_OFF_SECONDS)).toBe(true);
+  it("should be null when the PATH is unset or holds no node", () => {
+    expect(nodeOnPath({})).toBeNull();
+    expect(nodeOnPath({ PATH: home().root })).toBeNull();
+  });
+});
+
+describe("unsupportedFile", () => {
+  it("should differ between two nodes, so a marker for one is not read for the other", () => {
+    const base = fs.mkdtempSync(path.join(home().root, "nodes-"));
+    for (const name of ["x", "y"]) {
+      fs.mkdirSync(path.join(base, name));
+      fs.writeFileSync(path.join(base, name, "node"), "", { mode: 0o755 });
+    }
+
+    expect(unsupportedFile({ PATH: path.join(base, "x") })).not.toBe(unsupportedFile({ PATH: path.join(base, "y") }));
   });
 });
 
@@ -261,7 +283,7 @@ describe("agent-hub ship-actions", () => {
     expect(process.listenerCount("SIGHUP")).toBe(hangups);
   });
 
-  it("should delete the spool, log once and exit 1 when Node is older than 22", async () => {
+  it("should leave the spool, write the marker for this node, log once and exit 1 when Node is older than 22", async () => {
     fs.mkdirSync(spoolDir(), { recursive: true });
     fs.writeFileSync(path.join(spoolDir(), spoolName(1_765_000_000_000_000, 1, "PostToolUse")), "{}");
     const errors: string[] = [];
@@ -269,9 +291,9 @@ describe("agent-hub ship-actions", () => {
     const code = await runCli(["ship-actions"], { nodeVersion: "20.11.0", printError: (m) => errors.push(m) });
 
     expect(code).toBe(1);
-    expect(fs.readdirSync(spoolDir())).toEqual([]);
+    expect(fs.readdirSync(spoolDir())).toHaveLength(1);
     expect(fs.readFileSync(actionsLogFile(), "utf8").trim().split("\n")).toHaveLength(1);
     expect(errors).toEqual(["agent-hub needs Node 22 or later (found v20.11.0)."]);
-    expect(ensureShipper({ ...process.env, AGENT_HUB_CLI_JS: recorder("old-node").cli })).toBe(false);
+    expect(Number(fs.readFileSync(unsupportedFile(), "utf8"))).toBeGreaterThan(Date.now() / 1000 + 23 * 3600);
   });
 });

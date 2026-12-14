@@ -66,7 +66,7 @@ line, so one batch cannot block the queue.
 
 The shipper exits after 10 minutes with nothing new in the spool, whatever waits in the outbox; the next tool call starts one,
 which compacts and uploads if `retry-at` allows. It logs to `actions/log`, ignores SIGHUP so that closing the terminal does not
-stop it, and on SIGTERM sends one waiting batch before it exits. On a Node older than 22 it deletes the spool and writes `actions/unsupported`, and for 24 hours the gate spools nothing.
+stop it, and on SIGTERM sends one waiting batch before it exits. A shipper refused for running on a Node older than 22 writes `actions/unsupported-<that node's path>` and exits; for 24 hours the gate spools nothing for sessions whose `node` is that one, and leaves the spool and other nodes alone.
 
 ## Delivering messages
 

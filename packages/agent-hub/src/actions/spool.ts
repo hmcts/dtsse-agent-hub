@@ -25,7 +25,25 @@ export const spoolDir = (env: Env = process.env): string => path.join(actionsDir
 export const outboxDir = (env: Env = process.env): string => path.join(actionsDir(env), "outbox");
 export const shipperPidFile = (env: Env = process.env): string => path.join(actionsDir(env), "shipper.pid");
 export const actionsLogFile = (env: Env = process.env): string => path.join(actionsDir(env), "log");
-export const unsupportedFile = (env: Env = process.env): string => path.join(actionsDir(env), "unsupported");
+/**
+ * The first executable file called node on the PATH, which is the one the hook gate's `node` runs and so the one a shipper
+ * it starts runs on: the gate walks the PATH with the same tests, in bash. Null when there is none.
+ */
+export function nodeOnPath(env: Env = process.env): string | null {
+  for (const dir of (env.PATH ?? "").split(":")) {
+    const candidate = path.join(dir, "node");
+    try {
+      if (dir && fs.statSync(candidate).isFile()) {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+/** One marker per node, so a session on a node that is too old does not silence one on a node that is not. */
+export const unsupportedFile = (env: Env = process.env): string => path.join(actionsDir(env), `unsupported-${bytewise(nodeOnPath(env) ?? "")}`);
 export const retryFile = (env: Env = process.env): string => path.join(actionsDir(env), "retry-at");
 const spawnedFile = (env: Env): string => path.join(actionsDir(env), "spawned");
 
@@ -86,24 +104,18 @@ export function spoolPayload(event: ActionEvent, payload: unknown, now: number =
   return true;
 }
 
-/** How long the gate leaves a shipper alone after it could not run here. */
-export const HOLD_OFF_SECONDS = 30 * 60;
 /** How long the gate spools nothing after the shipper was refused for its Node version. */
 export const UNSUPPORTED_SECONDS = 24 * 60 * 60;
 
-/** Moves the gate's next start out to `seconds` from now, by writing the marker it reads as the last start forward. */
-export function holdOffSpawn(seconds: number = HOLD_OFF_SECONDS, env: Env = process.env, nowSeconds: number = Math.floor(Date.now() / 1000)): void {
-  try {
-    ensureActionDirs(env);
-    fs.writeFileSync(spawnedFile(env), String(nowSeconds + seconds - SPAWN_GAP_SECONDS), { mode: 0o600 });
-  } catch {}
-}
-
-/** Tells the gate to spool nothing until `UNSUPPORTED_SECONDS` from now, with the time written as seconds since the epoch. */
-export function markUnsupported(env: Env = process.env, nowSeconds: number = Math.floor(Date.now() / 1000)): void {
+/**
+ * Tells the gate to spool nothing for the node this one was found as until `UNSUPPORTED_SECONDS` from now, with the time
+ * written as seconds since the epoch. What is already in the spool is left for a shipper that can run.
+ */
+export function markUnsupported(reason: string, env: Env = process.env, nowSeconds: number = Math.floor(Date.now() / 1000)): void {
   try {
     ensureActionDirs(env);
     fs.writeFileSync(unsupportedFile(env), String(nowSeconds + UNSUPPORTED_SECONDS), { mode: 0o600 });
+    appendLog(actionsLogFile(env), `shipper cannot run (${reason}): no calls are spooled for this node for ${UNSUPPORTED_SECONDS / 3600} hours`);
   } catch {}
 }
 

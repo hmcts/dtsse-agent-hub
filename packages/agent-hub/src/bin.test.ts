@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type TempClaudeHome, tempClaudeHome } from "./__fixtures__/claude-home.ts";
 import { fakeShipper } from "./__fixtures__/fake-shipper.ts";
-import { actionsDir, SPOOL_MAX_FILES } from "./actions/spool.ts";
+import { actionsDir, SPOOL_MAX_FILES, unsupportedFile } from "./actions/spool.ts";
 import { denyOutput, UNDELIVERED_REASON } from "./questions.ts";
 import { EXIT_NO_CREDENTIAL } from "./virtual/phases.ts";
 import { virtualAgent } from "./virtual-agent.ts";
@@ -814,11 +814,39 @@ describe("bin/agent-hub for the action log", () => {
     }
   });
 
-  it("should spool nothing and read all of stdin when the unsupported marker has not expired", async () => {
-    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
-    fs.writeFileSync(path.join(home.hub, "actions", "unsupported"), String(Math.floor(Date.now() / 1000) + 3600));
+  // The marker's name carries the node it is for, spelled here in bash and in unsupportedFile().
+  function withNodes<T>(fn: (a: string, b: string) => T): T {
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = home.claude;
+    try {
+      const [a, b] = ["node-a", "node-b"].map((name) => {
+        const bin = path.join(dir, name);
+        fs.mkdirSync(bin, { recursive: true });
+        if (!fs.existsSync(path.join(bin, "node"))) {
+          fs.symlinkSync(process.execPath, path.join(bin, "node"));
+        }
+        return `${bin}:${process.env.PATH}`;
+      }) as [string, string];
+      return fn(a, b);
+    } finally {
+      if (saved === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR;
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = saved;
+      }
+    }
+  }
 
-    const result = run("PostToolUse", "x".repeat(1_000_000));
+  function mark(pathEnv: string, content: string): void {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(unsupportedFile({ PATH: pathEnv }), content);
+  }
+
+  it("should spool nothing and read all of stdin when the marker for the node it resolves has not expired", async () => {
+    const result = withNodes((a) => {
+      mark(a, String(Math.floor(Date.now() / 1000) + 3600));
+      return run("PostToolUse", "x".repeat(1_000_000), { PATH: a });
+    });
     await wait(300);
 
     expect(result.error).toBeUndefined();
@@ -827,16 +855,46 @@ describe("bin/agent-hub for the action log", () => {
     expect(fs.existsSync(ranFile)).toBe(false);
   });
 
-  it.each([
-    ["has expired", String(Math.floor(Date.now() / 1000) - 5)],
-    ["is not a number", "soon"]
-  ])("should spool as usual when the unsupported marker %s", async (_label, content) => {
-    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
-    fs.writeFileSync(path.join(home.hub, "actions", "unsupported"), content);
-
-    run("PostToolUse", payload);
+  it("should spool as usual when the unexpired marker is for a different node than the one it resolves", async () => {
+    withNodes((a, b) => {
+      mark(a, String(Math.floor(Date.now() / 1000) + 3600));
+      run("PostToolUse", payload, { PATH: b });
+    });
 
     expect(spooled()).toHaveLength(1);
     expect(await started()).toBe("ship-actions");
+  });
+
+  it.each([
+    ["has expired", String(Math.floor(Date.now() / 1000) - 5)],
+    ["is not a number", "soon"]
+  ])("should spool as usual when the marker for its node %s", async (_label, content) => {
+    withNodes((a) => {
+      mark(a, content);
+      run("PostToolUse", payload, { PATH: a });
+    });
+
+    expect(spooled()).toHaveLength(1);
+    expect(await started()).toBe("ship-actions");
+  });
+
+  it("should spool nothing and read all of stdin when the PATH has no node in it, whatever else is installed", () => {
+    const empty = path.join(dir, "no-node-dir");
+    fs.mkdirSync(empty, { recursive: true });
+    const bash = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
+    const cat = spawnSync("sh", ["-c", "command -v cat"], { encoding: "utf8" }).stdout.trim();
+    for (const [name, target] of [
+      ["bash", bash],
+      ["cat", cat]
+    ] as const) {
+      if (!fs.existsSync(path.join(empty, name))) {
+        fs.symlinkSync(target, path.join(empty, name));
+      }
+    }
+
+    const result = run("PostToolUse", "x".repeat(1_000_000), { PATH: empty });
+
+    expect(result.error).toBeUndefined();
+    expect(spooled()).toEqual([]);
   });
 });

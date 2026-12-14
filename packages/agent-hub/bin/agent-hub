@@ -65,27 +65,38 @@ if [ "${1:-}" = "hook" ]; then
     case "${2:-}" in
         PostToolUse | PostToolUseFailure)
             umask 077
+            # The C locale makes the substitutions below replace each byte, as actionsDir() and unsupportedFile() do with the
+            # UTF-8 bytes of the value.
+            LC_ALL=C
             actions="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/agent-hub/actions"
-            # One directory per hub target, so a shipper is never fed another hub's calls. The C locale makes the
-            # substitution below replace each byte, which is what actionsDir() does with the UTF-8 bytes of the value.
+            # One directory per hub target, so a shipper is never fed another hub's calls.
             if [ -n "${AGENT_HUB_URL:-}${AGENT_HUB_DEV_USER:-}" ]; then
-                LC_ALL=C
                 hub_url="${AGENT_HUB_URL:-}"
                 dev_user="${AGENT_HUB_DEV_USER:-}"
                 actions="$actions/${hub_url//[^A-Za-z0-9]/_}-${dev_user//[^A-Za-z0-9]/_}"
             fi
             # Nothing here can be shipped without node, and a spool nobody reads only fills the disk. Every path out of
             # this branch reads stdin to the end first, so Claude Code is never left writing to a closed pipe.
-            command -v node >/dev/null 2>&1 || { cat >/dev/null 2>&1; exit 0; }
+            # The first executable file called node on the PATH is the node the shipper will run on, found as nodeOnPath()
+            # in src/actions/spool.ts finds it.
+            node_path=""
+            IFS=: read -r -a path_dirs <<<"${PATH:-}"
+            for dir in ${path_dirs[@]+"${path_dirs[@]}"}; do
+                if [ -n "$dir" ] && [ -f "$dir/node" ] && [ -x "$dir/node" ]; then
+                    node_path="$dir/node"
+                    break
+                fi
+            done
+            [ -n "$node_path" ] || { cat >/dev/null 2>&1; exit 0; }
             # Microseconds without the separator, which a locale may spell as a comma. Bash before 5 has no
             # EPOCHREALTIME and pays one fork for date.
             now="${EPOCHREALTIME:-}"
             now="${now//[.,]/}"
             [ -n "$now" ] || now="$(date +%s)000000"
-            # A node that cannot run the shipper (older than 22) leaves a marker with a time to stay quiet until; the
-            # spool would otherwise fill again as fast as it was emptied.
+            # A node that cannot run the shipper (older than 22) leaves a marker, for that node alone, with a time to stay
+            # quiet until; the spool would otherwise fill with payloads nothing will ever ship.
             unsupported=""
-            { read -r unsupported <"$actions/unsupported"; } 2>/dev/null
+            { read -r unsupported <"$actions/unsupported-${node_path//[^A-Za-z0-9]/_}"; } 2>/dev/null
             case "$unsupported" in
                 '' | *[!0-9]*) ;;
                 *)

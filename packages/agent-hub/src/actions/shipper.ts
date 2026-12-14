@@ -7,7 +7,7 @@ import { type Api, ApiError, CredentialError, isMissingRoute } from "../api.ts";
 import { acquirePidFile, appendLog, readJson, readPidFile, releasePidFile, removeFile, rotateLogFile, writeJson } from "../session.ts";
 import type { ActionRecord } from "../wire.ts";
 import { toAction } from "./record.ts";
-import { actionsLogFile, ensureActionDirs, holdOffSpawn, markUnsupported, outboxDir, retryFile, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
+import { actionsLogFile, ensureActionDirs, outboxDir, retryFile, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
 
 export const MAX_BATCH_ACTIONS = 200;
 export const MAX_BATCH_BYTES = 200 * 1000;
@@ -260,17 +260,6 @@ async function upload(
   return { shipped, failed: null };
 }
 
-/** For a process that can never ship: the raw payloads in the spool, tool responses and all, would otherwise stay for ever. */
-export function discardSpool(reason: string, env: NodeJS.ProcessEnv = process.env): void {
-  const names = spoolNames();
-  for (const name of names) {
-    removeFile(path.join(spoolDir(), name));
-  }
-  say(`shipper cannot run (${reason}): discarded ${names.length} spooled calls`);
-  holdOffSpawn(undefined, env);
-  markUnsupported(env);
-}
-
 function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     return Promise.resolve();
@@ -347,27 +336,43 @@ export async function runShipper({
     return open.actions.length >= MAX_BATCH_ACTIONS || at - open.since >= UPLOAD_AFTER_MS;
   };
 
+  // The last failure each step logged, so a step that fails the same way every pass says so once.
+  const lastFailure = new Map<string, string>();
+  const guarded = async (step: string, run: () => void | Promise<void>): Promise<void> => {
+    try {
+      await run();
+      lastFailure.delete(step);
+    } catch (e) {
+      // Compared by message: the stack of an async failure differs from one pass to the next.
+      const message = e instanceof Error ? e.message : String(e);
+      if (lastFailure.get(step) !== message) {
+        lastFailure.set(step, message);
+        say(`pass failed (${step}): ${e instanceof Error ? e.stack || message : message}`);
+      }
+    }
+  };
+
   const serve = async (): Promise<Ended> => {
     while (!signal?.aborted) {
       // Two shippers can each reclaim a pid file the other thought stale; the one it no longer names stops.
       if (readPidFile(pidFile) !== process.pid) {
         return "lost";
       }
-      try {
-        const at = now();
-        if (spoolNames().length > 0) {
-          lastBusy = at;
-        }
-        compact(state, { now: at, host, patterns });
-        capOutbox(maxBatches);
+      const at = now();
+      if (spoolNames().length > 0) {
+        lastBusy = at;
+      }
+      // Each step stands alone: a compact that cannot run (no space, no secret patterns) must not stop the outbox
+      // being capped or what is already in it being sent.
+      await guarded("compact", () => compact(state, { now: at, host, patterns }));
+      await guarded("cap", () => capOutbox(maxBatches));
+      await guarded("upload", async () => {
         if (uploadDue(at) && at >= (readSchedule()?.at ?? 0)) {
           await attempt({ signal });
         }
-        if (at - lastBusy >= idleMs) {
-          return "idle";
-        }
-      } catch (e) {
-        say(`pass failed: ${e instanceof Error ? e.stack || e.message : String(e)}`);
+      });
+      if (at - lastBusy >= idleMs) {
+        return "idle";
       }
       await sleep(pollMs, signal);
     }

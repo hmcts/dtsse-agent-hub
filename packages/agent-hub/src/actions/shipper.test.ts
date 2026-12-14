@@ -9,7 +9,6 @@ import {
   AUTH_BACKOFF_MAX_MS,
   BACKOFF_MAX_MS,
   BACKOFF_START_MS,
-  discardSpool,
   FINAL_UPLOAD_TIMEOUT_MS,
   IDLE_EXIT_MS,
   MAX_BATCH_ACTIONS,
@@ -20,18 +19,7 @@ import {
   UPLOAD_AFTER_MS,
   UPLOAD_TIMEOUT_MS
 } from "./shipper.ts";
-import {
-  actionsDir,
-  actionsLogFile,
-  ensureActionDirs,
-  HOLD_OFF_SECONDS,
-  outboxDir,
-  retryFile,
-  shipperPidFile,
-  spoolDir,
-  spoolName,
-  UNSUPPORTED_SECONDS
-} from "./spool.ts";
+import { actionsLogFile, ensureActionDirs, outboxDir, retryFile, shipperPidFile, spoolDir, spoolName } from "./spool.ts";
 
 const home = useTempClaudeHome();
 let start = 0;
@@ -518,6 +506,21 @@ describe("runShipper", () => {
     expect(passes).toBeGreaterThan(IDLE_EXIT_MS / POLL_MS);
   });
 
+  it("should still cap the outbox and send what is in it when compacting fails every pass", async () => {
+    for (let i = 1; i <= 4; i++) {
+      fs.writeFileSync(path.join(outboxDir(), batch(i)), JSON.stringify({ actions: [{ tool_use_id: `b${i}` }] }));
+    }
+    spool("stuck");
+    const api = fakeApi();
+
+    await runShipper({ api, maxBatches: 2, ...harness(3), patterns: {} as RegExp[] });
+
+    expect(api.calls.map((c) => c.body.actions[0]?.tool_use_id)).toEqual(["b3", "b4"]);
+    expect(outbox()).toEqual([]);
+    expect(fs.readdirSync(spoolDir())).toHaveLength(1);
+    expect(logText().match(/pass failed \(compact\)/g)).toHaveLength(1);
+  });
+
   it("should log the failure and carry on when a pass fails", async () => {
     spool("a");
     const api = fakeApi();
@@ -838,20 +841,5 @@ describe("stopping", () => {
     await runShipper({ api: fakeApi(), signal: stop.signal, pollMs: 60_000 });
 
     expect(Date.now() - started).toBeLessThan(2000);
-  });
-});
-
-describe("discardSpool", () => {
-  it("should delete every spooled call, log one line and hold the gate off when the shipper cannot run", () => {
-    spool("a");
-    spool("b");
-
-    discardSpool("needs Node 22 or later (found v20.0.0)");
-
-    expect(fs.readdirSync(spoolDir())).toEqual([]);
-    expect(logText().trim().split("\n")).toHaveLength(1);
-    expect(logText()).toContain("discarded 2 spooled calls");
-    expect(Number(fs.readFileSync(path.join(actionsDir(), "spawned"), "utf8"))).toBeGreaterThan(Date.now() / 1000 + HOLD_OFF_SECONDS - 120);
-    expect(Number(fs.readFileSync(path.join(actionsDir(), "unsupported"), "utf8"))).toBeGreaterThan(Date.now() / 1000 + UNSUPPORTED_SECONDS - 120);
   });
 });

@@ -5,7 +5,7 @@
 // whole surface is testable in process.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { discardSpool } from "./actions/shipper.ts";
+import { markUnsupported } from "./actions/spool.ts";
 import type { Api } from "./api.ts";
 import { createApi } from "./api.ts";
 import { artefact, confluence, github, jira } from "./cli/assistant.ts";
@@ -261,9 +261,9 @@ export async function runCli(argv: string[], options: RunCliOptions = {}): Promi
     return 0;
   }
   if (Number(nodeVersion.split(".")[0]) < 22 && command !== "hook") {
-    // The raw payloads in the spool can never be shipped by this Node, and would sit there for ever.
+    // Keeps the hook gate from spooling for this node, which would only fill the disk with payloads it cannot ship.
     if (command === "ship-actions") {
-      discardSpool(`needs Node 22 or later (found v${nodeVersion})`);
+      markUnsupported(`needs Node 22 or later (found v${nodeVersion})`, env);
     }
     printError(`agent-hub needs Node 22 or later (found v${nodeVersion}).`);
     return 1;
