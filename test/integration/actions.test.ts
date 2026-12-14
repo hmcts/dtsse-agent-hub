@@ -120,6 +120,16 @@ describe("POST /api/agent/actions", () => {
     expect(await accepted(ALICE, [action("a", { input })])).toBe(1);
   });
 
+  it.each(["1999-12-31T23:59:59.000Z", "3000-01-01T00:00:00.000Z", "0000-01-01T00:00:00.000Z"])(
+    "should answer 400 when occurred_at is %s",
+    async (occurred_at) => {
+      const response = await send(ALICE, [action("a", { occurred_at })]);
+
+      expect(response.status).toBe(400);
+      expect((await jsonOf(response)).error).toContain("actions.0.occurred_at");
+    }
+  );
+
   it("should answer 400 when the batch is empty", async () => {
     expect((await send(ALICE, [])).status).toBe(400);
   });
@@ -192,7 +202,12 @@ describe("listActions", () => {
     it("should apply no text filter when q has no word of two letters or more, or is punctuation alone", async () => {
       expect(await found("&&")).toEqual(["c", "b", "a"]);
       expect(await found("a b")).toEqual(["c", "b", "a"]);
+      expect(await found("a. b.")).toEqual(["c", "b", "a"]);
       expect(await found("  ")).toEqual(["c", "b", "a"]);
+    });
+
+    it("should ignore a word the database strips to nothing when others are given", async () => {
+      expect(await found("edit \u00b2\u00b2")).toEqual(["b"]);
     });
 
     it("should ignore the punctuation-only words of q when it has others", async () => {

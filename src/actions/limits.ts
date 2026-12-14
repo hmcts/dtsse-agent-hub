@@ -10,6 +10,10 @@ export const MAX_SUMMARY = 500;
 /** An action's `input` as JSON, in UTF-8 bytes. The client scrubs and truncates anything longer. */
 export const MAX_INPUT_BYTES = 4096;
 
+/** The years an action may say it happened in, so a client's wild clock cannot make a timestamp Postgres or `toISOString` refuses. */
+export const MIN_YEAR = 2000;
+export const MAX_YEAR = 2999;
+
 export const MAX_CWD = 1024;
 export const MAX_REPO = 200;
 export const MAX_HOST = 255;

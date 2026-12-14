@@ -120,9 +120,9 @@ Fields outside the role's shape are dropped. `content` is at most 16,384 bytes a
   "input": { … },                     // any JSON value, at most 4,096 bytes as UTF-8 JSON; scrubbed and cut by the client
   "is_error": false,
   "cwd": "string | null",             // at most 1,024 characters
-  "repo": "string | null",            // at most 200 characters; the workspace-relative clone, such as apps/pcs/pcs-api
+  "repo": "string | null",            // at most 200 characters; the clone's directory name, such as pcs-api
   "host": "string | null",            // at most 255 characters
-  "occurred_at": "ISO-8601"           // with Z or an offset
+  "occurred_at": "ISO-8601"           // with Z or an offset; the UTC year is 2000 to 2999
 }
 ```
 

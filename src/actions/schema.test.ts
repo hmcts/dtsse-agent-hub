@@ -71,7 +71,10 @@ describe("actionsBody", () => {
     ["repo", "a".repeat(201)],
     ["host", "a".repeat(256)],
     ["occurred_at", "yesterday"],
-    ["occurred_at", "2026-12-14T09:00:00"]
+    ["occurred_at", "2026-12-14T09:00:00"],
+    ["occurred_at", "1999-12-31T23:59:59Z"],
+    ["occurred_at", "3000-01-01T00:00:00Z"],
+    ["occurred_at", "2999-12-31T23:59:59-05:00"]
   ])("should name %s when it is %j", (field, value) => {
     expect(failure([action({ [field]: value })]).path).toBe(`actions.0.${field}`);
   });
@@ -95,6 +98,13 @@ describe("actionsBody", () => {
 
   it("should accept a paired surrogate in text and input", () => {
     expect(actionsBody.safeParse({ actions: [action({ summary: "😀", input: { text: "😀" } })] }).success).toBe(true);
+  });
+
+  it("should accept the first and last moments of the years allowed", () => {
+    expect(
+      actionsBody.safeParse({ actions: [action({ occurred_at: "2000-01-01T00:00:00Z" }), action({ tool_use_id: "b", occurred_at: "2999-12-31T23:59:59Z" })] })
+        .success
+    ).toBe(true);
   });
 
   it("should accept an empty summary", () => {

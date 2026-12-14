@@ -1,8 +1,8 @@
-import { searchTerms } from "../assistant/search.ts";
 import { clientPrisma } from "../store/client-namespace.ts";
 import type { Prisma } from "../store/generated/client.js";
 import type { Database, PrismaClient } from "../store/prisma.ts";
 import type { NewAction } from "./schema.ts";
+import { searchWords } from "./search.ts";
 
 export interface ActionCaller {
   userOid: string;
@@ -76,17 +76,18 @@ export interface ActionPage {
   more: boolean;
 }
 
-/** A term with none of these is nothing but punctuation, which the column's replacement turns into nothing to match. */
-const HAS_WORD = /[\p{L}\p{N}]/u;
-
 /**
  * The prefix tsquery for one typed word, which is put through the replacement the `search` column is built with
  * (`20270109090000_agent_action`) so that `pcs-api` finds what `pcs-api` was stored as. Quoted, so nothing typed is
  * read as tsquery syntax: several tokens out of one quoted string become a phrase and never an operator.
+ *
+ * A word the database's own idea of a letter or digit strips to nothing is a NULL tsquery, which is replaced by one
+ * every row satisfies, so that such a word is ignored rather than filtering out every row. An index scan is still
+ * available for the others: only that word's own condition becomes trivially true.
  */
 function wordQuery(word: Prisma.Sql): Prisma.Sql {
   const { sql } = clientPrisma();
-  return sql`to_tsquery('simple', quote_literal(nullif(${plainWords(word)}, '')) || ':*')`;
+  return sql`coalesce(to_tsquery('simple', quote_literal(nullif(${plainWords(word)}, '')) || ':*'), to_tsquery('simple', 'x | !x'))`;
 }
 
 function plainWords(word: Prisma.Sql): Prisma.Sql {
@@ -99,9 +100,8 @@ function plainWords(word: Prisma.Sql): Prisma.Sql {
  * `(occurred_at, id)`, so a page costs the same however far back it is, and a row stored while somebody pages
  * neither repeats nor drops one.
  *
- * The words of `q` that are not punctuation alone must each be a prefix of a word of the action's tool name, summary
- * or repo, as the `search` column holds them. Each is quoted before it becomes a tsquery, so nothing typed is read
- * as query syntax. A `q` with no such word is no filter, as the Assistant's search treats it.
+ * The words of `q` (see `searchWords`) must each be a prefix of a word of the action's tool name, summary or repo, as
+ * the `search` column holds them. A `q` with no such word is no filter, as the Assistant's search treats it.
  */
 export async function listActions(db: Database, { userOid, from, to, q, before, limit }: ActionQuery): Promise<ActionPage> {
   const { sql, join } = clientPrisma();
@@ -112,7 +112,7 @@ export async function listActions(db: Database, { userOid, from, to, q, before, 
   if (before !== undefined) {
     conditions.push(sql`(a.occurred_at, a.id) < (${before.occurredAt}, ${before.id}::bigint)`);
   }
-  for (const term of q === undefined ? [] : searchTerms(q).filter((term) => HAS_WORD.test(term))) {
+  for (const term of q === undefined ? [] : searchWords(q)) {
     conditions.push(sql`a.search @@ ${wordQuery(sql`${term}::text`)}`);
   }
   const rows = await db.$queryRaw<(Omit<ActionRow, "id"> & { id: bigint })[]>`

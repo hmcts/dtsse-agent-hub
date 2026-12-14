@@ -37,6 +37,9 @@ CREATE INDEX "agent_action_occurred_at_id_idx" ON "agent_action" ("occurred_at" 
 -- The retention sweep.
 CREATE INDEX "agent_action_created_at_idx" ON "agent_action" ("created_at");
 
+-- Deleting a virtual agent sets its actions' `virtual_agent_id` to null, which without this reads the whole table.
+CREATE INDEX "agent_action_virtual_agent_id_idx" ON "agent_action" ("virtual_agent_id") WHERE "virtual_agent_id" IS NOT NULL;
+
 CREATE INDEX "agent_action_search_idx" ON "agent_action" USING GIN ("search");
 
 -- At the default target the planner estimates a prefix match on `search` at one row for a word in an eighth of the

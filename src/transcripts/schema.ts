@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
-import { contentBytes, ENTRY_KEY_PATTERN, MAX_ENTRY_KEY } from "../agent-api/limits.ts";
 import { messageIdOf } from "../messages/limits.ts";
-import { MAX_BATCH_ENTRIES, MAX_ENTRY_CONTENT_BYTES, MAX_REDACTED_PATTERN, MAX_SESSION_ID } from "./limits.ts";
+import { contentBytes, ENTRY_KEY_PATTERN, MAX_BATCH_ENTRIES, MAX_ENTRY_CONTENT_BYTES, MAX_ENTRY_KEY, MAX_REDACTED_PATTERN, MAX_SESSION_ID } from "./limits.ts";
 
 /** The body of `POST /api/agent/{agent_id}/transcript` and the `Transcript entry` type of `docs/agent-api.md`. */
 

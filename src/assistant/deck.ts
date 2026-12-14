@@ -149,7 +149,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 const LONE_SURROGATE_RE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
 /** Whether Postgres refuses this text as a jsonb is written: it holds a NUL, or half of a surrogate pair. */
-const unstorable = (text: string): boolean => text.includes(String.fromCharCode(0)) || LONE_SURROGATE_RE.test(text);
+export const unstorable = (text: string): boolean => text.includes(String.fromCharCode(0)) || LONE_SURROGATE_RE.test(text);
 
 /**
  * `value` as Postgres prints a jsonb, which is what the column's CHECK measures: `", "` between items, `": "` after a
