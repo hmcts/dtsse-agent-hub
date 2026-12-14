@@ -18,6 +18,7 @@ Published from `packages/agent-hub/` to the HMCTS Azure Artifacts `hmcts-lib` fe
 | `UserPromptSubmit` | marks the session busy and makes sure the bridge is up |
 | `UserPromptContext` | attaches any note the stop worker held for the next prompt (synchronous) |
 | `PreToolUse` | intercepts `AskUserQuestion` where nobody is at a keyboard; see below |
+| `PostToolUse`, `PostToolUseFailure` | logs the tool call to the hub's action log, for every session whether or not comms are enabled; see below |
 | `Stop` | marks the session idle and starts the stop worker |
 | `SessionEnd` | stops the bridge, writes a handoff for `/clear`, marks the agent offline |
 
@@ -40,6 +41,16 @@ says nothing as "no decision" and draws the prompt. So the deny has to survive t
 in `bin/agent-hub` carries its own copy of it in bash and prints that whenever the CLI is not installed, crashes, is
 killed, or prints nothing; the CLI prints it from the `catch` around its own `hook` command, which is where a stdin
 body that is not JSON lands. `src/bin.test.ts` holds the bash copy in step with `UNDELIVERED_REASON`.
+
+## The action log
+
+Register `PostToolUse` and `PostToolUseFailure` with no matcher as `"async": true` command hooks. The gate in `bin/agent-hub` files each
+payload under `<config dir>/agent-hub/actions/spool/` with shell builtins only, so a call costs a few milliseconds and never starts
+Node, and starts `agent-hub ship-actions` only when the shipper named in `actions/shipper.pid` is not alive. The shipper, one per
+config directory, turns spool files into batches in `actions/outbox/` (at most 200 actions and 200 KB each) and posts the oldest to
+`POST /api/agent/actions`. Inputs are scrubbed with the transcript upload's secret patterns and cut to 4096 bytes first. A hub that
+is down is silent: batches wait, retries back off from 5 seconds to 5 minutes, the outbox keeps the newest 500 batches, and the hub
+dedupes a resend on (user, session, tool call). The shipper exits after 10 idle minutes, and logs to `actions/log`.
 
 ## Delivering messages
 

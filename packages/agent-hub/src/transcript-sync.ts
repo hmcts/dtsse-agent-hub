@@ -177,7 +177,7 @@ function stringLeaves(value: unknown, out: string[] = []): string[] {
 }
 
 // JSON escaping hides some secret shapes (a quote becomes \"), so the raw strings are scanned too.
-function secretIn(content: unknown, patterns?: RegExp[]): string | null {
+export function secretIn(content: unknown, patterns?: RegExp[]): string | null {
   return findSecret(stringLeaves(content).join("\n"), patterns) || findSecret(JSON.stringify(content), patterns);
 }
 
@@ -187,7 +187,7 @@ function cut(text: string, length: number): string {
 }
 
 // The longest prefix of `text` whose content, as built by `build`, fits the byte limit.
-function fit(text: string, build: (s: string) => Record<string, unknown>, limit: number): Record<string, unknown> {
+export function fit(text: string, build: (s: string) => Record<string, unknown>, limit: number): Record<string, unknown> {
   let lo = 0;
   let hi = Math.min(text.length, limit);
   while (lo < hi) {

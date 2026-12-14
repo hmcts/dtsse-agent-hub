@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type TempClaudeHome, tempClaudeHome } from "./__fixtures__/claude-home.ts";
 import { denyOutput, UNDELIVERED_REASON } from "./questions.ts";
 import { EXIT_NO_CREDENTIAL } from "./virtual/phases.ts";
@@ -504,5 +504,177 @@ describe("the published tarball", () => {
     for (const name of ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepack"]) {
       expect(Object.keys((MANIFEST.scripts ?? {}) as Record<string, string>)).not.toContain(name);
     }
+  });
+});
+
+// Every session's tool calls are logged, so this branch runs before the per-session gate and has to cost no fork a
+// builtin can avoid; what it cannot do is start node, except to start the shipper when none is alive.
+describe("bin/agent-hub for the action log", () => {
+  let dir: string;
+  let ranFile: string;
+  let cli: string;
+
+  const spoolDir = () => path.join(home.hub, "actions", "spool");
+  const spooled = () => (fs.existsSync(spoolDir()) ? fs.readdirSync(spoolDir()) : []);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-actions-bin-"));
+    ranFile = path.join(dir, "ran");
+    cli = path.join(dir, "cli.mjs");
+    fs.writeFileSync(cli, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(ranFile)}, process.argv.slice(2).join(" "));\n`);
+  });
+
+  beforeEach(() => {
+    fs.rmSync(path.join(home.hub, "actions"), { recursive: true, force: true });
+    fs.rmSync(ranFile, { force: true });
+  });
+
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function run(event: string, payload: string, env: Record<string, string> = {}) {
+    return spawnSync("bash", [BIN, "hook", event], {
+      input: payload,
+      encoding: "utf8",
+      timeout: 20000,
+      env: { PATH: process.env.PATH ?? "", ...home.env, AGENT_HUB_CLI_JS: cli, ...env }
+    });
+  }
+
+  const payload = JSON.stringify({ session_id: "no-comms", hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
+
+  async function started(): Promise<string | null> {
+    for (let i = 0; i < 100; i++) {
+      if (fs.existsSync(ranFile)) {
+        return fs.readFileSync(ranFile, "utf8");
+      }
+      await wait(50);
+    }
+    return null;
+  }
+
+  it("should spool the payload for a session that never enabled comms, without starting node while a shipper is alive", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+
+    const result = run("PostToolUse", payload);
+    await wait(400);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe("");
+    const files = spooled();
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^\d{16}-\d+\.PostToolUse\.json$/);
+    expect(fs.readFileSync(path.join(spoolDir(), files[0] as string), "utf8")).toBe(payload);
+    expect(fs.existsSync(ranFile)).toBe(false);
+    expect(fs.statSync(spoolDir()).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(path.join(spoolDir(), files[0] as string)).mode & 0o777).toBe(0o600);
+  });
+
+  it("should name a PostToolUseFailure in its spool file", () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+
+    run("PostToolUseFailure", payload);
+
+    expect(spooled()[0]).toMatch(/\.PostToolUseFailure\.json$/);
+  });
+
+  it("should start the shipper when no pid file exists", async () => {
+    const result = run("PostToolUse", payload);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(await started()).toBe("ship-actions");
+    expect(spooled()).toHaveLength(1);
+  });
+
+  it("should start the shipper when the pid file names a dead process", async () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), "2147483646\n");
+
+    run("PostToolUse", payload);
+
+    expect(await started()).toBe("ship-actions");
+  });
+
+  it("should start the shipper without setsid on a machine that has none", async () => {
+    const tools = path.join(dir, "no-setsid");
+    fs.mkdirSync(tools, { recursive: true });
+    for (const tool of ["bash", "dirname", "readlink", "cat", "mkdir", "kill"]) {
+      const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+      if (found && !fs.existsSync(path.join(tools, tool))) {
+        fs.symlinkSync(found, path.join(tools, tool));
+      }
+    }
+    fs.symlinkSync(process.execPath, path.join(tools, "node"));
+
+    run("PostToolUse", payload, { PATH: tools });
+
+    expect(await started()).toBe("ship-actions");
+  });
+
+  it("should spool and not start anything when node is not installed", async () => {
+    const tools = path.join(dir, "no-node");
+    fs.mkdirSync(tools, { recursive: true });
+    fs.mkdirSync(spoolDir(), { recursive: true });
+    fs.symlinkSync(spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim(), path.join(tools, "bash"));
+
+    const result = spawnSync(path.join(tools, "bash"), [BIN, "hook", "PostToolUse"], {
+      input: payload,
+      encoding: "utf8",
+      timeout: 20000,
+      env: { PATH: tools, ...home.env, AGENT_HUB_CLI_JS: cli }
+    });
+    await wait(200);
+
+    expect(result.status).toBe(0);
+    expect(spooled()).toHaveLength(1);
+    expect(fs.existsSync(ranFile)).toBe(false);
+  });
+
+  it("should do nothing for a call made by agent-hub's own child process", async () => {
+    const result = run("PostToolUse", payload, { AGENT_HUB_CHILD: "1" });
+    await wait(200);
+
+    expect(result.status).toBe(0);
+    expect(spooled()).toEqual([]);
+    expect(fs.existsSync(ranFile)).toBe(false);
+  });
+
+  it("should exit 0 and leave the shipper to discard the file when the payload is empty", () => {
+    expect(run("PostToolUse", "").status).toBe(0);
+    expect(spooled()).toHaveLength(1);
+  });
+
+  it("should still exit 0 when the spool cannot be written", () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "spool"), "a file where the directory belongs");
+
+    const result = run("PostToolUse", payload);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
+  it("should use a date-derived name when the shell has no EPOCHREALTIME", () => {
+    fs.mkdirSync(path.join(home.hub, "actions"), { recursive: true });
+    fs.writeFileSync(path.join(home.hub, "actions", "shipper.pid"), `${process.pid}\n`);
+    const result = spawnSync(
+      "bash",
+      ["-c", `unset EPOCHREALTIME; EPOCHREALTIME=; source <(sed 's/^now="\${EPOCHREALTIME:-}"/now=""/' ${JSON.stringify(BIN)}) hook PostToolUse`],
+      {
+        input: payload,
+        encoding: "utf8",
+        timeout: 20000,
+        env: { PATH: process.env.PATH ?? "", ...home.env, AGENT_HUB_CLI_JS: cli }
+      }
+    );
+
+    expect(result.status).toBe(0);
+    expect(spooled()[0]).toMatch(/^\d{10}000000-\d+\.PostToolUse\.json$/);
   });
 });

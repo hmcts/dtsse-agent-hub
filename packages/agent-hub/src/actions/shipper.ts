@@ -1,0 +1,250 @@
+// The daemon behind the action log: one per machine, started by the hook gate when the spool has no live shipper.
+// It turns spool files into batches on disk first and uploads from disk second, so the hub being down costs nothing
+// but disk, and a batch is only deleted once the hub has answered it.
+import fs from "node:fs";
+import path from "node:path";
+import { type Api, ApiError } from "../api.ts";
+import { acquirePidFile, appendLog, readJson, releasePidFile, removeFile, rotateLogFile, writeJson } from "../session.ts";
+import type { ActionRecord } from "../wire.ts";
+import { toAction } from "./record.ts";
+import { actionsLogFile, ensureActionDirs, outboxDir, shipperPidFile, spoolDir } from "./spool.ts";
+
+export const MAX_BATCH_ACTIONS = 200;
+export const MAX_BATCH_BYTES = 200 * 1000;
+export const MAX_BATCHES = 500;
+export const POLL_MS = 2000;
+export const IDLE_EXIT_MS = 10 * 60 * 1000;
+export const UPLOAD_TIMEOUT_MS = 10_000;
+export const BACKOFF_START_MS = 5000;
+export const BACKOFF_MAX_MS = 5 * 60 * 1000;
+export const PARTIAL_GRACE_MS = 30_000;
+// How many spool files one pass reads, so a long outage's backlog is worked through rather than held in memory.
+const SPOOL_PER_PASS = 500;
+const SEQ_WIDTH = 10;
+const BATCH_RE = /^(\d+)\.json$/;
+// What the hub says about a batch it will never take: invalid, or past its size limit.
+const REFUSED_FOR_GOOD = new Set([400, 413, 422]);
+
+export type ShipperOptions = {
+  api: Pick<Api, "postActions">;
+  now?: () => number;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  signal?: AbortSignal;
+  pollMs?: number;
+  idleMs?: number;
+  maxBatches?: number;
+  host?: string;
+  patterns?: RegExp[];
+};
+
+const say = (message: string): void => appendLog(actionsLogFile(), message);
+
+const actionBytes = (action: ActionRecord): number => Buffer.byteLength(JSON.stringify(action), "utf8") + 1;
+
+function batchFiles(): { seq: number; file: string }[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(outboxDir());
+  } catch {
+    return [];
+  }
+  const found: { seq: number; file: string }[] = [];
+  for (const name of names) {
+    const m = BATCH_RE.exec(name);
+    if (m) {
+      found.push({ seq: Number(m[1]), file: path.join(outboxDir(), name) });
+    }
+  }
+  return found.sort((a, b) => a.seq - b.seq);
+}
+
+const batchPath = (seq: number): string => path.join(outboxDir(), `${String(seq).padStart(SEQ_WIDTH, "0")}.json`);
+
+function readBatch(file: string): ActionRecord[] | null {
+  const parsed = readJson(file);
+  const actions = (parsed as { actions?: unknown } | null)?.actions;
+  return Array.isArray(actions) ? (actions as ActionRecord[]) : null;
+}
+
+type Pending = { actions: ActionRecord[]; bytes: number; seq: number };
+
+// Spool files are read oldest first; each leaves the spool only once its record is in a batch file on disk, so a
+// crash between the two writes a duplicate, which the hub dedupes, and never a loss.
+function compact({ now, host, patterns }: { now: number; host?: string; patterns?: RegExp[] }): number {
+  let names: string[];
+  try {
+    names = fs.readdirSync(spoolDir()).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  } catch {
+    return 0;
+  }
+  names = names.slice(0, SPOOL_PER_PASS);
+  const existing = batchFiles();
+  const last = existing[existing.length - 1];
+  const lastActions = last ? readBatch(last.file) : null;
+  let current: Pending | null =
+    last && lastActions ? { actions: lastActions, bytes: lastActions.reduce((n, a) => n + actionBytes(a), 0), seq: last.seq } : null;
+  let nextSeq = (last?.seq ?? 0) + 1;
+  let handled = 0;
+  let done: string[] = [];
+  const flush = (): void => {
+    if (current && done.length > 0) {
+      writeJson(batchPath(current.seq), { actions: current.actions });
+    }
+    for (const file of done) {
+      removeFile(file);
+    }
+    done = [];
+  };
+  for (const name of names) {
+    const file = path.join(spoolDir(), name);
+    let payload: unknown;
+    try {
+      payload = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      let age = 0;
+      try {
+        age = now - fs.statSync(file).mtimeMs;
+      } catch {
+        continue;
+      }
+      if (age > PARTIAL_GRACE_MS) {
+        say(`dropped unreadable spool file ${name}`);
+        removeFile(file);
+      }
+      continue;
+    }
+    const action = toAction(name, payload, { host, patterns });
+    if (!action) {
+      say(`dropped spool file ${name}: no usable session id`);
+      removeFile(file);
+      continue;
+    }
+    const size = actionBytes(action);
+    if (!current || current.actions.length >= MAX_BATCH_ACTIONS || current.bytes + size > MAX_BATCH_BYTES) {
+      flush();
+      current = { actions: [], bytes: 0, seq: nextSeq++ };
+    }
+    current.actions.push(action);
+    current.bytes += size;
+    done.push(file);
+    handled++;
+  }
+  flush();
+  return handled;
+}
+
+function capOutbox(maxBatches: number): void {
+  const batches = batchFiles();
+  const excess = batches.length - maxBatches;
+  if (excess > 0) {
+    for (const { file } of batches.slice(0, excess)) {
+      removeFile(file);
+    }
+    say(`outbox over ${maxBatches} batches: dropped the ${excess} oldest`);
+  }
+}
+
+type Upload = { shipped: number; failed: boolean };
+
+async function upload(api: Pick<Api, "postActions">): Promise<Upload> {
+  let shipped = 0;
+  for (const { file } of batchFiles()) {
+    const actions = readBatch(file);
+    if (!actions || actions.length === 0) {
+      say(`dropped unreadable batch ${path.basename(file)}`);
+      removeFile(file);
+      continue;
+    }
+    try {
+      await api.postActions({ actions }, { timeoutMs: UPLOAD_TIMEOUT_MS });
+    } catch (e) {
+      if (e instanceof ApiError && REFUSED_FOR_GOOD.has(e.status)) {
+        say(`hub refused batch ${path.basename(file)} (${actions.length} actions), dropped: ${e.message}`);
+        removeFile(file);
+        continue;
+      }
+      say(`upload failed: ${e instanceof Error ? e.message : String(e)}`);
+      return { shipped, failed: true };
+    }
+    removeFile(file);
+    shipped += actions.length;
+  }
+  return { shipped, failed: false };
+}
+
+const hasBacklog = (): boolean => {
+  try {
+    return fs.readdirSync(spoolDir()).length > 0 || batchFiles().length > 0;
+  } catch {
+    return false;
+  }
+};
+
+function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** Runs until it has been idle for `idleMs` or `signal` aborts; returns false if another shipper holds the pid file. */
+export async function runShipper({
+  api,
+  now = Date.now,
+  sleep = sleepFor,
+  signal,
+  pollMs = POLL_MS,
+  idleMs = IDLE_EXIT_MS,
+  maxBatches = MAX_BATCHES,
+  host,
+  patterns
+}: ShipperOptions): Promise<boolean> {
+  ensureActionDirs();
+  if (!acquirePidFile(shipperPidFile())) {
+    return false;
+  }
+  rotateLogFile(actionsLogFile());
+  say("shipper started");
+  let backoff = 0;
+  let retryAt = 0;
+  let lastBusy = now();
+  try {
+    while (!signal?.aborted) {
+      try {
+        const at = now();
+        compact({ now: at, host, patterns });
+        capOutbox(maxBatches);
+        if (hasBacklog()) {
+          lastBusy = at;
+          if (at >= retryAt) {
+            const result = await upload(api);
+            if (result.failed) {
+              backoff = backoff === 0 ? BACKOFF_START_MS : Math.min(backoff * 2, BACKOFF_MAX_MS);
+              retryAt = now() + backoff;
+            } else {
+              backoff = 0;
+              retryAt = 0;
+              if (result.shipped > 0) {
+                say(`shipped ${result.shipped} actions`);
+              }
+            }
+          }
+        } else if (at - lastBusy >= idleMs) {
+          break;
+        }
+      } catch (e) {
+        say(`pass failed: ${e instanceof Error ? e.stack || e.message : String(e)}`);
+      }
+      await sleep(pollMs, signal);
+    }
+  } finally {
+    releasePidFile(shipperPidFile());
+    say("shipper stopped");
+  }
+  return true;
+}

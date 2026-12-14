@@ -1,5 +1,6 @@
 // The commands Claude Code's hooks and the processes they start run: the hook entry point, the per-session bridge,
 // the auto-enable worker and the stop worker.
+import { runShipper } from "../actions/shipper.ts";
 import { runBridge } from "../bridge.ts";
 import { runAutoEnable } from "../enable.ts";
 import { type HookPayload, mustDeny, runHook } from "../hooks.ts";
@@ -67,5 +68,23 @@ export const stopWorker: Command = async (cli, argv) => {
   const sid = flags.session || requireSessionId(cli.env);
   ensureStateDir(sid);
   await runStopWorker({ sid, transcriptPath: flags.transcript });
+  return 0;
+};
+
+/** The action log's daemon; `bin/agent-hub` starts it detached, so it prints nothing and logs to the actions log. */
+export const shipActions: Command = async (cli) => {
+  const stop = new AbortController();
+  const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+  const onSignal = () => stop.abort();
+  for (const signal of signals) {
+    process.once(signal, onSignal);
+  }
+  try {
+    await runShipper({ api: cli.api(), signal: stop.signal });
+  } finally {
+    for (const signal of signals) {
+      process.off(signal, onSignal);
+    }
+  }
   return 0;
 };

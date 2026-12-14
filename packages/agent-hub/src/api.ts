@@ -7,6 +7,8 @@ import type { PortsReport } from "./ports.ts";
 import type { QuestionBody } from "./questions.ts";
 import { virtualAgent } from "./virtual-agent.ts";
 import type {
+  ActionsBody,
+  ActionsResponse,
   AgentsResponse,
   ApiErrorBody,
   Artefact,
@@ -173,6 +175,8 @@ export type Api = {
   post: (id: string, body: PostBody) => Promise<MessageResponse>;
   direct: (id: string, body: DirectBody) => Promise<MessageResponse>;
   transcript: (id: string, body: TranscriptBody, opts?: RequestOptions) => Promise<TranscriptResponse>;
+  /** Tool calls of any session of this person, enabled or not, so it names no agent. */
+  postActions: (body: ActionsBody, opts?: RequestOptions) => Promise<ActionsResponse>;
   subscriptions: (id: string) => Promise<TopicListResponse>;
   subscribe: (id: string, topics: string[]) => Promise<TopicListResponse>;
   unsubscribe: (id: string, topics: string[]) => Promise<TopicListResponse>;
@@ -463,6 +467,7 @@ export function createApi({
     setCursor: (id, cursor) => request<null>("POST", `${a(id)}/cursor`, { cursor: String(cursor) }),
     post: (id, body) => request<MessageResponse>("POST", `${a(id)}/posts`, body),
     direct: (id, body) => request<MessageResponse>("POST", `${a(id)}/direct`, body),
+    postActions: (body, opts) => request<ActionsResponse>("POST", "/api/agent/actions", body, opts),
     transcript: (id, body, opts) => request<TranscriptResponse>("POST", `${a(id)}/transcript`, body, opts),
     subscriptions: (id) => request<TopicListResponse>("GET", `${a(id)}/subscriptions`),
     subscribe: (id, topics) => request<TopicListResponse>("PUT", `${a(id)}/subscriptions`, { topics }),

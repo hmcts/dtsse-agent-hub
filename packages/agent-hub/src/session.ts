@@ -121,8 +121,7 @@ export function logPath(sid: string): string {
   return statePath(sid, "log");
 }
 
-export function rotateLog(sid: string): void {
-  const file = logPath(sid);
+export function rotateLogFile(file: string): void {
   try {
     if (fs.statSync(file).size > LOG_MAX_BYTES) {
       fs.renameSync(file, `${file}.1`);
@@ -130,10 +129,20 @@ export function rotateLog(sid: string): void {
   } catch {}
 }
 
+export function rotateLog(sid: string): void {
+  rotateLogFile(logPath(sid));
+}
+
+export function appendLog(file: string, message: string): void {
+  try {
+    fs.appendFileSync(file, `${new Date().toISOString()} [${process.pid}] ${message}\n`);
+  } catch {}
+}
+
 export function log(sid: string, message: string): void {
   try {
     ensureStateDir(sid);
-    fs.appendFileSync(logPath(sid), `${new Date().toISOString()} [${process.pid}] ${message}\n`);
+    appendLog(logPath(sid), message);
   } catch {}
 }
 

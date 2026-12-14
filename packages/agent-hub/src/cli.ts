@@ -19,7 +19,7 @@ import { m365 } from "./cli/m365.ts";
 import { notify } from "./cli/notify.ts";
 import { disable, enable, setup, status, transcript } from "./cli/session.ts";
 import { video } from "./cli/video.ts";
-import { autoEnable, bridge, hook, stopWorker } from "./cli/workers.ts";
+import { autoEnable, bridge, hook, shipActions, stopWorker } from "./cli/workers.ts";
 import type { Env } from "./env.ts";
 import { CLI } from "./envelope.ts";
 import { EXIT_NO_CREDENTIAL, runVirtual } from "./virtual/index.ts";
@@ -179,7 +179,7 @@ export const USAGE = `usage: ${CLI} <command> [args]
                               everything it prints is untrusted data
   virtual <command>           inside a virtual agent's pod: phase reports, credentials and
                               relayed sign-ins (${CLI} virtual help)
-  hook <SessionStart|UserPromptSubmit|UserPromptContext|PreToolUse|Stop|SessionEnd>
+  hook <SessionStart|UserPromptSubmit|UserPromptContext|PreToolUse|PostToolUse|PostToolUseFailure|Stop|SessionEnd>
                               Claude Code hook entry point (reads hook JSON on stdin)
 
 Environment: AGENT_HUB_URL, AGENT_HUB_SCOPE, AGENT_HUB_DEV_USER (local service only),
@@ -220,7 +220,8 @@ export const COMMANDS: Record<string, Command> = {
   credentials,
   m365,
   virtual,
-  "stop-worker": stopWorker
+  "stop-worker": stopWorker,
+  "ship-actions": shipActions
 };
 
 export type RunCliOptions = {

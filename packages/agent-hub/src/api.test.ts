@@ -1176,3 +1176,52 @@ describe("createApi feedback scenarios", () => {
     expect(error.status).toBe(404);
   });
 });
+
+describe("postActions", () => {
+  it("should post the batch to the actions route with the caller's credential and the given timeout", async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example/",
+      devUser: DEV_USER,
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        seen.push({ url, init });
+        return new Response(JSON.stringify({ accepted: 1 }), { status: 200 });
+      }) as typeof fetch
+    });
+    const body = {
+      actions: [
+        {
+          session_id: "s1",
+          tool_use_id: "t1",
+          tool_name: "Bash",
+          summary: "ls",
+          input: { command: "ls" },
+          is_error: false,
+          cwd: null,
+          repo: null,
+          host: null,
+          occurred_at: "2026-12-14T10:00:00.000Z"
+        }
+      ]
+    };
+
+    expect(await client.postActions(body, { timeoutMs: 5000 })).toEqual({ accepted: 1 });
+
+    expect(seen[0]?.url).toBe("https://hub.example/api/agent/actions");
+    expect(seen[0]?.init.method).toBe("POST");
+    expect(JSON.parse(seen[0]?.init.body as string)).toEqual(body);
+    expect((seen[0]?.init.headers as Record<string, string>)?.["X-Dev-User"]).toBe(DEV_USER);
+  });
+
+  it("should throw an ApiError carrying the status when the hub refuses the batch", async () => {
+    const client = createApi({
+      env: {},
+      baseUrl: "https://hub.example",
+      devUser: DEV_USER,
+      fetchImpl: (async () => new Response(JSON.stringify({ error: "invalid batch" }), { status: 400 })) as typeof fetch
+    });
+
+    await expect(client.postActions({ actions: [] })).rejects.toMatchObject({ status: 400, body: { error: "invalid batch" } });
+  });
+});

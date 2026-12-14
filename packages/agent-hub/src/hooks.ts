@@ -2,6 +2,7 @@
 // a hook that fails or hangs fails or hangs the session it is attached to.
 import fs from "node:fs";
 import path from "node:path";
+import { ensureShipper, isActionEvent, spoolPayload } from "./actions/spool.ts";
 import { bridgePid, ensureBridge, loadAgent, stopBridge } from "./agent.ts";
 import { createApi } from "./api.ts";
 import { maybeAutoEnable, type SpawnWorker } from "./enable.ts";
@@ -343,6 +344,15 @@ export async function runHook(
   { spawn = spawnDetached }: RunHookOptions = {}
 ): Promise<string | HookOutput> {
   if (env.AGENT_HUB_CHILD) {
+    return "";
+  }
+  // The action log's own events never need node: bin/agent-hub spools them in bash. One that arrives here anyway
+  // is spooled the same way and left to the shipper, and is neither a session event nor an error.
+  if (isActionEvent(event)) {
+    if (input) {
+      spoolPayload(event, input);
+      ensureShipper(env);
+    }
     return "";
   }
   const sid = input?.session_id;

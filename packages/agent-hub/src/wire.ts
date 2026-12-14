@@ -161,6 +161,22 @@ export type TranscriptBody = {
   entries: TranscriptEntry[];
 };
 
+/** One tool call, as `POST /api/agent/actions` takes it; the hub keeps one per (user, session_id, tool_use_id). */
+export type ActionRecord = {
+  session_id: string;
+  tool_use_id: string;
+  tool_name: string;
+  summary: string;
+  input: unknown;
+  is_error: boolean;
+  cwd: string | null;
+  repo: string | null;
+  host: string | null;
+  occurred_at: string;
+};
+
+export type ActionsBody = { actions: ActionRecord[] };
+
 export type LoginPromptBody = {
   prompt: "device_code" | "paste_code";
   verification_uri: string;
@@ -492,6 +508,7 @@ export type TopicListResponse = { topics: string[] };
 export type TopicsResponse = { topics: TopicSummary[] };
 export type AgentsResponse = { agents: AgentSummary[] };
 export type TranscriptResponse = { accepted: number };
+export type ActionsResponse = { accepted: number };
 export type CredentialResponse = { value: string };
 /** A Microsoft Graph access token minted from the owner's Microsoft 365 connection; see "Microsoft 365" in docs/agent-api.md. */
 export type MicrosoftTokenResponse = { access_token: string; expires_at: string; permissions: string[] };
