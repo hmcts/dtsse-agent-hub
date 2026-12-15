@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActionExpander } from "@/components/actions/ActionExpander";
 
@@ -40,7 +40,7 @@ describe("ActionExpander", () => {
 
     open(container);
     expect(screen.getByText("Loading the input…")).toBeTruthy();
-    await settle();
+    await waitFor(() => expect(container.querySelector("pre")).not.toBeNull());
     open(container);
     await settle();
 
@@ -58,15 +58,13 @@ describe("ActionExpander", () => {
     const { container } = render(<ActionExpander id="7" summary="run" />);
 
     open(container);
-    await settle();
-    expect(screen.getByText(/could not be read/)).toBeTruthy();
+    expect(await screen.findByText(/could not be read/)).toBeTruthy();
     expect(container.querySelector("pre")).toBeNull();
 
     open(container);
-    await settle();
+    await waitFor(() => expect(container.querySelector("pre")?.textContent).toContain('"ok": true'));
 
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(container.querySelector("pre")?.textContent).toContain('"ok": true');
   });
 
   it("should say the read failed when the request itself fails", async () => {
@@ -74,8 +72,7 @@ describe("ActionExpander", () => {
     const { container } = render(<ActionExpander id="7" summary="run" />);
 
     open(container);
-    await settle();
 
-    expect(screen.getByText(/could not be read/)).toBeTruthy();
+    expect(await screen.findByText(/could not be read/)).toBeTruthy();
   });
 });

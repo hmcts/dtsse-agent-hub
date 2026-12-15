@@ -1,10 +1,11 @@
-// A spool file's payload as the hub's action record. Pure but for the host name and the workspace lookup, which
-// reads the file system and, for a cwd outside any workspace, runs one `git rev-parse` (agent.ts's workspaceRoot).
-// Both are remembered per cwd, so neither is repeated for the next action in the same directory.
+// A spool file's payload as the hub's action record. Pure but for the host name and the clone lookup, which asks the
+// file system whether a directory holds a workspace.yaml or exists, and remembers each yes.
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { workspacePlace, workspaceRoot } from "../agent.ts";
+import { workspacePlace } from "../agent.ts";
 import { findSecret } from "../secret-scan.ts";
+import { bashPaths } from "../stop-worker/touches.ts";
 import { cut, fit, secretIn } from "../transcript-sync.ts";
 import type { ActionRecord } from "../wire.ts";
 import { parseSpoolName } from "./spool.ts";
@@ -60,10 +61,13 @@ export function summarise(tool: string, input: Record<string, unknown>): string 
       return str(input.command);
     case "Read":
     case "Edit":
+    case "MultiEdit":
     case "Write":
       return str(input.file_path);
     case "NotebookEdit":
       return str(input.notebook_path);
+    case "LS":
+      return str(input.path);
     case "Grep":
     case "Glob":
       return [str(input.pattern), str(input.path)].filter(Boolean).join(" ");
@@ -91,24 +95,112 @@ export function sendableInput(raw: unknown, patterns?: RegExp[]): unknown {
   return fit(json, (s) => ({ truncated: s }), INPUT_MAX_BYTES);
 }
 
-// One entry per directory a session has worked in; cleared when it grows past what any machine's work would fill.
-const repos = new Map<string, string | null>();
-const REPO_CACHE_MAX = 2000;
+// A directory the file system has said yes about, remembered and cleared when it grows past what any machine's work
+// would fill. A no is asked again, so a clone that arrives after its path was first named is placed.
+function remembered(look: (dir: string) => boolean): (dir: string) => boolean {
+  const yes = new Set<string>();
+  return (dir) => {
+    if (yes.has(dir)) {
+      return true;
+    }
+    if (!look(dir)) {
+      return false;
+    }
+    if (yes.size >= 2000) {
+      yes.clear();
+    }
+    yes.add(dir);
+    return true;
+  };
+}
 
-/** The clone a working directory is in, spelled as the agent's metadata spells it, or null outside one. */
-export function repoOf(cwd: string | null): string | null {
-  if (!cwd || !path.isAbsolute(cwd)) {
+const isWorkspace = remembered((dir) => fs.existsSync(path.join(dir, "workspace.yaml")));
+const isDirectory = remembered((dir) => {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+});
+
+// Where a clone can sit below a cft-workspace's root: `apps/<product>/<repo>`, `libs/<repo>` or `platops/<repo>`.
+// A lookahead, so each segment is tried in turn: a root that itself sits under an `apps/` directory still places.
+const CLONE_AT = /\/(?=(?:apps\/([^/]+)\/([^/]+)|(libs|platops)\/([^/]+)))/g;
+const GLOB_CHARACTERS = /[*?[\]{}]/;
+
+/**
+ * The clone an absolute path is in, spelled as the agent's metadata spells it: the first `apps/`, `libs/` or
+ * `platops/` segment whose parent holds a workspace.yaml places it, and the clone's directory must exist, so neither a
+ * glob nor a path into a checkout without its clones names a repo.
+ */
+export function cloneOf(p: string): string | null {
+  for (const match of p.matchAll(CLONE_AT)) {
+    const root = p.slice(0, match.index);
+    if (!root || !isWorkspace(root)) {
+      continue;
+    }
+    const [, product, appRepo, container, libRepo] = match;
+    const dir = product !== undefined && appRepo !== undefined ? path.join(root, "apps", product, appRepo) : path.join(root, container ?? "", libRepo ?? "");
+    if (GLOB_CHARACTERS.test(dir.slice(root.length)) || !isDirectory(dir)) {
+      return null;
+    }
+    return workspacePlace(dir, root)?.repo ?? null;
+  }
+  return null;
+}
+
+const COMMAND_PATHS_MAX = 20;
+
+/**
+ * The paths the call names: the file, the searched directory or pattern, or the directories and workspace paths a
+ * command works in, read the way the stop worker reads them, following its `cd`s from `base`.
+ */
+function targetsOf(tool: string, input: Record<string, unknown>, base: string | null): string[] {
+  switch (tool) {
+    case "Read":
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+      return [str(input.file_path)].filter(Boolean);
+    case "NotebookEdit":
+      return [str(input.notebook_path)].filter(Boolean);
+    case "Grep":
+    case "LS":
+      return [str(input.path)].filter(Boolean);
+    case "Glob": {
+      const where = str(input.path);
+      const pattern = str(input.pattern);
+      return [where, pattern && !path.isAbsolute(pattern) && where ? path.join(where, pattern) : pattern].filter(Boolean);
+    }
+    case "Bash":
+      return bashPaths(str(input.command), base ?? "/").slice(0, COMMAND_PATHS_MAX);
+    default:
+      return [];
+  }
+}
+
+/**
+ * The clone the call was about: the first path it names that is in a clone, relative ones read against the session's
+ * directory. A file tool that names only paths outside every clone was about no clone; a call naming nothing, or a
+ * command none of whose paths is in a clone, takes the clone the session's directory is in.
+ */
+export function repoOfCall(tool: string, input: Record<string, unknown>, cwd: string | null): string | null {
+  const base = cwd && path.isAbsolute(cwd) ? cwd : null;
+  const targets = targetsOf(tool, input, base);
+  for (const target of targets) {
+    const expanded = target.startsWith("~/") ? path.join(os.homedir(), target.slice(2)) : target;
+    if (!path.isAbsolute(expanded) && base === null) {
+      continue;
+    }
+    const repo = cloneOf(path.resolve(base ?? "/", expanded));
+    if (repo) {
+      return repo;
+    }
+  }
+  if (targets.length > 0 && tool !== "Bash") {
     return null;
   }
-  if (repos.has(cwd)) {
-    return repos.get(cwd) ?? null;
-  }
-  const repo = workspacePlace(cwd, workspaceRoot(cwd))?.repo ?? null;
-  if (repos.size >= REPO_CACHE_MAX) {
-    repos.clear();
-  }
-  repos.set(cwd, repo);
-  return repo;
+  return base === null ? null : cloneOf(base);
 }
 
 function toolUseId(payload: Record<string, unknown>, name: string): string {
@@ -148,7 +240,8 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
   const event = str(body.hook_event_name) || parsed.event;
   const tool = clip(str(body.tool_name), TOOL_NAME_MAX) || "unknown";
   const rawInput = body.tool_input;
-  const summary = sendable(summarise(tool, asRecord(rawInput) ?? {}));
+  const inputRecord = asRecord(rawInput) ?? {};
+  const summary = sendable(summarise(tool, inputRecord));
   const cwd = clip(str(body.cwd), CWD_MAX);
   const spooledAt = Math.floor(parsed.micros / 1000);
   const occurredAt = spooledAt >= YEAR_MIN_MS ? spooledAt : now();
@@ -160,7 +253,7 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
     input: sendableInput(rawInput, patterns),
     is_error: failed(event, body),
     cwd: cwd || null,
-    repo: cut(repoOf(cwd) ?? "", REPO_MAX) || null,
+    repo: cut(repoOfCall(tool, inputRecord, cwd || null) ?? "", REPO_MAX) || null,
     host: clip(host, HOST_MAX) || null,
     occurred_at: new Date(occurredAt).toISOString()
   };
