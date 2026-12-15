@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeSecrets } from "../__fixtures__/claude-home.ts";
-import { INPUT_MAX_BYTES, repoOf, repoOfCall, SUMMARY_MAX, sendable, summarise, toAction } from "./record.ts";
+import { INPUT_MAX_BYTES, repoOfCall, SUMMARY_MAX, sendable, summarise, toAction } from "./record.ts";
 import { spoolName } from "./spool.ts";
 
 const NAME = spoolName(1_765_000_000_123_456, 4242, "PostToolUse");
@@ -150,7 +150,8 @@ describe("text the hub would refuse", () => {
   });
 });
 
-describe("repoOf", () => {
+describe("repoOfCall for the working directory alone", () => {
+  const repoOf = (cwd: string | null) => repoOfCall("WebFetch", {}, cwd);
   let root: string;
 
   beforeAll(() => {
@@ -277,5 +278,24 @@ describe("repoOfCall", () => {
     } finally {
       fs.rmSync(other, { recursive: true, force: true });
     }
+  });
+
+  it("should name no clone for a session deep in a monorepo that is no cft-workspace", () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-monorepo-"));
+    fs.mkdirSync(path.join(other, "apps", "web", "src"), { recursive: true });
+    try {
+      expect(repoOfCall("Bash", { command: "yarn test" }, path.join(other, "apps", "web", "src"))).toBeNull();
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["a sibling named with ../", "Bash", () => ({ command: "git -C ../pcs-frontend status" }), "pcs-frontend"],
+    ["a redirection", "Bash", () => ({ command: `echo x >${path.join(root, "apps", "pcs", "pcs-frontend", "a")}` }), "pcs-frontend"],
+    ["a Glob pattern under its path", "Glob", () => ({ path: "../../../apps/pcs", pattern: "pcs-frontend/**/*.ts" }), "pcs-frontend"],
+    ["a MultiEdit", "MultiEdit", () => ({ file_path: "../pcs-frontend/a.ts" }), "pcs-frontend"]
+  ])("should name the clone when a session in another clone makes %s", (_label, tool, input, expected) => {
+    expect(repoOfCall(tool, input(), path.join(root, "apps", "pcs", "pcs-api"))).toBe(expected);
   });
 });
