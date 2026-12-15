@@ -111,6 +111,45 @@ export function repoOf(cwd: string | null): string | null {
   return repo;
 }
 
+// A clone's path as a command names it, `apps/<product>/<repo>`, `libs/<repo>` or `platops/<repo>`, alone or at the
+// end of an absolute path: what `git -C`, `cd … &&` and `./gradlew -p` are given.
+const CLONE_IN_COMMAND = /(?:^|[\s'"=(:])((?:\/[^\s'"]*?\/)?(?:apps\/[\w.-]+\/[\w.-]+|libs\/[\w.-]+|platops\/[\w.-]+))/;
+
+/** The path the call worked on, where its input names one: the file, the searched directory, or a clone in a command. */
+function targetOf(tool: string, input: Record<string, unknown>): string {
+  switch (tool) {
+    case "Read":
+    case "Edit":
+    case "Write":
+      return str(input.file_path);
+    case "NotebookEdit":
+      return str(input.notebook_path);
+    case "Grep":
+    case "Glob":
+      return str(input.path);
+    case "Bash":
+      return CLONE_IN_COMMAND.exec(str(input.command))?.[1] ?? "";
+    default:
+      return "";
+  }
+}
+
+/**
+ * The clone the call was about. Sessions here mostly stay at the workspace root and reach a clone through a file's
+ * path or a command's `git -C`/`cd`, so what the call names comes first and the working directory only after it.
+ */
+export function repoOfCall(tool: string, input: Record<string, unknown>, cwd: string | null): string | null {
+  const target = targetOf(tool, input);
+  if (target && cwd && path.isAbsolute(cwd)) {
+    const absolute = path.isAbsolute(target) ? target : path.resolve(cwd, target);
+    const named = repoOf(absolute);
+    if (named) {
+      return named;
+    }
+  }
+  return repoOf(cwd);
+}
+
 function toolUseId(payload: Record<string, unknown>, name: string): string {
   const given = str(payload.tool_use_id);
   if (given && given.length <= ID_MAX && TOOL_USE_ID_RE.test(given)) {
@@ -160,7 +199,7 @@ export function toAction(name: string, payload: unknown, { patterns, host = os.h
     input: sendableInput(rawInput, patterns),
     is_error: failed(event, body),
     cwd: cwd || null,
-    repo: cut(repoOf(cwd) ?? "", REPO_MAX) || null,
+    repo: cut(repoOfCall(tool, asRecord(rawInput) ?? {}, cwd || null) ?? "", REPO_MAX) || null,
     host: clip(host, HOST_MAX) || null,
     occurred_at: new Date(occurredAt).toISOString()
   };

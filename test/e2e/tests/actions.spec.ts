@@ -19,7 +19,7 @@ test.describe("action log @regression", () => {
 
       await expect(page.getByRole("heading", { level: 1, name: "Action log" })).toBeVisible();
       await expect(page.getByRole("combobox", { name: "Person" })).toHaveCount(0);
-      await expect(page.getByRole("columnheader", { name: "Person" })).toHaveCount(0);
+      await expect(page.getByRole("columnheader", { name: "Person" })).toBeVisible();
       await expect(page.getByRole("row", { name: new RegExp(`Edit.*Error.*failed ${marker}`) })).toBeVisible();
 
       await page.getByText(`run ${marker}`).click();
@@ -73,7 +73,7 @@ test.describe("action log @regression", () => {
       const page = await context.newPage();
       await page.goto(`/hub/actions?q=${marker}`);
 
-      const isReader = (await page.getByRole("columnheader", { name: "Person" }).count()) > 0;
+      const isReader = (await page.getByRole("combobox", { name: "Person" }).count()) > 0;
       test.skip(!isReader, "this deployment is a production build, where no development persona is a reader of the action log");
       await expect(page.getByText(`reader ${marker}`)).toBeVisible();
       await expect(page.getByText(`other ${marker}`)).toBeVisible();

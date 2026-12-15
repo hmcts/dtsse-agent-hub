@@ -22,7 +22,6 @@ async function PickerSlot({ viewer, found, oid }: { viewer: Viewer; found: Promi
 }
 
 async function ActionList({ viewer, filters }: { viewer: Viewer; filters: ActionFilters }) {
-  const others = canViewOthersActions(viewer);
   const { from, to } = actionRange(filters);
   const page = await actions(viewer, { person: filters.person, from, to, q: filters.q, before: filters.before, limit: ACTIONS_PAGE_SIZE });
   if (page.rows.length === 0) {
@@ -37,13 +36,11 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
           <thead className="border-b border-hub-line text-hub-muted">
             <tr>
               <th scope="col" className="px-3 py-2 font-normal">
+                Person
+              </th>
+              <th scope="col" className="px-3 py-2 font-normal">
                 Time
               </th>
-              {others ? (
-                <th scope="col" className="px-3 py-2 font-normal">
-                  Person
-                </th>
-              ) : null}
               <th scope="col" className="px-3 py-2 font-normal">
                 Tool
               </th>
@@ -58,14 +55,12 @@ async function ActionList({ viewer, filters }: { viewer: Viewer; filters: Action
           <tbody className="divide-y divide-hub-line">
             {page.rows.map((row) => (
               <tr key={row.id} className="align-top">
+                <td className="whitespace-nowrap px-3 py-2 text-hub-text" title={row.userEmail ?? undefined}>
+                  {row.userName}
+                </td>
                 <td className="whitespace-nowrap px-3 py-2 text-hub-muted">
                   <Timestamp iso={row.occurredAt.toISOString()} />
                 </td>
-                {others ? (
-                  <td className="px-3 py-2 text-hub-text" title={row.userEmail ?? undefined}>
-                    {row.userName}
-                  </td>
-                ) : null}
                 <td className="whitespace-nowrap px-3 py-2 font-bold text-white">
                   {row.toolName}
                   {row.isError ? <span className="ml-2 rounded-sm bg-red-900 px-1.5 py-0.5 text-xs font-normal text-red-100">Error</span> : null}
@@ -105,7 +100,7 @@ export default async function Actions({ searchParams }: { searchParams: Promise<
     <>
       <PaneHeader title="Action log" subtitle={`${others ? "What agents ran" : "What your agents ran"}, newest first. Dates are UK days.`} />
       <PaneBody>
-        <form key={formKey} action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
+        <form key={`form:${formKey}`} action="/hub/actions" method="get" role="search" className="flex flex-wrap items-start gap-4">
           {others ? (
             <Suspense fallback={<PickerFallback person={filters.person} />}>
               <PickerSlot viewer={viewer} found={found} oid={filters.person} />
@@ -129,11 +124,17 @@ export default async function Actions({ searchParams }: { searchParams: Promise<
             </label>
             <input id="actions-q" type="search" name="q" defaultValue={filters.q} placeholder="For example pcs-api" className={FIELD} />
           </div>
-          <button type="submit" className="mt-[1.65rem] rounded-md border border-hub-line px-3 py-1.5 text-[15px] text-hub-text hover:bg-hub-raised">
-            Apply filters
-          </button>
+          {/* An empty label line, so the button sits level with the fields rather than with their labels. */}
+          <div className="flex flex-col gap-1">
+            <span aria-hidden="true" className="invisible text-[13px]">
+              Apply
+            </span>
+            <button type="submit" className="rounded-md border border-hub-line px-3 py-1.5 text-[15px] text-hub-text hover:bg-hub-raised">
+              Apply filters
+            </button>
+          </div>
         </form>
-        <Suspense key={formKey} fallback={<SkeletonFeed rows={6} />}>
+        <Suspense key={`list:${formKey}`} fallback={<SkeletonFeed rows={6} />}>
           <ActionList viewer={viewer} filters={filters} />
         </Suspense>
       </PaneBody>

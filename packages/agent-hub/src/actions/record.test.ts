@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeSecrets } from "../__fixtures__/claude-home.ts";
-import { INPUT_MAX_BYTES, repoOf, SUMMARY_MAX, sendable, summarise, toAction } from "./record.ts";
+import { INPUT_MAX_BYTES, repoOf, repoOfCall, SUMMARY_MAX, sendable, summarise, toAction } from "./record.ts";
 import { spoolName } from "./spool.ts";
 
 const NAME = spoolName(1_765_000_000_123_456, 4242, "PostToolUse");
@@ -202,5 +202,44 @@ describe("repoOf", () => {
     ["a directory outside any workspace", os.tmpdir()]
   ])("should be null when the cwd is %s", (_label, cwd) => {
     expect(repoOf(cwd)).toBeNull();
+  });
+});
+
+describe("repoOfCall", () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-ws-"));
+    fs.writeFileSync(path.join(root, "workspace.yaml"), "repos: []\n");
+    fs.mkdirSync(path.join(root, "apps", "pcs", "pcs-api", "src"), { recursive: true });
+    fs.mkdirSync(path.join(root, "apps", "pcs", "pcs-frontend"), { recursive: true });
+    fs.mkdirSync(path.join(root, "libs", "rse-cft-lib"), { recursive: true });
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["Read", () => ({ file_path: path.join(root, "apps/pcs/pcs-api/src/Claim.java") }), "pcs-api"],
+    ["Edit", () => ({ file_path: "apps/pcs/pcs-frontend/package.json" }), "pcs-frontend"],
+    ["NotebookEdit", () => ({ notebook_path: path.join(root, "libs/rse-cft-lib/a.ipynb") }), "rse-cft-lib"],
+    ["Grep", () => ({ pattern: "x", path: "apps/pcs/pcs-api" }), "pcs-api"],
+    ["Bash", () => ({ command: "git -C apps/pcs/pcs-api status" }), "pcs-api"],
+    ["Bash", () => ({ command: "(cd apps/pcs/pcs-frontend && yarn test)" }), "pcs-frontend"],
+    ["Bash", () => ({ command: `ls ${path.join(root, "libs/rse-cft-lib")}` }), "rse-cft-lib"]
+  ])("should name the clone a %s call works on when the session sits at the workspace root", (tool, input, expected) => {
+    expect(repoOfCall(tool, input(), root)).toBe(expected);
+  });
+
+  it("should fall back to the working directory when the call names no clone", () => {
+    expect(repoOfCall("Bash", { command: "yarn test" }, path.join(root, "apps/pcs/pcs-api"))).toBe("pcs-api");
+    expect(repoOfCall("WebFetch", { url: "https://example.com" }, path.join(root, "apps/pcs/pcs-api"))).toBe("pcs-api");
+  });
+
+  it("should be null when neither the call nor the working directory is in a clone", () => {
+    expect(repoOfCall("Bash", { command: "ls docs" }, root)).toBeNull();
+    expect(repoOfCall("Read", { file_path: "/etc/hosts" }, root)).toBeNull();
+    expect(repoOfCall("Read", { file_path: "apps/pcs/pcs-api/x" }, null)).toBeNull();
   });
 });

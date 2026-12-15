@@ -649,7 +649,7 @@ export function offeredPeople<T extends { oid: string }>(viewer: { oid: string }
 }
 
 /**
- * Whether the action log is more than `viewer`'s own: they get its person picker, its Person column, and the people
+ * Whether the action log is more than `viewer`'s own: they get its person picker and the people
  * lookup behind the picker, which offers anyone at all, themselves included. Anyone else gets none of them.
  */
 export function canViewOthersActions(viewer: { actionLogReader: boolean }): boolean {
