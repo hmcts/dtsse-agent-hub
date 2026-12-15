@@ -257,17 +257,16 @@ describe("repoOfCall", () => {
   });
 
   it("should place an absolute path against the workspace root when the root itself sits under a directory called apps", () => {
-    const nested = path.join(root, "apps", "pcs", "pcs-api", "src");
     const outer = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-outer-"));
     const ws = path.join(outer, "apps", "ws");
     fs.mkdirSync(path.join(ws, "apps", "pcs", "pcs-api"), { recursive: true });
     fs.writeFileSync(path.join(ws, "workspace.yaml"), "repos: []\n");
     try {
       expect(repoOfCall("Bash", { command: `git -C ${path.join(ws, "apps/pcs/pcs-api")} status` }, ws)).toBe("pcs-api");
+      expect(repoOfCall("Read", { file_path: path.join(ws, "apps", "pcs", "pcs-api", "a.java") }, ws)).toBe("pcs-api");
     } finally {
       fs.rmSync(outer, { recursive: true, force: true });
     }
-    expect(repoOfCall("Read", { file_path: path.join(nested, "a.java") }, root)).toBe("pcs-api");
   });
 
   it("should ignore the paths a call names when the session is in no cft-workspace", () => {
@@ -278,6 +277,34 @@ describe("repoOfCall", () => {
     } finally {
       fs.rmSync(other, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    ["a glob in a command", "Bash", { command: "ls apps/pcs/pcs-*/build.gradle" }],
+    ["a brace list in a command", "Bash", { command: "ls apps/pcs/pcs-{api,frontend}" }],
+    ["a brace list in a Glob pattern", "Glob", { pattern: "apps/pcs/pcs-{api,frontend}/**" }],
+    ["a clone that does not exist", "Read", { file_path: "apps/pcs/pcs-nothing/a" }]
+  ])("should name no clone when the call names %s", (_label, tool, input) => {
+    expect(repoOfCall(tool, input, root)).toBeNull();
+  });
+
+  it("should name the clone an absolute path is in when the session sits outside any workspace", () => {
+    expect(repoOfCall("Read", { file_path: path.join(root, "apps", "pcs", "pcs-api", "src", "a.java") }, os.tmpdir())).toBe("pcs-api");
+  });
+
+  it("should name the main checkout's clone when a session in a worktree without clones reads into it", () => {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-worktree-"));
+    fs.writeFileSync(path.join(worktree, "workspace.yaml"), "repos: []\n");
+    try {
+      expect(repoOfCall("Edit", { file_path: path.join(root, "libs", "rse-cft-lib", "a.java") }, worktree)).toBe("rse-cft-lib");
+      expect(repoOfCall("Read", { file_path: "libs/rse-cft-lib/a.java" }, worktree)).toBeNull();
+    } finally {
+      fs.rmSync(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it("should name the clone a command reads its input from", () => {
+    expect(repoOfCall("Bash", { command: "psql < apps/pcs/pcs-api/seed.sql" }, root)).toBe("pcs-api");
   });
 
   it("should name no clone for a session deep in a monorepo that is no cft-workspace", () => {
