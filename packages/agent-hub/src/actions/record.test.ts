@@ -20,6 +20,8 @@ describe("summarise", () => {
     ["Edit", { file_path: "/a/c.ts", old_string: "x" }, "/a/c.ts"],
     ["Write", { file_path: "/a/d.ts" }, "/a/d.ts"],
     ["NotebookEdit", { notebook_path: "/a/n.ipynb" }, "/a/n.ipynb"],
+    ["MultiEdit", { file_path: "/a/m.ts", edits: [] }, "/a/m.ts"],
+    ["LS", { path: "/a/dir" }, "/a/dir"],
     ["Grep", { pattern: "foo", path: "src" }, "foo src"],
     ["Glob", { pattern: "**/*.ts" }, "**/*.ts"],
     ["WebFetch", { url: "https://example.org" }, "https://example.org"],
@@ -307,6 +309,18 @@ describe("repoOfCall", () => {
     expect(repoOfCall("Bash", { command: "psql < apps/pcs/pcs-api/seed.sql" }, root)).toBe("pcs-api");
   });
 
+  it.each([
+    ["a cd earlier in the command", () => `cd ${root} && git -C apps/pcs/pcs-frontend log`],
+    ["git -C given a bare clone name from its product directory", () => "git -C ../pcs-frontend status"]
+  ])("should follow %s when a session in another clone runs it", (_label, command) => {
+    expect(repoOfCall("Bash", { command: command() }, path.join(root, "apps", "pcs", "pcs-api"))).toBe("pcs-frontend");
+  });
+
+  it("should not take a clone named only inside a quoted message", () => {
+    expect(repoOfCall("Bash", { command: `git -C apps/pcs/pcs-api commit -m "same as libs/rse-cft-lib"` }, root)).toBe("pcs-api");
+    expect(repoOfCall("Bash", { command: `gh pr create --body "see libs/rse-cft-lib/README"` }, root)).toBeNull();
+  });
+
   it("should name no clone for a session deep in a monorepo that is no cft-workspace", () => {
     const other = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-monorepo-"));
     fs.mkdirSync(path.join(other, "apps", "web", "src"), { recursive: true });
@@ -319,7 +333,7 @@ describe("repoOfCall", () => {
 
   it.each([
     ["a sibling named with ../", "Bash", () => ({ command: "git -C ../pcs-frontend status" }), "pcs-frontend"],
-    ["a redirection", "Bash", () => ({ command: `echo x >${path.join(root, "apps", "pcs", "pcs-frontend", "a")}` }), "pcs-frontend"],
+    ["a redirection", "Bash", () => ({ command: `echo x > ${path.join(root, "apps", "pcs", "pcs-frontend", "a")}` }), "pcs-frontend"],
     ["a Glob pattern under its path", "Glob", () => ({ path: "../../../apps/pcs", pattern: "pcs-frontend/**/*.ts" }), "pcs-frontend"],
     ["a MultiEdit", "MultiEdit", () => ({ file_path: "../pcs-frontend/a.ts" }), "pcs-frontend"]
   ])("should name the clone when a session in another clone makes %s", (_label, tool, input, expected) => {

@@ -1,10 +1,11 @@
 // A spool file's payload as the hub's action record. Pure but for the host name and the clone lookup, which asks the
-// file system whether a directory holds a workspace.yaml or exists, and remembers each answer.
+// file system whether a directory holds a workspace.yaml or exists, and remembers each yes.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { workspacePlace } from "../agent.ts";
 import { findSecret } from "../secret-scan.ts";
+import { bashPaths } from "../stop-worker/touches.ts";
 import { cut, fit, secretIn } from "../transcript-sync.ts";
 import type { ActionRecord } from "../wire.ts";
 import { parseSpoolName } from "./spool.ts";
@@ -60,10 +61,13 @@ export function summarise(tool: string, input: Record<string, unknown>): string 
       return str(input.command);
     case "Read":
     case "Edit":
+    case "MultiEdit":
     case "Write":
       return str(input.file_path);
     case "NotebookEdit":
       return str(input.notebook_path);
+    case "LS":
+      return str(input.path);
     case "Grep":
     case "Glob":
       return [str(input.pattern), str(input.path)].filter(Boolean).join(" ");
@@ -91,21 +95,22 @@ export function sendableInput(raw: unknown, patterns?: RegExp[]): unknown {
   return fit(json, (s) => ({ truncated: s }), INPUT_MAX_BYTES);
 }
 
-// What the file system said about a directory, remembered and cleared when it grows past what any machine's work
-// would fill.
+// A directory the file system has said yes about, remembered and cleared when it grows past what any machine's work
+// would fill. A no is asked again, so a clone that arrives after its path was first named is placed.
 function remembered(look: (dir: string) => boolean): (dir: string) => boolean {
-  const seen = new Map<string, boolean>();
+  const yes = new Set<string>();
   return (dir) => {
-    const known = seen.get(dir);
-    if (known !== undefined) {
-      return known;
+    if (yes.has(dir)) {
+      return true;
     }
-    const answer = look(dir);
-    if (seen.size >= 2000) {
-      seen.clear();
+    if (!look(dir)) {
+      return false;
     }
-    seen.set(dir, answer);
-    return answer;
+    if (yes.size >= 2000) {
+      yes.clear();
+    }
+    yes.add(dir);
+    return true;
   };
 }
 
@@ -144,28 +149,13 @@ export function cloneOf(p: string): string | null {
   return null;
 }
 
-// Each path-like word of a command, which `git -C`, `cd … &&`, `./gradlew -p`, redirections and plain file arguments
-// are given.
-const COMMAND_WORD = /(?:^|[\s'"=(:<>`,{])((?:\.{0,2}\/|~\/)?[\w.~-]*\/[^\s'"();&|<>`,{}]*)/g;
-const CLONE_WORD = /(?:^|\/)(?:apps|libs|platops)\/|^\.\.\//;
-const COMMAND_WORDS_MAX = 20;
+const COMMAND_PATHS_MAX = 20;
 
-function commandWords(command: string): string[] {
-  const words: string[] = [];
-  for (const match of command.matchAll(COMMAND_WORD)) {
-    const word = match[1] ?? "";
-    if (CLONE_WORD.test(word)) {
-      words.push(word);
-      if (words.length >= COMMAND_WORDS_MAX) {
-        break;
-      }
-    }
-  }
-  return words;
-}
-
-/** The paths the call names: the file, the searched directory or pattern, or the clone-shaped words of a command. */
-function targetsOf(tool: string, input: Record<string, unknown>): string[] {
+/**
+ * The paths the call names: the file, the searched directory or pattern, or the directories and workspace paths a
+ * command works in, read the way the stop worker reads them, following its `cd`s from `base`.
+ */
+function targetsOf(tool: string, input: Record<string, unknown>, base: string | null): string[] {
   switch (tool) {
     case "Read":
     case "Edit":
@@ -183,7 +173,7 @@ function targetsOf(tool: string, input: Record<string, unknown>): string[] {
       return [where, pattern && !path.isAbsolute(pattern) && where ? path.join(where, pattern) : pattern].filter(Boolean);
     }
     case "Bash":
-      return commandWords(str(input.command));
+      return bashPaths(str(input.command), base ?? "/").slice(0, COMMAND_PATHS_MAX);
     default:
       return [];
   }
@@ -191,13 +181,12 @@ function targetsOf(tool: string, input: Record<string, unknown>): string[] {
 
 /**
  * The clone the call was about: the first path it names that is in a clone, relative ones read against the session's
- * directory (not one a `cd` earlier in the same command moved to). A file tool that names only paths outside every
- * clone was about no clone; a call naming nothing, or a command none of whose words is in a clone, takes the clone the
- * session's directory is in.
+ * directory. A file tool that names only paths outside every clone was about no clone; a call naming nothing, or a
+ * command none of whose paths is in a clone, takes the clone the session's directory is in.
  */
 export function repoOfCall(tool: string, input: Record<string, unknown>, cwd: string | null): string | null {
   const base = cwd && path.isAbsolute(cwd) ? cwd : null;
-  const targets = targetsOf(tool, input);
+  const targets = targetsOf(tool, input, base);
   for (const target of targets) {
     const expanded = target.startsWith("~/") ? path.join(os.homedir(), target.slice(2)) : target;
     if (!path.isAbsolute(expanded) && base === null) {
