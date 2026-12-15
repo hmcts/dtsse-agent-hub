@@ -73,7 +73,9 @@ test.describe("action log @regression", () => {
       const page = await context.newPage();
       await page.goto(`/hub/actions?q=${marker}`);
 
-      const isReader = (await page.getByRole("combobox", { name: "Person" }).count()) > 0;
+      // The subtitle renders ahead of the person picker's Suspense boundary, so it says at once whether this is a reader.
+      await expect(page.getByRole("heading", { level: 1, name: "Action log" })).toBeVisible();
+      const isReader = (await page.getByText(/^What agents ran,/).count()) > 0;
       test.skip(!isReader, "this deployment is a production build, where no development persona is a reader of the action log");
       await expect(page.getByText(`reader ${marker}`)).toBeVisible();
       await expect(page.getByText(`other ${marker}`)).toBeVisible();

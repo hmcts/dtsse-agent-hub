@@ -1,6 +1,8 @@
 // A spool file's payload as the hub's action record. Pure but for the host name and the workspace lookup, which
 // reads the file system and, for a cwd outside any workspace, runs one `git rev-parse` (agent.ts's workspaceRoot).
-// Both are remembered per cwd, so neither is repeated for the next action in the same directory.
+// Both are remembered per working directory, so neither is repeated for the next action in the same directory; the
+// paths a call names are placed against that directory's workspace without another lookup.
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { workspacePlace, workspaceRoot } from "../agent.ts";
@@ -91,63 +93,87 @@ export function sendableInput(raw: unknown, patterns?: RegExp[]): unknown {
   return fit(json, (s) => ({ truncated: s }), INPUT_MAX_BYTES);
 }
 
-// One entry per directory a session has worked in; cleared when it grows past what any machine's work would fill.
-const repos = new Map<string, string | null>();
-const REPO_CACHE_MAX = 2000;
+interface Place {
+  /** The cft-workspace the directory is in, or null when it is in none. */
+  workspace: string | null;
+  /** The clone the directory itself is in. */
+  repo: string | null;
+}
+
+// One entry per working directory; cleared when it grows past what any machine's work would fill.
+const places = new Map<string, Place>();
+const PLACE_CACHE_MAX = 2000;
+
+function placeOf(cwd: string): Place {
+  const known = places.get(cwd);
+  if (known) {
+    return known;
+  }
+  const root = workspaceRoot(cwd);
+  const place = {
+    workspace: fs.existsSync(path.join(root, "workspace.yaml")) ? root : null,
+    repo: workspacePlace(cwd, root)?.repo ?? null
+  };
+  if (places.size >= PLACE_CACHE_MAX) {
+    places.clear();
+  }
+  places.set(cwd, place);
+  return place;
+}
 
 /** The clone a working directory is in, spelled as the agent's metadata spells it, or null outside one. */
 export function repoOf(cwd: string | null): string | null {
-  if (!cwd || !path.isAbsolute(cwd)) {
-    return null;
-  }
-  if (repos.has(cwd)) {
-    return repos.get(cwd) ?? null;
-  }
-  const repo = workspacePlace(cwd, workspaceRoot(cwd))?.repo ?? null;
-  if (repos.size >= REPO_CACHE_MAX) {
-    repos.clear();
-  }
-  repos.set(cwd, repo);
-  return repo;
+  return cwd && path.isAbsolute(cwd) ? placeOf(cwd).repo : null;
 }
 
-// A clone's path as a command names it, `apps/<product>/<repo>`, `libs/<repo>` or `platops/<repo>`, alone or at the
-// end of an absolute path: what `git -C`, `cd … &&` and `./gradlew -p` are given.
-const CLONE_IN_COMMAND = /(?:^|[\s'"=(:])((?:\/[^\s'"]*?\/)?(?:apps\/[\w.-]+\/[\w.-]+|libs\/[\w.-]+|platops\/[\w.-]+))/;
+// Each path-like word of a command, which `git -C`, `cd … &&`, `./gradlew -p` and plain file arguments are given.
+const COMMAND_WORD = /(?:^|[\s'"=(:])((?:\.{0,2}\/|~\/)?[\w.~-]*\/[^\s'"();&|<>]*)/g;
+const CLONE_SEGMENT = /(?:^|\/)(?:apps|libs|platops)\//;
+const COMMAND_WORDS_MAX = 20;
 
-/** The path the call worked on, where its input names one: the file, the searched directory, or a clone in a command. */
-function targetOf(tool: string, input: Record<string, unknown>): string {
+/** The paths the call names: the file, the searched directory or pattern, or the clone-shaped words of a command. */
+function targetsOf(tool: string, input: Record<string, unknown>): string[] {
   switch (tool) {
     case "Read":
     case "Edit":
     case "Write":
-      return str(input.file_path);
+      return [str(input.file_path)].filter(Boolean);
     case "NotebookEdit":
-      return str(input.notebook_path);
+      return [str(input.notebook_path)].filter(Boolean);
     case "Grep":
+      return [str(input.path)].filter(Boolean);
     case "Glob":
-      return str(input.path);
+      return [str(input.path), str(input.pattern)].filter(Boolean);
     case "Bash":
-      return CLONE_IN_COMMAND.exec(str(input.command))?.[1] ?? "";
+      return Array.from(str(input.command).matchAll(COMMAND_WORD), (m) => m[1] ?? "")
+        .filter((word) => CLONE_SEGMENT.test(word))
+        .slice(0, COMMAND_WORDS_MAX);
     default:
-      return "";
+      return [];
   }
 }
 
 /**
  * The clone the call was about. Sessions here mostly stay at the workspace root and reach a clone through a file's
- * path or a command's `git -C`/`cd`, so what the call names comes first and the working directory only after it.
+ * path or a command's `git -C`/`cd`, so what the call names comes first, placed against the working directory's
+ * cft-workspace; the working directory's own clone is used when the call names nothing, or when a command's paths
+ * are all outside any clone, since a command's words are often incidental. A file tool that names a file outside
+ * every clone was about no clone, wherever the session sits.
  */
 export function repoOfCall(tool: string, input: Record<string, unknown>, cwd: string | null): string | null {
-  const target = targetOf(tool, input);
-  if (target && cwd && path.isAbsolute(cwd)) {
-    const absolute = path.isAbsolute(target) ? target : path.resolve(cwd, target);
-    const named = repoOf(absolute);
-    if (named) {
-      return named;
+  if (!cwd || !path.isAbsolute(cwd)) {
+    return null;
+  }
+  const place = placeOf(cwd);
+  const targets = place.workspace === null ? [] : targetsOf(tool, input);
+  for (const target of targets) {
+    const absolute = path.resolve(cwd, target.startsWith("~/") ? path.join(os.homedir(), target.slice(2)) : target);
+    const repo = workspacePlace(absolute, place.workspace ?? undefined)?.repo;
+    if (repo) {
+      return repo;
     }
   }
-  return repoOf(cwd);
+  return targets.length > 0 && tool !== "Bash" ? null : place.repo;
 }
 
 function toolUseId(payload: Record<string, unknown>, name: string): string {

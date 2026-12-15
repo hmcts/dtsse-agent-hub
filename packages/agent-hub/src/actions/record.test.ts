@@ -242,4 +242,40 @@ describe("repoOfCall", () => {
     expect(repoOfCall("Read", { file_path: "/etc/hosts" }, root)).toBeNull();
     expect(repoOfCall("Read", { file_path: "apps/pcs/pcs-api/x" }, null)).toBeNull();
   });
+
+  it.each([
+    ["a Bash command naming a clone with ./", () => ({ command: "git -C ./apps/pcs/pcs-api log" }), "Bash", "pcs-api"],
+    ["a Glob pattern naming a clone", () => ({ pattern: "apps/pcs/pcs-frontend/**/*.ts" }), "Glob", "pcs-frontend"],
+    ["a command whose only clone is the second path", () => ({ command: "diff /tmp/a apps/pcs/pcs-api/b" }), "Bash", "pcs-api"]
+  ])("should name the clone when the call is %s", (_label, input, tool, expected) => {
+    expect(repoOfCall(tool, input(), root)).toBe(expected);
+  });
+
+  it("should be null when a file tool names a file outside every clone, though the session sits in one", () => {
+    expect(repoOfCall("Edit", { file_path: path.join(root, "docs", "x.md") }, path.join(root, "apps/pcs/pcs-api"))).toBeNull();
+  });
+
+  it("should place an absolute path against the workspace root when the root itself sits under a directory called apps", () => {
+    const nested = path.join(root, "apps", "pcs", "pcs-api", "src");
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-outer-"));
+    const ws = path.join(outer, "apps", "ws");
+    fs.mkdirSync(path.join(ws, "apps", "pcs", "pcs-api"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "workspace.yaml"), "repos: []\n");
+    try {
+      expect(repoOfCall("Bash", { command: `git -C ${path.join(ws, "apps/pcs/pcs-api")} status` }, ws)).toBe("pcs-api");
+    } finally {
+      fs.rmSync(outer, { recursive: true, force: true });
+    }
+    expect(repoOfCall("Read", { file_path: path.join(nested, "a.java") }, root)).toBe("pcs-api");
+  });
+
+  it("should ignore the paths a call names when the session is in no cft-workspace", () => {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "agent-hub-monorepo-"));
+    fs.mkdirSync(path.join(other, "apps", "web", "src"), { recursive: true });
+    try {
+      expect(repoOfCall("Grep", { pattern: "x", path: "apps/web/src" }, other)).toBeNull();
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
 });
