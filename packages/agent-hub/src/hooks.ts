@@ -16,6 +16,7 @@ import { retryableByStatus, withRetry } from "./retry.ts";
 import {
   conversationId,
   ensureStateDir,
+  hookClaudePid,
   hubHome,
   isEnabled,
   log,
@@ -71,9 +72,10 @@ export function parseHandoff(value: unknown): Handoff | null {
 
 // /clear ends one session id and starts another in the same Claude process. The old
 // session leaves a handoff keyed by that process so the new one can stay connected.
-function writeHandoff(sid: string): void {
+function writeHandoff(sid: string, env: Env): void {
   const agent = loadAgent(sid) || {};
-  const pid = agent.claude_pid || sessionInfo(sid).pid;
+  const live = hookClaudePid(sid, env);
+  const pid = pidAlive(live) ? live : agent.claude_pid || live;
   if (!pid) {
     return;
   }
@@ -381,7 +383,7 @@ export async function runHook(
 
   switch (event) {
     case "SessionStart": {
-      const { pid, started } = await ensureBridge(sid);
+      const { pid, started } = await ensureBridge(sid, { env });
       log(sid, `SessionStart(${input.source || "?"}): bridge ${started ? "started" : "running"} pid ${pid}`);
       const name = sessionInfo(sid).name;
       if (conversationId(env)) {
@@ -401,7 +403,7 @@ export async function runHook(
     }
     case "UserPromptSubmit": {
       fs.writeFileSync(statePath(sid, "status"), "busy\n");
-      await ensureBridge(sid);
+      await ensureBridge(sid, { env });
       return "";
     }
     // Synchronous, unlike UserPromptSubmit: an async hook cannot add context. Returns the documented
@@ -435,7 +437,7 @@ export async function runHook(
     }
     case "SessionEnd": {
       if (input.reason === "clear") {
-        writeHandoff(sid);
+        writeHandoff(sid, env);
       }
       const hadBridge = Boolean(bridgePid(sid));
       const stopped = await stopBridge(sid, { waitMs: 2500 });

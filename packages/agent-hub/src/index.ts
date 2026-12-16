@@ -252,6 +252,7 @@ export type { Config, ConversationTitles, SessionEntry, SessionInfo } from "./se
 export {
   acquirePidFile,
   agentName,
+  claudeAncestorPid,
   claudeHome,
   cliCommand,
   conversationId,
@@ -259,6 +260,7 @@ export {
   DEFAULT_CONFIG,
   ensureStateDir,
   findSessionEntry,
+  hookClaudePid,
   hubHome,
   isEnabled,
   log,
@@ -270,6 +272,7 @@ export {
   projectTranscriptPath,
   readJson,
   readPidFile,
+  readProcessLine,
   readText,
   releasePidFile,
   removeFile,

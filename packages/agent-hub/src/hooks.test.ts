@@ -286,6 +286,19 @@ describe("runHook", () => {
     expect(fs.existsSync(path.join(home.hub, "handoff", "old-sess.json"))).toBe(false);
   });
 
+  it("should key the handoff by the live Claude process, not the dead pid in agent.json, when the session was resumed", async () => {
+    // Arrange
+    const dir = ensureStateDir("resumed-sess");
+    fs.writeFileSync(path.join(dir, "enabled"), "x");
+    writeJson(path.join(dir, "agent.json"), { agent_id: "a-resumed", claude_pid: DEAD_PID, topics: [] });
+
+    // Act
+    await hookText("SessionEnd", { session_id: "resumed-sess", reason: "clear" }, { AGENT_HUB_CLAUDE_PID: String(process.pid) });
+
+    // Assert
+    expect(JSON.parse(fs.readFileSync(path.join(home.hub, "handoff", "resumed-sess.json"), "utf8")).claude_pid).toBe(process.pid);
+  });
+
   it("should not adopt a handoff when it came from a different Claude process", async () => {
     // Arrange
     fs.mkdirSync(path.join(home.hub, "handoff"), { recursive: true });

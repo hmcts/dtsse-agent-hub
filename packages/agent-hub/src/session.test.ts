@@ -7,6 +7,7 @@ import { type TempClaudeHome, tempClaudeHome } from "./__fixtures__/claude-home.
 import {
   acquirePidFile,
   agentName,
+  claudeAncestorPid,
   claudeHome,
   cliCommand,
   conversationId,
@@ -14,6 +15,7 @@ import {
   DEFAULT_CONFIG,
   ensureStateDir,
   findSessionEntry,
+  hookClaudePid,
   hubHome,
   isEnabled,
   log,
@@ -25,6 +27,7 @@ import {
   projectTranscriptPath,
   readJson,
   readPidFile,
+  readProcessLine,
   readText,
   releasePidFile,
   removeFile,
@@ -718,6 +721,44 @@ describe("sessionInfo", () => {
     expect(sessionInfo("sess-renamed", {})).toMatchObject({ name: "hdpi-9653-welsh", nameSource: "user" });
     expect(sessionInfo("sess-auto", {}).nameSource).toBe("derived");
     expect(sessionInfo("sess-derived", {}).nameSource).toBe("derived");
+  });
+});
+
+describe("claudeAncestorPid", () => {
+  const tree: Record<number, { ppid: number; command: string }> = {
+    10: { ppid: 20, command: "bash" },
+    20: { ppid: 30, command: "claude" },
+    30: { ppid: 40, command: "claude" },
+    40: { ppid: 1, command: "zsh" }
+  };
+
+  it("should find the nearest ancestor whose command is claude", () => {
+    expect(claudeAncestorPid(10, (pid) => tree[pid] ?? null)).toBe(20);
+  });
+
+  it("should be null when no ancestor is claude within a few hops", () => {
+    expect(claudeAncestorPid(40, (pid) => tree[pid] ?? null)).toBeNull();
+    expect(claudeAncestorPid(10, (pid) => ({ ppid: pid + 1, command: "bash" }), 3)).toBeNull();
+  });
+
+  it("should be null when a process cannot be read", () => {
+    expect(claudeAncestorPid(10, () => null)).toBeNull();
+  });
+});
+
+describe("readProcessLine", () => {
+  it("should give the parent and the command of a running process", () => {
+    expect(readProcessLine(process.pid)).toMatchObject({ ppid: process.ppid });
+    expect(readProcessLine(DEAD_PID)).toBeNull();
+  });
+});
+
+describe("hookClaudePid", () => {
+  it("should prefer the environment, then the ancestor, then the registry", () => {
+    registry("sess-hook-pid", { pid: 777 });
+    expect(hookClaudePid("sess-hook-pid", { AGENT_HUB_CLAUDE_PID: "4321" }, () => 555)).toBe(4321);
+    expect(hookClaudePid("sess-hook-pid", {}, () => 555)).toBe(555);
+    expect(hookClaudePid("sess-hook-pid", {}, () => null)).toBe(777);
   });
 });
 

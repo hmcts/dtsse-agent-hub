@@ -4812,7 +4812,10 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     const n = hub.calls.length;
 
     // Act
-    const r = await run(["hook", "SessionStart"], { input: JSON.stringify({ session_id: SID, source: "resume" }) });
+    const r = await run(["hook", "SessionStart"], {
+      input: JSON.stringify({ session_id: SID, source: "resume" }),
+      extraEnv: { AGENT_HUB_CLAUDE_PID: String(fakeClaude.pid) }
+    });
 
     // Assert
     expect(r.status).toBe(0);

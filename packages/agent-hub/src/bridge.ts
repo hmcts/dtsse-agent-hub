@@ -112,13 +112,12 @@ export async function runBridge({
     log(sid, "no Claude pid found yet; looking again on each heartbeat");
   }
   const resolveClaudePid = () => {
-    if (claudePid && pidAlive(claudePid)) {
+    if (claudePid) {
       return;
     }
-    const found = sessionInfo(sid, env).pid;
-    if (found && found !== claudePid) {
-      log(sid, claudePid ? `bridge now watching claude pid ${found}` : `found claude pid ${found}`);
-      claudePid = found;
+    claudePid = sessionInfo(sid, env).pid;
+    if (claudePid) {
+      log(sid, `found claude pid ${claudePid}`);
     }
   };
 

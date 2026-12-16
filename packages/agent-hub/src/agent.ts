@@ -13,6 +13,7 @@ import type { Env } from "./env.ts";
 import { CLIENT_FEATURES, sameFeatures } from "./features.ts";
 import { sleep } from "./retry.ts";
 import {
+  claudeAncestorPid,
   conversationId,
   ensureStateDir,
   log,
@@ -447,13 +448,27 @@ export type EnsureBridgeResult = {
   started: boolean;
 };
 
-export async function ensureBridge(sid: string, { env = process.env }: { env?: NodeJS.ProcessEnv } = {}): Promise<EnsureBridgeResult> {
+export async function ensureBridge(
+  sid: string,
+  { env = process.env, ancestor = claudeAncestorPid }: { env?: NodeJS.ProcessEnv; ancestor?: () => number | null } = {}
+): Promise<EnsureBridgeResult> {
+  const envPid = Number.parseInt(env.AGENT_HUB_CLAUDE_PID || "", 10);
+  const claude = Number.isInteger(envPid) ? envPid : ancestor();
   const running = bridgePid(sid);
   if (running) {
-    return { pid: running, started: false };
+    const watched = readPidFile(statePath(sid, "bridge.claude_pid"));
+    if (!claude || !watched || watched === claude || !(await stopBridge(sid))) {
+      return { pid: running, started: false };
+    }
+    log(sid, `stopped bridge pid ${running}, which watched claude pid ${watched} rather than ${claude}`);
   }
   removeFile(statePath(sid, "bridge.stop"));
-  const pid = await spawnDetached(sid, ["bridge", "--session", sid], { env });
+  const pid = await spawnDetached(sid, ["bridge", "--session", sid], { env: claude ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env });
+  if (claude) {
+    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${claude}\n`);
+  } else {
+    removeFile(statePath(sid, "bridge.claude_pid"));
+  }
   log(sid, `spawned bridge pid ${pid}`);
   return { pid, started: true };
 }
