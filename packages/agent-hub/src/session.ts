@@ -433,7 +433,8 @@ export function readProcessLine(pid: number): ProcessLine | null {
     }
   } catch {}
   try {
-    const ps = (columns: string) => execFileSync("ps", ["-o", columns, "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const ps = (columns: string) =>
+      execFileSync("ps", ["-o", columns, "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
     const match = /^(\d+)\s+(.+)$/.exec(ps("ppid=,comm="));
     return match ? { ppid: Number(match[1]), command: path.basename(match[2] as string), argv: ps("args=").split(/\s+/), exe: match[2] } : null;
   } catch {

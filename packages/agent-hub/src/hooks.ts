@@ -74,8 +74,7 @@ export function parseHandoff(value: unknown): Handoff | null {
 // session leaves a handoff keyed by that process so the new one can stay connected.
 function writeHandoff(sid: string, env: Env): void {
   const agent = loadAgent(sid) || {};
-  const live = hookClaudePid(sid, env);
-  const pid = pidAlive(live) ? live : agent.claude_pid || live;
+  const pid = hookClaudePid(sid, env);
   if (!pid) {
     return;
   }

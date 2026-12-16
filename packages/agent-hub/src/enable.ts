@@ -9,12 +9,14 @@ import { requireAzureLogin } from "./az-token.ts";
 import type { Env } from "./env.ts";
 import {
   acquirePidFile,
+  claudeAncestorPid,
   conversationId,
   ensureStateDir,
   findSessionEntry,
   hubHome,
   isEnabled,
   log,
+  ownClaudePid,
   pidAlive,
   readPidFile,
   readText,
@@ -151,6 +153,7 @@ export type MaybeAutoEnableOptions = {
   env?: Env;
   spawn?: SpawnWorker;
   now?: () => number;
+  ancestor?: () => number | null;
 };
 
 /**
@@ -161,7 +164,7 @@ export async function maybeAutoEnable(
   event: string,
   sid: string,
   input: HookInput,
-  { env = process.env, spawn = spawnDetached, now = Date.now }: MaybeAutoEnableOptions = {}
+  { env = process.env, spawn = spawnDetached, now = Date.now, ancestor = claudeAncestorPid }: MaybeAutoEnableOptions = {}
 ): Promise<AutoEnableOutcome> {
   if (!autoEnableOn(env)) {
     return "off";
@@ -196,7 +199,9 @@ export async function maybeAutoEnable(
   if (cwd) {
     args.push("--cwd", cwd);
   }
-  await spawn(sid, args, { env: env as NodeJS.ProcessEnv });
+  // The worker is detached, so it cannot find the Claude process above this hook itself.
+  const claude = ownClaudePid(env, ancestor);
+  await spawn(sid, args, { env: (claude && !env.AGENT_HUB_CLAUDE_PID ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env) as NodeJS.ProcessEnv });
   return "spawned";
 }
 

@@ -151,7 +151,7 @@ describe("maybeAutoEnable", () => {
 
     // Act
     for (const source of ["startup", "resume", "clear", "compact"]) {
-      expect(await maybeAutoEnable("SessionStart", "on-sess", { source, cwd: "/some/dir" }, { env: ON, spawn }), source).toBe("spawned");
+      expect(await maybeAutoEnable("SessionStart", "on-sess", { source, cwd: "/some/dir" }, { env: ON, spawn, ancestor: () => null }), source).toBe("spawned");
     }
 
     // Assert
@@ -160,6 +160,18 @@ describe("maybeAutoEnable", () => {
     expect(calls[0]?.opts.env).toBe(ON);
     expect(fs.existsSync(stateFile("on-sess", "auto-enable.last"))).toBe(true);
     expect(fs.existsSync(stateFile("on-sess", "enabled"))).toBe(false);
+  });
+
+  it("should give the worker the hook's Claude pid, which it cannot find from where it is detached", async () => {
+    // Arrange
+    registry("pid-sess", { kind: "interactive" });
+    const { calls, spawn } = spawnStub();
+
+    // Act
+    await maybeAutoEnable("SessionStart", "pid-sess", { source: "startup" }, { env: ON, spawn, ancestor: () => 31337 });
+
+    // Assert
+    expect(calls[0]?.opts.env).toEqual({ ...ON, AGENT_HUB_CLAUDE_PID: "31337" });
   });
 
   it("should take the working directory from the session registry when the hook gave none", async () => {

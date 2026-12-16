@@ -827,6 +827,30 @@ describe("runBridge", () => {
     }
   });
 
+  it("should not mark the agent offline when it is stopped after being retired", async () => {
+    // Arrange
+    const bridge = await startBridge({ pingMs: 5000 });
+    fs.writeFileSync(statePath(bridge.sid, `bridge.retired.${process.pid}`), "");
+
+    // Act
+    await bridge.stop();
+
+    // Assert
+    expect(bridge.hub.calls.some((c) => c.path === `/api/agent/${bridge.agentId}/offline`)).toBe(false);
+    expect(fs.existsSync(statePath(bridge.sid, `bridge.retired.${process.pid}`))).toBe(false);
+  });
+
+  it("should mark the agent offline when it is stopped without being retired", async () => {
+    // Arrange
+    const bridge = await startBridge({ pingMs: 5000 });
+
+    // Act
+    await bridge.stop();
+
+    // Assert
+    expect(bridge.hub.calls.some((c) => c.path === `/api/agent/${bridge.agentId}/offline`)).toBe(true);
+  });
+
   it("should upload the transcript as lines are appended and once more as it stops, when it is running", async () => {
     // Arrange
     const line = (text: string) =>
