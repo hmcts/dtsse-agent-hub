@@ -119,6 +119,12 @@ const readBody = (text: string): ApiErrorBody | null => {
 // any slice of one is markup in a log; the body is still on the error for a caller that wants it.
 const isErrorPage = (body: ApiErrorBody | null): boolean => typeof body?.error === "string" && body.error.trimStart().startsWith("<");
 
+// A 403 that is a page, not the hub's `{ error }`, never came from the hub: the web application firewall in front
+// of it answers that way when a request's text looks like SQL, HTML or a shell command. Said outright, because
+// the bare status reads as a permission the caller lacks.
+const FIREWALL_BLOCK =
+  ", blocked before it reached the hub, most likely by the web application firewall reacting to something in the text sent (words that look like SQL, HTML or a shell command). Rewording that text may get it through; this is not a permission the conversation lacks.";
+
 /** Why no request could be signed: no credential, or the token provider failed. Nothing reached the hub. */
 export class CredentialError extends Error {}
 
@@ -130,7 +136,7 @@ export class ApiError extends Error {
     // Bounded like the text bodies `readBody` keeps, because a service's own `error` is not length-checked either
     // and this message is what reaches a log.
     const said = body?.error && !isErrorPage(body) ? ` ${String(body.error).slice(0, BODY_TEXT_MAX)}` : "";
-    super(`${method} ${path} failed: ${status}${said}`);
+    super(`${method} ${path} failed: ${status}${status === 403 && isErrorPage(body) ? FIREWALL_BLOCK : said}`);
     this.status = status;
     this.body = body;
   }

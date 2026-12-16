@@ -668,6 +668,47 @@ describe("createApi requests", () => {
     expect(error.body).toEqual({ error: "<html>gateway timeout</html>" });
   });
 
+  it("should say the firewall blocked the request when a 403 answers with a page", async () => {
+    // Arrange
+    const { fetchImpl } = recordingFetch(() => new Response(ERROR_PAGE, { status: 403 }));
+    const stubbed = createApi({ env: {}, baseUrl: "https://hub.example.net", devUser: DEV_USER, fetchImpl });
+
+    // Act
+    const error = await stubbed.agents().catch((e) => e);
+
+    // Assert
+    expect(error.status).toBe(403);
+    expect(error.body.error).toBe(ERROR_PAGE);
+    expect(error.message).toContain("failed: 403, blocked before it reached the hub");
+    expect(error.message).toContain("web application firewall");
+    expect(error.message).toContain("not a permission the conversation lacks");
+    expect(error.message).not.toContain("<");
+  });
+
+  it("should keep the hub's own message when a 403 answers with its JSON error", async () => {
+    // Arrange
+    const { fetchImpl } = recordingFetch(() => Response.json({ error: "you may not read that" }, { status: 403 }));
+    const stubbed = createApi({ env: {}, baseUrl: "https://hub.example.net", devUser: DEV_USER, fetchImpl });
+
+    // Act
+    const error = await stubbed.agents().catch((e) => e);
+
+    // Assert
+    expect(error.message).toMatch(/failed: 403 you may not read that$/);
+  });
+
+  it("should leave a non-403 page without a message of its own", async () => {
+    // Arrange
+    const { fetchImpl } = recordingFetch(() => new Response(ERROR_PAGE, { status: 502 }));
+    const stubbed = createApi({ env: {}, baseUrl: "https://hub.example.net", devUser: DEV_USER, fetchImpl });
+
+    // Act
+    const error = await stubbed.agents().catch((e) => e);
+
+    // Assert
+    expect(error.message).toMatch(/failed: 502$/);
+  });
+
   it("should read a JSON body that is not an object as text, rather than call it the contract's error", async () => {
     // Arrange: `502` parses as JSON, and handing a caller a number typed as `{ error }` would be a lie
     const { fetchImpl } = recordingFetch(() => new Response("502", { status: 502 }));

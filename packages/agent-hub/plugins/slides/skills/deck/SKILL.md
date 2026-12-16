@@ -55,6 +55,11 @@ Also ask for any pictures they want used, as files. Don't start the outline unti
    - "a deck uses at most … bytes of pictures": the pictures the latest version names, with any uploaded in the last
      hour, are at the limit. Put a version without the pictures you are replacing first, then put the one with the
      new pictures; if it is still refused, the old ones were uploaded under an hour ago, so tell the person.
+   - "blocked before it reached the hub, most likely by the web application firewall": the hub's firewall refused
+     some text in the outline. Find the wording likely to have triggered it: SQL-like phrases such as "is null",
+     "select … from" or "drop table", angle-bracket tags, shell commands. Reword it, build and put again; if it is
+     still blocked, tell the person the hub's firewall refused the deck's text. Never say it is a permission
+     someone must grant.
    - "published the slide deck as version N, but its .pptx did not reach the hub": the outline is saved and only
      the file is missing. Do not run `deck put` again, which would publish another version. Run the command the
      message gives, `agent-hub deck pptx deck/<name>.pptx --version N`, which sends the `.pptx` alone.
