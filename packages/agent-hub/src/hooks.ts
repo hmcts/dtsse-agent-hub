@@ -89,14 +89,14 @@ function writeHandoff(sid: string, env: Env): void {
   });
 }
 
-function adoptHandoff(sid: string): Handoff | null {
+function adoptHandoff(sid: string, env: Env): Handoff | null {
   let names: string[];
   try {
     names = fs.readdirSync(handoffDir());
   } catch {
     return null;
   }
-  const pid = sessionInfo(sid).pid;
+  const pid = hookClaudePid(sid, env);
   let adopted: Handoff | null = null;
   for (const name of names) {
     const file = path.join(handoffDir(), name);
@@ -369,7 +369,7 @@ export async function runHook(
   const note = event === "SessionStart" ? withNote(reposNote(env), webServersNote(env)) : "";
 
   if (!isEnabled(sid)) {
-    if (event === "SessionStart" && input.source === "clear" && adoptHandoff(sid)) {
+    if (event === "SessionStart" && input.source === "clear" && adoptHandoff(sid, env)) {
       log(sid, "SessionStart: adopted comms from the session before /clear");
     } else {
       if ((await maybeAutoEnable(event, sid, input, { env, spawn })) === "spawned") {

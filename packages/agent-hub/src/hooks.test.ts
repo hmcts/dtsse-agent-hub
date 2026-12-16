@@ -299,6 +299,22 @@ describe("runHook", () => {
     expect(JSON.parse(fs.readFileSync(path.join(home.hub, "handoff", "resumed-sess.json"), "utf8")).claude_pid).toBe(process.pid);
   });
 
+  it("should adopt a handoff for the live Claude process when the registry has no entry for the new session yet", async () => {
+    // Arrange
+    fs.mkdirSync(path.join(home.hub, "handoff"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home.hub, "handoff", "early.json"),
+      JSON.stringify({ from: "early", claude_pid: process.pid, topics: ["pcs-api"], at: Date.now() })
+    );
+
+    // Act
+    const started = await hookText("SessionStart", { session_id: "no-entry-yet", source: "clear" }, { AGENT_HUB_CLAUDE_PID: String(process.pid) });
+
+    // Assert
+    expect(started).toMatch(/comms are enabled/);
+    expect(JSON.parse(fs.readFileSync(path.join(home.hub, "no-entry-yet", "agent.json"), "utf8")).handed_off_from).toBe("early");
+  });
+
   it("should not adopt a handoff when it came from a different Claude process", async () => {
     // Arrange
     fs.mkdirSync(path.join(home.hub, "handoff"), { recursive: true });

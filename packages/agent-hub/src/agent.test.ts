@@ -600,7 +600,7 @@ describe("ensureBridge", () => {
     expect(fs.readFileSync(statePath(sid, "bridge.claude_pid"), "utf8").trim()).toBe("31337");
   });
 
-  it("should replace a live bridge that watches another Claude process with one for the hook's", async () => {
+  it("should replace a live bridge whose Claude process has exited with one for the hook's", async () => {
     // Arrange
     const sid = "sess-ensure-bridge-handover";
     ensureStateDir(sid);
@@ -608,7 +608,7 @@ describe("ensureBridge", () => {
     const cli = path.join(home.root, "bridge-handover.mjs");
     fs.writeFileSync(cli, 'process.stdout.write("fresh bridge\\n");\n');
     fs.writeFileSync(statePath(sid, "bridge.pid"), `${old.pid}\n`);
-    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), "111\n");
+    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${DEAD_PID}\n`);
     const exited = new Promise((resolve) => old.once("exit", resolve));
 
     try {
@@ -626,15 +626,18 @@ describe("ensureBridge", () => {
     }
   });
 
-  it("should leave a live bridge alone when it watches the hook's Claude process", async () => {
+  it("should leave a live bridge alone when it watches a live Claude process, even another than the hook's, without walking the ancestors", async () => {
     // Arrange
     const sid = "sess-ensure-bridge-same";
     ensureStateDir(sid);
     fs.writeFileSync(statePath(sid, "bridge.pid"), `${process.pid}\n`);
-    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), "222\n");
+    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${process.ppid}\n`);
+    const ancestor = () => {
+      throw new Error("the ancestors should not be walked");
+    };
 
     // Act & Assert
-    expect(await ensureBridge(sid, { env: { ...process.env, AGENT_HUB_CLAUDE_PID: undefined }, ancestor: () => 222 })).toEqual({
+    expect(await ensureBridge(sid, { env: { ...process.env, AGENT_HUB_CLAUDE_PID: "222" }, ancestor })).toEqual({
       pid: process.pid,
       started: false
     });

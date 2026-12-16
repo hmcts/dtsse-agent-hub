@@ -17,10 +17,12 @@ import {
   findSessionEntry,
   hookClaudePid,
   hubHome,
+  isClaudeProcess,
   isEnabled,
   log,
   logPath,
   nameSlug,
+  type ProcessLine,
   parseSessionEntry,
   pidAlive,
   projectDir,
@@ -743,6 +745,30 @@ describe("claudeAncestorPid", () => {
 
   it("should be null when a process cannot be read", () => {
     expect(claudeAncestorPid(10, () => null)).toBeNull();
+  });
+});
+
+describe("isClaudeProcess", () => {
+  it("should recognise the claude executable, the npm package's script and the native installer's versioned binary", () => {
+    expect(isClaudeProcess({ ppid: 1, command: "claude" })).toBe(true);
+    expect(isClaudeProcess({ ppid: 1, command: "node", argv: ["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", "-r", "x"] })).toBe(true);
+    expect(isClaudeProcess({ ppid: 1, command: "2.1.5", argv: ["/home/u/.local/share/claude/versions/2.1.5"] })).toBe(true);
+    expect(isClaudeProcess({ ppid: 1, command: "2.1.5", exe: "/Users/u/.local/share/claude/versions/2.1.5" })).toBe(true);
+  });
+
+  it("should not recognise other processes", () => {
+    expect(isClaudeProcess({ ppid: 1, command: "node", argv: ["node", "/srv/app/server.js"] })).toBe(false);
+    expect(isClaudeProcess({ ppid: 1, command: "bash", argv: ["bash", "-lc", "claude-wrapper"] })).toBe(false);
+  });
+});
+
+describe("claudeAncestorPid with the other shapes", () => {
+  it("should stop at a node process running the npm package", () => {
+    const tree: Record<number, ProcessLine> = {
+      10: { ppid: 20, command: "bash", argv: ["bash"] },
+      20: { ppid: 40, command: "node", argv: ["node", "/x/@anthropic-ai/claude-code/cli.js"] }
+    };
+    expect(claudeAncestorPid(10, (pid) => tree[pid] ?? null)).toBe(20);
   });
 });
 

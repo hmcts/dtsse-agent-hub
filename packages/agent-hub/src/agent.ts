@@ -18,6 +18,7 @@ import {
   ensureStateDir,
   log,
   type NameSource,
+  ownClaudePid,
   pidAlive,
   projectDir,
   readJson,
@@ -443,6 +444,19 @@ export function bridgePid(sid: string): number | null {
   return pid && pidAlive(pid) ? pid : null;
 }
 
+// A bridge whose Claude process has gone stops on its next heartbeat; this asks it to now and frees its pid file for
+// the bridge that replaces it, which a late exit cannot remove: a bridge only releases a pid file it owns.
+async function retireBridge(sid: string, pid: number, waitMs = 300): Promise<void> {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {}
+  const deadline = Date.now() + waitMs;
+  while (pidAlive(pid) && Date.now() < deadline) {
+    await sleep(25);
+  }
+  removeFile(statePath(sid, "bridge.pid"));
+}
+
 export type EnsureBridgeResult = {
   pid: number;
   started: boolean;
@@ -452,15 +466,15 @@ export async function ensureBridge(
   sid: string,
   { env = process.env, ancestor = claudeAncestorPid }: { env?: NodeJS.ProcessEnv; ancestor?: () => number | null } = {}
 ): Promise<EnsureBridgeResult> {
-  const envPid = Number.parseInt(env.AGENT_HUB_CLAUDE_PID || "", 10);
-  const claude = Number.isInteger(envPid) ? envPid : ancestor();
   const running = bridgePid(sid);
+  const watched = running ? readPidFile(statePath(sid, "bridge.claude_pid")) : null;
+  if (running && (!watched || pidAlive(watched))) {
+    return { pid: running, started: false };
+  }
+  const claude = ownClaudePid(env, ancestor);
   if (running) {
-    const watched = readPidFile(statePath(sid, "bridge.claude_pid"));
-    if (!claude || !watched || watched === claude || !(await stopBridge(sid))) {
-      return { pid: running, started: false };
-    }
-    log(sid, `stopped bridge pid ${running}, which watched claude pid ${watched} rather than ${claude}`);
+    await retireBridge(sid, running);
+    log(sid, `replaced bridge pid ${running}, which watched claude pid ${watched}, which has exited`);
   }
   removeFile(statePath(sid, "bridge.stop"));
   const pid = await spawnDetached(sid, ["bridge", "--session", sid], { env: claude ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env });
