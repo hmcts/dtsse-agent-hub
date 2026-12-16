@@ -2,7 +2,7 @@
 // detached worker is started. Everything here tolerates unreadable or garbage state and reports it as absent: a
 // hook must never fail the session, and these files may have been written by an older version of this client
 // installed on the same machine.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -156,6 +156,8 @@ export type SessionEntry = {
   name?: string;
   nameSource?: string;
   messagingSocketPath?: string;
+  startedAt?: number;
+  updatedAt?: number;
 };
 
 export function parseSessionEntry(value: unknown): SessionEntry | null {
@@ -170,10 +172,26 @@ export function parseSessionEntry(value: unknown): SessionEntry | null {
     kind: asNonEmptyString(raw.kind),
     name: asNonEmptyString(raw.name),
     nameSource: asNonEmptyString(raw.nameSource),
-    messagingSocketPath: asNonEmptyString(raw.messagingSocketPath)
+    messagingSocketPath: asNonEmptyString(raw.messagingSocketPath),
+    startedAt: typeof raw.startedAt === "number" && Number.isFinite(raw.startedAt) ? raw.startedAt : undefined,
+    updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : undefined
   };
 }
 
+function entryRecency(entry: SessionEntry): number {
+  return Math.max(entry.updatedAt ?? 0, entry.startedAt ?? 0);
+}
+
+function newerEntry(a: SessionEntry, b: SessionEntry): boolean {
+  const byRecency = entryRecency(a) - entryRecency(b);
+  return byRecency !== 0 ? byRecency > 0 : (a.pid ?? 0) > (b.pid ?? 0);
+}
+
+/**
+ * A resumed session leaves its earlier process's entry in the registry beside the new one, so several can name one
+ * session. The entry whose process is alive wins, the most recently written among those (the higher pid when equally
+ * recent), and the most recent dead one only when none is alive.
+ */
 export function findSessionEntry(sid: string): SessionEntry | null {
   const dir = path.join(claudeHome(), "sessions");
   let names: string[];
@@ -182,16 +200,23 @@ export function findSessionEntry(sid: string): SessionEntry | null {
   } catch {
     return null;
   }
+  let best: SessionEntry | null = null;
+  let bestAlive = false;
   for (const name of names) {
     if (!name.endsWith(".json")) {
       continue;
     }
     const entry = parseSessionEntry(readJson(path.join(dir, name)));
-    if (entry && entry.sessionId === sid) {
-      return entry;
+    if (entry?.sessionId !== sid) {
+      continue;
+    }
+    const alive = pidAlive(entry.pid);
+    if (!best || (alive && !bestAlive) || (alive === bestAlive && newerEntry(entry, best))) {
+      best = entry;
+      bestAlive = alive;
     }
   }
-  return null;
+  return best;
 }
 
 /**
@@ -367,6 +392,98 @@ export function pidAlive(pid: number | null | undefined): boolean {
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+export type ProcessLine = {
+  ppid: number;
+  /** The executable's basename. */
+  command: string;
+  /** The whole command line, where it could be read. */
+  argv?: string[];
+  /** The executable's resolved path, where it could be read. */
+  exe?: string;
+};
+
+const CLAUDE_VERSIONS_DIR = /[\\/]claude[\\/]versions[\\/]/;
+
+/** Claude Code runs as `claude`, as `node` on the npm package's script, or as a versioned binary of the native installer. */
+export function isClaudeProcess(line: ProcessLine): boolean {
+  return (
+    line.command === "claude" ||
+    Boolean(line.argv?.some((arg) => arg.includes("@anthropic-ai/claude-code"))) ||
+    CLAUDE_VERSIONS_DIR.test(line.exe || "") ||
+    CLAUDE_VERSIONS_DIR.test(line.argv?.[0] || "")
+  );
+}
+
+function readProcLine(pid: number): ProcessLine | null {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const open = stat.indexOf("(");
+    const close = stat.lastIndexOf(")");
+    const ppid = Number.parseInt(stat.slice(close + 2).split(" ")[1] || "", 10);
+    if (open < 0 || close <= open || !Number.isInteger(ppid)) {
+      return null;
+    }
+    const argv = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    let exe: string | undefined;
+    try {
+      exe = fs.readlinkSync(`/proc/${pid}/exe`);
+    } catch {}
+    return { ppid, command: path.basename(argv[0] || "") || stat.slice(open + 1, close), argv, exe };
+  } catch {
+    return null;
+  }
+}
+
+function readPsLine(pid: number): ProcessLine | null {
+  const psPath = ["/bin/ps", "/usr/bin/ps"].find((candidate) => fs.existsSync(candidate));
+  if (!psPath) {
+    return null;
+  }
+  try {
+    const ps = (columns: string) =>
+      execFileSync(psPath, ["-o", columns, "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
+    const out = ps("ppid=,comm=");
+    const split = out.search(/\s/);
+    const ppid = Number(out.slice(0, split));
+    const comm = out.slice(split).trim();
+    return split > 0 && Number.isInteger(ppid) && comm ? { ppid, command: path.basename(comm), argv: ps("args=").split(/\s+/), exe: comm } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Linux reads /proc; elsewhere `ps`.
+export function readProcessLine(pid: number): ProcessLine | null {
+  return readProcLine(pid) ?? readPsLine(pid);
+}
+
+/** The nearest Claude Code process among the process's ancestors: the one whose hook this is. */
+export function claudeAncestorPid(start: number = process.ppid, read: (pid: number) => ProcessLine | null = readProcessLine, maxHops = 6): number | null {
+  let pid = start;
+  for (let hop = 0; hop < maxHops && pid > 1; hop++) {
+    const line = read(pid);
+    if (!line) {
+      return null;
+    }
+    if (isClaudeProcess(line)) {
+      return pid;
+    }
+    pid = line.ppid;
+  }
+  return null;
+}
+
+/** The Claude process a hook runs under, without the registry: what the launcher exported, else the ancestor. */
+export function ownClaudePid(env: Env = process.env, ancestor: () => number | null = claudeAncestorPid): number | null {
+  const envPid = Number.parseInt(env.AGENT_HUB_CLAUDE_PID || "", 10);
+  return Number.isInteger(envPid) ? envPid : ancestor();
+}
+
+/** `ownClaudePid`, then the registry's entry for the session. */
+export function hookClaudePid(sid: string, env: Env = process.env, ancestor: () => number | null = claudeAncestorPid): number | null {
+  return ownClaudePid(env, ancestor) ?? sessionInfo(sid, env).pid;
 }
 
 export function readPidFile(file: string): number | null {

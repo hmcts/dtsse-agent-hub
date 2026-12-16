@@ -15,7 +15,20 @@ import { CLIENT_FEATURES, sameFeatures } from "./features.ts";
 import { asRecord, parseAssistantFrame, parseAssistantProduct, parseDirectEventMessage } from "./frames.ts";
 import { describeInbound, type InboundOptions, type InboundResult, inboundAccepted, inboundFix } from "./inbound.ts";
 import { RAPID_CLOSE_MS, type ReconnectDecision, type ReconnectTiming, reconnectDelay } from "./reconnect.ts";
-import { acquirePidFile, conversationId, isEnabled, log, pidAlive, readJson, readText, releasePidFile, sessionInfo, statePath, writeJson } from "./session.ts";
+import {
+  acquirePidFile,
+  conversationId,
+  isEnabled,
+  log,
+  pidAlive,
+  readJson,
+  readPidFile,
+  readText,
+  releasePidFile,
+  sessionInfo,
+  statePath,
+  writeJson
+} from "./session.ts";
 import { collectSkills, type SkillListing, skillsHash } from "./skills.ts";
 import { deliverToSocket, NO_MESSAGING_TOKEN } from "./socket.ts";
 import { createSseParser, type SseEvent } from "./sse.ts";
@@ -203,6 +216,13 @@ export async function runBridge({
     return stopped;
   }
 
+  // A bridge started for another Claude process has recorded its pid for the session, so this one is being replaced and
+  // leaves what they share, the agent's presence and transcript, to it.
+  function takenOver(): boolean {
+    const recorded = readPidFile(statePath(sid, "bridge.claude_pid"));
+    return Boolean(claudePid && recorded && recorded !== claudePid);
+  }
+
   async function doShutdown(reason: string): Promise<void> {
     stopping = true;
     log(sid, `bridge stopping: ${reason}`);
@@ -210,6 +230,10 @@ export async function runBridge({
     clearInterval(transcriptTimer);
     controller?.abort();
     wake?.();
+    if (takenOver()) {
+      releasePidFile(pidFile);
+      return;
+    }
     // A final upload of the last turn, bounded so the stop still finishes within stopBridge's wait.
     const deadline = Date.now() + 1500;
     if (transcriptRun) {
@@ -223,7 +247,7 @@ export async function runBridge({
     if (!transcriptRun && Date.now() < deadline) {
       await syncTranscript({ deadline });
     }
-    if (agent?.agent_id) {
+    if (agent?.agent_id && !takenOver()) {
       try {
         await api.offline(agent.agent_id, { timeoutMs: 5000 });
       } catch (e) {

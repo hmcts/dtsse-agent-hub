@@ -57,6 +57,7 @@
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "semver": "7.8.6",
     "server-only": "0.0.1",
     "undici": "8.12.4",
     "zod": "4.6.7"
@@ -91,9 +92,11 @@
   "resolutions": {
     "@azure/identity": "4.14.1",
     "@opentelemetry/instrumentation-http": "0.222.0",
+    "@typespec/ts-http-runtime": "0.3.11",
     "applicationinsights": "3.17.0",
     "effect": "3.22.4",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "semver": "7.8.6"
   },
   "dependenciesMeta": {
     "@prisma/engines": {

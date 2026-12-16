@@ -7,6 +7,7 @@ import { type TempClaudeHome, tempClaudeHome } from "./__fixtures__/claude-home.
 import {
   acquirePidFile,
   agentName,
+  claudeAncestorPid,
   claudeHome,
   cliCommand,
   conversationId,
@@ -14,17 +15,21 @@ import {
   DEFAULT_CONFIG,
   ensureStateDir,
   findSessionEntry,
+  hookClaudePid,
   hubHome,
+  isClaudeProcess,
   isEnabled,
   log,
   logPath,
   nameSlug,
+  type ProcessLine,
   parseSessionEntry,
   pidAlive,
   projectDir,
   projectTranscriptPath,
   readJson,
   readPidFile,
+  readProcessLine,
   readText,
   releasePidFile,
   removeFile,
@@ -77,6 +82,14 @@ afterAll(() => {
 
 function registry(sid: string, fields: Record<string, unknown>) {
   fs.writeFileSync(path.join(home.claude, "sessions", `${sid}.json`), JSON.stringify({ pid: 1, sessionId: sid, ...fields }));
+}
+
+// One registry file per entry, as Claude Code writes one per process; a resumed session has several for one id.
+let entryCount = 0;
+function registryEntries(sid: string, entries: Record<string, unknown>[]) {
+  for (const fields of entries) {
+    fs.writeFileSync(path.join(home.claude, "sessions", `entry-${++entryCount}.json`), JSON.stringify({ sessionId: sid, ...fields }));
+  }
 }
 
 function transcript(file: string, entries: unknown[]) {
@@ -387,6 +400,48 @@ describe("findSessionEntry", () => {
     expect(findSessionEntry("sess-find")).toMatchObject({ sessionId: "sess-find", name: "hmcts-a1", cwd: "/w/a", pid: 1 });
   });
 
+  it("should choose the live entry when a resumed session left a dead one behind", () => {
+    registryEntries("sess-resumed", [
+      { pid: DEAD_PID, name: "old", startedAt: 2000 },
+      { pid: process.pid, name: "new", startedAt: 1000 }
+    ]);
+    expect(findSessionEntry("sess-resumed")).toMatchObject({ pid: process.pid, name: "new" });
+  });
+
+  it("should choose the most recently updated entry when several are alive, whichever is listed first", () => {
+    const older = { pid: process.pid, name: "older", updatedAt: 1 };
+    const newer = { pid: process.ppid, name: "newer", updatedAt: 5 };
+    registryEntries("sess-two-live", [older, newer]);
+    registryEntries("sess-two-live-reversed", [newer, older]);
+    expect(findSessionEntry("sess-two-live")).toMatchObject({ name: "newer" });
+    expect(findSessionEntry("sess-two-live-reversed")).toMatchObject({ name: "newer" });
+  });
+
+  it("should weigh the later of startedAt and updatedAt as an entry's recency", () => {
+    registryEntries("sess-recency", [
+      { pid: process.pid, name: "started-late", startedAt: 9, updatedAt: 2 },
+      { pid: process.ppid, name: "updated-mid", startedAt: 1, updatedAt: 5 }
+    ]);
+    expect(findSessionEntry("sess-recency")).toMatchObject({ name: "started-late" });
+  });
+
+  it("should choose the higher pid when entries are equally recent", () => {
+    const [low, high] = [process.pid, process.ppid].sort((a, b) => a - b);
+    registryEntries("sess-tie", [
+      { pid: high, name: "high", startedAt: 3 },
+      { pid: low, name: "low", startedAt: 3 }
+    ]);
+    expect(findSessionEntry("sess-tie")).toMatchObject({ name: "high" });
+  });
+
+  it("should return the most recent dead entry when none is alive", () => {
+    registryEntries("sess-all-dead", [
+      { pid: DEAD_PID, name: "first", startedAt: 1 },
+      { pid: DEAD_PID - 1, name: "second", startedAt: 2 }
+    ]);
+    expect(findSessionEntry("sess-all-dead")).toMatchObject({ name: "second" });
+  });
+
   it("should be null when no entry names the session", () => {
     expect(findSessionEntry("sess-unregistered")).toBeNull();
   });
@@ -605,6 +660,27 @@ describe("sessionInfo", () => {
     });
   });
 
+  it("should report the live process of a resumed session when the entry before it is dead", () => {
+    registryEntries("sess-info-resumed", [
+      { pid: DEAD_PID, name: "hmcts-r", startedAt: 5000 },
+      { pid: process.pid, startedAt: 1 }
+    ]);
+    expect(sessionInfo("sess-info-resumed", {}).pid).toBe(process.pid);
+  });
+
+  it("should report the most recent entry's process id when every entry for the session is dead", () => {
+    registryEntries("sess-info-dead", [
+      { pid: DEAD_PID, name: "hmcts-d", startedAt: 1 },
+      { pid: DEAD_PID - 1, startedAt: 2 }
+    ]);
+    expect(sessionInfo("sess-info-dead", {}).pid).toBe(DEAD_PID - 1);
+  });
+
+  it("should prefer the environment's process id when a live registry entry exists", () => {
+    registry("sess-info-env", { pid: process.pid });
+    expect(sessionInfo("sess-info-env", { AGENT_HUB_CLAUDE_PID: "4321" }).pid).toBe(4321);
+  });
+
   it("should fall back to the registry's process id and socket", () => {
     registry("sess-info-2", { pid: 1234, name: "hmcts-i2", cwd: "/w/i2", messagingSocketPath: "/sock/registry" });
     expect(sessionInfo("sess-info-2", {})).toMatchObject({ pid: 1234, socketPath: "/sock/registry" });
@@ -634,6 +710,68 @@ describe("sessionInfo", () => {
     expect(sessionInfo("sess-renamed", {})).toMatchObject({ name: "hdpi-9653-welsh", nameSource: "user" });
     expect(sessionInfo("sess-auto", {}).nameSource).toBe("derived");
     expect(sessionInfo("sess-derived", {}).nameSource).toBe("derived");
+  });
+});
+
+describe("claudeAncestorPid", () => {
+  const tree: Record<number, { ppid: number; command: string }> = {
+    10: { ppid: 20, command: "bash" },
+    20: { ppid: 30, command: "claude" },
+    30: { ppid: 40, command: "claude" },
+    40: { ppid: 1, command: "zsh" }
+  };
+
+  it("should find the nearest ancestor whose command is claude", () => {
+    expect(claudeAncestorPid(10, (pid) => tree[pid] ?? null)).toBe(20);
+  });
+
+  it("should be null when no ancestor is claude within a few hops", () => {
+    expect(claudeAncestorPid(40, (pid) => tree[pid] ?? null)).toBeNull();
+    expect(claudeAncestorPid(10, (pid) => ({ ppid: pid + 1, command: "bash" }), 3)).toBeNull();
+  });
+
+  it("should be null when a process cannot be read", () => {
+    expect(claudeAncestorPid(10, () => null)).toBeNull();
+  });
+});
+
+describe("isClaudeProcess", () => {
+  it("should recognise the claude executable, the npm package's script and the native installer's versioned binary", () => {
+    expect(isClaudeProcess({ ppid: 1, command: "claude" })).toBe(true);
+    expect(isClaudeProcess({ ppid: 1, command: "node", argv: ["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", "-r", "x"] })).toBe(true);
+    expect(isClaudeProcess({ ppid: 1, command: "2.1.5", argv: ["/home/u/.local/share/claude/versions/2.1.5"] })).toBe(true);
+    expect(isClaudeProcess({ ppid: 1, command: "2.1.5", exe: "/Users/u/.local/share/claude/versions/2.1.5" })).toBe(true);
+  });
+
+  it("should not recognise other processes", () => {
+    expect(isClaudeProcess({ ppid: 1, command: "node", argv: ["node", "/srv/app/server.js"] })).toBe(false);
+    expect(isClaudeProcess({ ppid: 1, command: "bash", argv: ["bash", "-lc", "claude-wrapper"] })).toBe(false);
+  });
+});
+
+describe("claudeAncestorPid with the other shapes", () => {
+  it("should stop at a node process running the npm package", () => {
+    const tree: Record<number, ProcessLine> = {
+      10: { ppid: 20, command: "bash", argv: ["bash"] },
+      20: { ppid: 40, command: "node", argv: ["node", "/x/@anthropic-ai/claude-code/cli.js"] }
+    };
+    expect(claudeAncestorPid(10, (pid) => tree[pid] ?? null)).toBe(20);
+  });
+});
+
+describe("readProcessLine", () => {
+  it("should give the parent and the command of a running process", () => {
+    expect(readProcessLine(process.pid)).toMatchObject({ ppid: process.ppid });
+    expect(readProcessLine(DEAD_PID)).toBeNull();
+  });
+});
+
+describe("hookClaudePid", () => {
+  it("should prefer the environment, then the ancestor, then the registry", () => {
+    registry("sess-hook-pid", { pid: 777 });
+    expect(hookClaudePid("sess-hook-pid", { AGENT_HUB_CLAUDE_PID: "4321" }, () => 555)).toBe(4321);
+    expect(hookClaudePid("sess-hook-pid", {}, () => 555)).toBe(555);
+    expect(hookClaudePid("sess-hook-pid", {}, () => null)).toBe(777);
   });
 });
 

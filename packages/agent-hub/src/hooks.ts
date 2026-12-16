@@ -16,6 +16,7 @@ import { retryableByStatus, withRetry } from "./retry.ts";
 import {
   conversationId,
   ensureStateDir,
+  hookClaudePid,
   hubHome,
   isEnabled,
   log,
@@ -71,9 +72,9 @@ export function parseHandoff(value: unknown): Handoff | null {
 
 // /clear ends one session id and starts another in the same Claude process. The old
 // session leaves a handoff keyed by that process so the new one can stay connected.
-function writeHandoff(sid: string): void {
+function writeHandoff(sid: string, env: Env): void {
   const agent = loadAgent(sid) || {};
-  const pid = agent.claude_pid || sessionInfo(sid).pid;
+  const pid = hookClaudePid(sid, env);
   if (!pid) {
     return;
   }
@@ -87,14 +88,14 @@ function writeHandoff(sid: string): void {
   });
 }
 
-function adoptHandoff(sid: string): Handoff | null {
+function adoptHandoff(sid: string, env: Env): Handoff | null {
   let names: string[];
   try {
     names = fs.readdirSync(handoffDir());
   } catch {
     return null;
   }
-  const pid = sessionInfo(sid).pid;
+  const pid = hookClaudePid(sid, env);
   let adopted: Handoff | null = null;
   for (const name of names) {
     const file = path.join(handoffDir(), name);
@@ -367,7 +368,7 @@ export async function runHook(
   const note = event === "SessionStart" ? withNote(reposNote(env), webServersNote(env)) : "";
 
   if (!isEnabled(sid)) {
-    if (event === "SessionStart" && input.source === "clear" && adoptHandoff(sid)) {
+    if (event === "SessionStart" && input.source === "clear" && adoptHandoff(sid, env)) {
       log(sid, "SessionStart: adopted comms from the session before /clear");
     } else {
       if ((await maybeAutoEnable(event, sid, input, { env, spawn })) === "spawned") {
@@ -381,7 +382,7 @@ export async function runHook(
 
   switch (event) {
     case "SessionStart": {
-      const { pid, started } = await ensureBridge(sid);
+      const { pid, started } = await ensureBridge(sid, { env });
       log(sid, `SessionStart(${input.source || "?"}): bridge ${started ? "started" : "running"} pid ${pid}`);
       const name = sessionInfo(sid).name;
       if (conversationId(env)) {
@@ -401,7 +402,7 @@ export async function runHook(
     }
     case "UserPromptSubmit": {
       fs.writeFileSync(statePath(sid, "status"), "busy\n");
-      await ensureBridge(sid);
+      await ensureBridge(sid, { env });
       return "";
     }
     // Synchronous, unlike UserPromptSubmit: an async hook cannot add context. Returns the documented
@@ -435,7 +436,7 @@ export async function runHook(
     }
     case "SessionEnd": {
       if (input.reason === "clear") {
-        writeHandoff(sid);
+        writeHandoff(sid, env);
       }
       const hadBridge = Boolean(bridgePid(sid));
       const stopped = await stopBridge(sid, { waitMs: 2500 });
