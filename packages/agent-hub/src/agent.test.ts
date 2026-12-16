@@ -558,14 +558,36 @@ describe("bridgePid", () => {
   });
 });
 
+// A stand-in for the CLI that a spawned bridge runs: it prints a line to the session log and exits.
+function bridgeCli(name: string, line: string): string {
+  const cli = path.join(home.root, `${name}.mjs`);
+  fs.writeFileSync(cli, `process.stdout.write(${line} + "\\n");\n`);
+  return cli;
+}
+
+function bridgeEnv(cli: string): NodeJS.ProcessEnv {
+  return { ...process.env, AGENT_HUB_CLI_JS: cli, AGENT_HUB_CLAUDE_PID: undefined };
+}
+
+async function waitForLog(sid: string, text: string): Promise<string> {
+  for (let i = 0; i < 100 && !fs.readFileSync(statePath(sid, "log"), "utf8").includes(text); i++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return fs.readFileSync(statePath(sid, "log"), "utf8");
+}
+
+function recordBridge(sid: string, pid: number, claudePid: number) {
+  fs.writeFileSync(statePath(sid, "bridge.pid"), `${pid}\n`);
+  fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${claudePid}\n`);
+}
+
 describe("ensureBridge", () => {
   it("should start a bridge, clear any stop file and log the pid when none is running", async () => {
     // Arrange
     const sid = "sess-ensure-bridge";
     ensureStateDir(sid);
     fs.writeFileSync(statePath(sid, "bridge.stop"), "stop\n");
-    const cli = path.join(home.root, "bridge-recorder.mjs");
-    fs.writeFileSync(cli, 'process.stdout.write("bridge ran: " + process.argv.slice(2).join(" ") + "\\n");\n');
+    const cli = bridgeCli("bridge-recorder", '"bridge ran: " + process.argv.slice(2).join(" ")');
 
     // Act
     const { pid, started } = await ensureBridge(sid, { env: { ...process.env, AGENT_HUB_CLI_JS: cli } });
@@ -574,10 +596,7 @@ describe("ensureBridge", () => {
     expect(started).toBe(true);
     expect(pid).toBeGreaterThan(0);
     expect(fs.existsSync(statePath(sid, "bridge.stop"))).toBe(false);
-    for (let i = 0; i < 100 && !fs.readFileSync(statePath(sid, "log"), "utf8").includes("bridge ran"); i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    const log = fs.readFileSync(statePath(sid, "log"), "utf8");
+    const log = await waitForLog(sid, "bridge ran");
     expect(log).toMatch(new RegExp(`spawned bridge pid ${pid}`));
     expect(log).toContain(`bridge ran: bridge --session ${sid}`);
   });
@@ -586,17 +605,13 @@ describe("ensureBridge", () => {
     // Arrange
     const sid = "sess-ensure-bridge-env";
     ensureStateDir(sid);
-    const cli = path.join(home.root, "bridge-env-recorder.mjs");
-    fs.writeFileSync(cli, 'process.stdout.write("claude pid seen: " + process.env.AGENT_HUB_CLAUDE_PID + "\\n");\n');
+    const cli = bridgeCli("bridge-env-recorder", '"claude pid seen: " + process.env.AGENT_HUB_CLAUDE_PID');
 
     // Act
-    await ensureBridge(sid, { env: { ...process.env, AGENT_HUB_CLI_JS: cli, AGENT_HUB_CLAUDE_PID: undefined }, ancestor: () => 31337 });
+    await ensureBridge(sid, { env: bridgeEnv(cli), ancestor: () => 31337 });
 
     // Assert
-    for (let i = 0; i < 100 && !fs.readFileSync(statePath(sid, "log"), "utf8").includes("claude pid seen"); i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(fs.readFileSync(statePath(sid, "log"), "utf8")).toContain("claude pid seen: 31337");
+    expect(await waitForLog(sid, "claude pid seen")).toContain("claude pid seen: 31337");
     expect(fs.readFileSync(statePath(sid, "bridge.claude_pid"), "utf8").trim()).toBe("31337");
   });
 
@@ -605,15 +620,13 @@ describe("ensureBridge", () => {
     const sid = "sess-ensure-bridge-handover";
     ensureStateDir(sid);
     const old = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-    const cli = path.join(home.root, "bridge-handover.mjs");
-    fs.writeFileSync(cli, 'process.stdout.write("fresh bridge\\n");\n');
-    fs.writeFileSync(statePath(sid, "bridge.pid"), `${old.pid}\n`);
-    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${DEAD_PID}\n`);
+    const cli = bridgeCli("bridge-handover", '"fresh bridge"');
+    recordBridge(sid, old.pid as number, DEAD_PID);
     const exited = new Promise((resolve) => old.once("exit", resolve));
 
     try {
       // Act
-      const result = await ensureBridge(sid, { env: { ...process.env, AGENT_HUB_CLI_JS: cli, AGENT_HUB_CLAUDE_PID: undefined }, ancestor: () => 222 });
+      const result = await ensureBridge(sid, { env: bridgeEnv(cli), ancestor: () => 222 });
 
       // Assert
       await exited;
@@ -630,8 +643,7 @@ describe("ensureBridge", () => {
     // Arrange
     const sid = "sess-ensure-bridge-same";
     ensureStateDir(sid);
-    fs.writeFileSync(statePath(sid, "bridge.pid"), `${process.pid}\n`);
-    fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${process.ppid}\n`);
+    recordBridge(sid, process.pid, process.ppid);
     const ancestor = () => {
       throw new Error("the ancestors should not be walked");
     };

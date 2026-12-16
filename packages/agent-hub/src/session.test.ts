@@ -84,6 +84,14 @@ function registry(sid: string, fields: Record<string, unknown>) {
   fs.writeFileSync(path.join(home.claude, "sessions", `${sid}.json`), JSON.stringify({ pid: 1, sessionId: sid, ...fields }));
 }
 
+// One registry file per entry, as Claude Code writes one per process; a resumed session has several for one id.
+let entryCount = 0;
+function registryEntries(sid: string, entries: Record<string, unknown>[]) {
+  for (const fields of entries) {
+    fs.writeFileSync(path.join(home.claude, "sessions", `entry-${++entryCount}.json`), JSON.stringify({ sessionId: sid, ...fields }));
+  }
+}
+
 function transcript(file: string, entries: unknown[]) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`);
@@ -393,63 +401,44 @@ describe("findSessionEntry", () => {
   });
 
   it("should choose the live entry when a resumed session left a dead one behind", () => {
-    registry("sess-resumed", { pid: DEAD_PID, name: "old", startedAt: 2000 });
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "sess-resumed-new.json"),
-      JSON.stringify({ pid: process.pid, sessionId: "sess-resumed", name: "new", startedAt: 1000 })
-    );
+    registryEntries("sess-resumed", [
+      { pid: DEAD_PID, name: "old", startedAt: 2000 },
+      { pid: process.pid, name: "new", startedAt: 1000 }
+    ]);
     expect(findSessionEntry("sess-resumed")).toMatchObject({ pid: process.pid, name: "new" });
   });
 
-  it("should choose the most recently updated entry when several are alive", () => {
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "a.json"),
-      JSON.stringify({ pid: process.pid, sessionId: "sess-two-live", name: "older", updatedAt: 1 })
-    );
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "b.json"),
-      JSON.stringify({ pid: process.ppid, sessionId: "sess-two-live", name: "newer", updatedAt: 5 })
-    );
+  it("should choose the most recently updated entry when several are alive, whichever is listed first", () => {
+    const older = { pid: process.pid, name: "older", updatedAt: 1 };
+    const newer = { pid: process.ppid, name: "newer", updatedAt: 5 };
+    registryEntries("sess-two-live", [older, newer]);
+    registryEntries("sess-two-live-reversed", [newer, older]);
     expect(findSessionEntry("sess-two-live")).toMatchObject({ name: "newer" });
-  });
-
-  it("should choose the most recent live entry whichever file is listed first", () => {
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "y.json"),
-      JSON.stringify({ pid: process.pid, sessionId: "sess-two-live-reversed", name: "older", updatedAt: 1 })
-    );
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "x.json"),
-      JSON.stringify({ pid: process.ppid, sessionId: "sess-two-live-reversed", name: "newer", updatedAt: 5 })
-    );
     expect(findSessionEntry("sess-two-live-reversed")).toMatchObject({ name: "newer" });
   });
 
   it("should weigh the later of startedAt and updatedAt as an entry's recency", () => {
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "e.json"),
-      JSON.stringify({ pid: process.pid, sessionId: "sess-recency", name: "started-late", startedAt: 9, updatedAt: 2 })
-    );
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "f.json"),
-      JSON.stringify({ pid: process.ppid, sessionId: "sess-recency", name: "updated-mid", startedAt: 1, updatedAt: 5 })
-    );
+    registryEntries("sess-recency", [
+      { pid: process.pid, name: "started-late", startedAt: 9, updatedAt: 2 },
+      { pid: process.ppid, name: "updated-mid", startedAt: 1, updatedAt: 5 }
+    ]);
     expect(findSessionEntry("sess-recency")).toMatchObject({ name: "started-late" });
   });
 
   it("should choose the higher pid when entries are equally recent", () => {
     const [low, high] = [process.pid, process.ppid].sort((a, b) => a - b);
-    fs.writeFileSync(path.join(home.claude, "sessions", "g.json"), JSON.stringify({ pid: high, sessionId: "sess-tie", name: "high", startedAt: 3 }));
-    fs.writeFileSync(path.join(home.claude, "sessions", "h.json"), JSON.stringify({ pid: low, sessionId: "sess-tie", name: "low", startedAt: 3 }));
+    registryEntries("sess-tie", [
+      { pid: high, name: "high", startedAt: 3 },
+      { pid: low, name: "low", startedAt: 3 }
+    ]);
     expect(findSessionEntry("sess-tie")).toMatchObject({ name: "high" });
   });
 
   it("should return the most recent dead entry when none is alive", () => {
-    fs.writeFileSync(path.join(home.claude, "sessions", "c.json"), JSON.stringify({ pid: DEAD_PID, sessionId: "sess-all-dead", name: "first", startedAt: 1 }));
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "d.json"),
-      JSON.stringify({ pid: DEAD_PID - 1, sessionId: "sess-all-dead", name: "second", startedAt: 2 })
-    );
+    registryEntries("sess-all-dead", [
+      { pid: DEAD_PID, name: "first", startedAt: 1 },
+      { pid: DEAD_PID - 1, name: "second", startedAt: 2 }
+    ]);
     expect(findSessionEntry("sess-all-dead")).toMatchObject({ name: "second" });
   });
 
@@ -672,20 +661,18 @@ describe("sessionInfo", () => {
   });
 
   it("should report the live process of a resumed session when the entry before it is dead", () => {
-    registry("sess-info-resumed", { pid: DEAD_PID, name: "hmcts-r", startedAt: 5000 });
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "sess-info-resumed-new.json"),
-      JSON.stringify({ pid: process.pid, sessionId: "sess-info-resumed", startedAt: 1 })
-    );
+    registryEntries("sess-info-resumed", [
+      { pid: DEAD_PID, name: "hmcts-r", startedAt: 5000 },
+      { pid: process.pid, startedAt: 1 }
+    ]);
     expect(sessionInfo("sess-info-resumed", {}).pid).toBe(process.pid);
   });
 
   it("should report the most recent entry's process id when every entry for the session is dead", () => {
-    registry("sess-info-dead", { pid: DEAD_PID, name: "hmcts-d", startedAt: 1 });
-    fs.writeFileSync(
-      path.join(home.claude, "sessions", "sess-info-dead-2.json"),
-      JSON.stringify({ pid: DEAD_PID - 1, sessionId: "sess-info-dead", startedAt: 2 })
-    );
+    registryEntries("sess-info-dead", [
+      { pid: DEAD_PID, name: "hmcts-d", startedAt: 1 },
+      { pid: DEAD_PID - 1, startedAt: 2 }
+    ]);
     expect(sessionInfo("sess-info-dead", {}).pid).toBe(DEAD_PID - 1);
   });
 

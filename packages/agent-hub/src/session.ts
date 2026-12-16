@@ -207,7 +207,7 @@ export function findSessionEntry(sid: string): SessionEntry | null {
       continue;
     }
     const entry = parseSessionEntry(readJson(path.join(dir, name)));
-    if (!entry || entry.sessionId !== sid) {
+    if (entry?.sessionId !== sid) {
       continue;
     }
     const alive = pidAlive(entry.pid);
@@ -416,30 +416,47 @@ export function isClaudeProcess(line: ProcessLine): boolean {
   );
 }
 
-// Linux reads /proc; elsewhere `ps`.
-export function readProcessLine(pid: number): ProcessLine | null {
+function readProcLine(pid: number): ProcessLine | null {
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     const open = stat.indexOf("(");
     const close = stat.lastIndexOf(")");
     const ppid = Number.parseInt(stat.slice(close + 2).split(" ")[1] || "", 10);
-    if (open >= 0 && close > open && Number.isInteger(ppid)) {
-      const argv = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
-      let exe: string | undefined;
-      try {
-        exe = fs.readlinkSync(`/proc/${pid}/exe`);
-      } catch {}
-      return { ppid, command: path.basename(argv[0] || "") || stat.slice(open + 1, close), argv, exe };
+    if (open < 0 || close <= open || !Number.isInteger(ppid)) {
+      return null;
     }
-  } catch {}
-  try {
-    const ps = (columns: string) =>
-      execFileSync("ps", ["-o", columns, "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
-    const match = /^(\d+)\s+(.+)$/.exec(ps("ppid=,comm="));
-    return match ? { ppid: Number(match[1]), command: path.basename(match[2] as string), argv: ps("args=").split(/\s+/), exe: match[2] } : null;
+    const argv = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    let exe: string | undefined;
+    try {
+      exe = fs.readlinkSync(`/proc/${pid}/exe`);
+    } catch {}
+    return { ppid, command: path.basename(argv[0] || "") || stat.slice(open + 1, close), argv, exe };
   } catch {
     return null;
   }
+}
+
+function readPsLine(pid: number): ProcessLine | null {
+  const psPath = ["/bin/ps", "/usr/bin/ps"].find((candidate) => fs.existsSync(candidate));
+  if (!psPath) {
+    return null;
+  }
+  try {
+    const ps = (columns: string) =>
+      execFileSync(psPath, ["-o", columns, "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim();
+    const out = ps("ppid=,comm=");
+    const split = out.search(/\s/);
+    const ppid = Number(out.slice(0, split));
+    const comm = out.slice(split).trim();
+    return split > 0 && Number.isInteger(ppid) && comm ? { ppid, command: path.basename(comm), argv: ps("args=").split(/\s+/), exe: comm } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Linux reads /proc; elsewhere `ps`.
+export function readProcessLine(pid: number): ProcessLine | null {
+  return readProcLine(pid) ?? readPsLine(pid);
 }
 
 /** The nearest Claude Code process among the process's ancestors: the one whose hook this is. */

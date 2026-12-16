@@ -186,11 +186,8 @@ export async function maybeAutoEnable(
     return "opted-out";
   }
   const lastFile = statePath(sid, "auto-enable.last");
-  if (event === "UserPromptSubmit") {
-    const last = Number.parseInt(readText(lastFile), 10);
-    if (Number.isFinite(last) && now() - last < AUTO_ENABLE_RETRY_MS) {
-      return "too-soon";
-    }
+  if (event === "UserPromptSubmit" && retriedTooSoon(lastFile, now())) {
+    return "too-soon";
   }
   ensureStateDir(sid);
   fs.writeFileSync(lastFile, `${now()}\n`);
@@ -199,10 +196,19 @@ export async function maybeAutoEnable(
   if (cwd) {
     args.push("--cwd", cwd);
   }
-  // The worker is detached, so it cannot find the Claude process above this hook itself.
-  const claude = ownClaudePid(env, ancestor);
-  await spawn(sid, args, { env: (claude && !env.AGENT_HUB_CLAUDE_PID ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env) as NodeJS.ProcessEnv });
+  await spawn(sid, args, { env: workerEnv(env, ancestor) });
   return "spawned";
+}
+
+function retriedTooSoon(lastFile: string, at: number): boolean {
+  const last = Number.parseInt(readText(lastFile), 10);
+  return Number.isFinite(last) && at - last < AUTO_ENABLE_RETRY_MS;
+}
+
+// The worker is detached, so it cannot find the Claude process above this hook itself.
+function workerEnv(env: Env, ancestor: () => number | null): NodeJS.ProcessEnv {
+  const claude = env.AGENT_HUB_CLAUDE_PID ? null : ownClaudePid(env, ancestor);
+  return (claude ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env) as NodeJS.ProcessEnv;
 }
 
 export type WaitForSessionEntryOptions = {
