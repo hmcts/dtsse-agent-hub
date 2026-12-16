@@ -387,6 +387,33 @@ describe("findSessionEntry", () => {
     expect(findSessionEntry("sess-find")).toMatchObject({ sessionId: "sess-find", name: "hmcts-a1", cwd: "/w/a", pid: 1 });
   });
 
+  it("should choose the live entry when a resumed session left a dead one behind", () => {
+    registry("sess-resumed", { pid: DEAD_PID, name: "old", startedAt: 2000 });
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "sess-resumed-new.json"),
+      JSON.stringify({ pid: process.pid, sessionId: "sess-resumed", name: "new", startedAt: 1000 })
+    );
+    expect(findSessionEntry("sess-resumed")).toMatchObject({ pid: process.pid, name: "new" });
+  });
+
+  it("should choose the most recently updated entry when several are alive", () => {
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "a.json"),
+      JSON.stringify({ pid: process.pid, sessionId: "sess-two-live", name: "older", updatedAt: 1 })
+    );
+    fs.writeFileSync(path.join(home.claude, "sessions", "b.json"), JSON.stringify({ pid: 1, sessionId: "sess-two-live", name: "newer", updatedAt: 5 }));
+    expect(findSessionEntry("sess-two-live")).toMatchObject({ name: "newer" });
+  });
+
+  it("should return the most recent dead entry when none is alive", () => {
+    fs.writeFileSync(path.join(home.claude, "sessions", "c.json"), JSON.stringify({ pid: DEAD_PID, sessionId: "sess-all-dead", name: "first", startedAt: 1 }));
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "d.json"),
+      JSON.stringify({ pid: DEAD_PID - 1, sessionId: "sess-all-dead", name: "second", startedAt: 2 })
+    );
+    expect(findSessionEntry("sess-all-dead")).toMatchObject({ name: "second" });
+  });
+
   it("should be null when no entry names the session", () => {
     expect(findSessionEntry("sess-unregistered")).toBeNull();
   });
@@ -603,6 +630,29 @@ describe("sessionInfo", () => {
       cwd: "/w/i",
       socketPath: "/sock/registry"
     });
+  });
+
+  it("should report the live process of a resumed session when the entry before it is dead", () => {
+    registry("sess-info-resumed", { pid: DEAD_PID, name: "hmcts-r", startedAt: 5000 });
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "sess-info-resumed-new.json"),
+      JSON.stringify({ pid: process.pid, sessionId: "sess-info-resumed", startedAt: 1 })
+    );
+    expect(sessionInfo("sess-info-resumed", {}).pid).toBe(process.pid);
+  });
+
+  it("should report the most recent entry's process id when every entry for the session is dead", () => {
+    registry("sess-info-dead", { pid: DEAD_PID, name: "hmcts-d", startedAt: 1 });
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "sess-info-dead-2.json"),
+      JSON.stringify({ pid: DEAD_PID - 1, sessionId: "sess-info-dead", startedAt: 2 })
+    );
+    expect(sessionInfo("sess-info-dead", {}).pid).toBe(DEAD_PID - 1);
+  });
+
+  it("should prefer the environment's process id when a live registry entry exists", () => {
+    registry("sess-info-env", { pid: process.pid });
+    expect(sessionInfo("sess-info-env", { AGENT_HUB_CLAUDE_PID: "4321" }).pid).toBe(4321);
   });
 
   it("should fall back to the registry's process id and socket", () => {

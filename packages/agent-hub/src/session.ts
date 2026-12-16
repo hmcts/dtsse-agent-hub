@@ -156,6 +156,8 @@ export type SessionEntry = {
   name?: string;
   nameSource?: string;
   messagingSocketPath?: string;
+  startedAt?: number;
+  updatedAt?: number;
 };
 
 export function parseSessionEntry(value: unknown): SessionEntry | null {
@@ -170,10 +172,21 @@ export function parseSessionEntry(value: unknown): SessionEntry | null {
     kind: asNonEmptyString(raw.kind),
     name: asNonEmptyString(raw.name),
     nameSource: asNonEmptyString(raw.nameSource),
-    messagingSocketPath: asNonEmptyString(raw.messagingSocketPath)
+    messagingSocketPath: asNonEmptyString(raw.messagingSocketPath),
+    startedAt: typeof raw.startedAt === "number" && Number.isFinite(raw.startedAt) ? raw.startedAt : undefined,
+    updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : undefined
   };
 }
 
+function entryRecency(entry: SessionEntry): number {
+  return entry.updatedAt ?? entry.startedAt ?? 0;
+}
+
+/**
+ * A resumed session leaves its earlier process's entry in the registry beside the new one, so several can name one
+ * session. The entry whose process is alive wins, the most recently written among those, and the most recent dead
+ * one only when none is alive.
+ */
 export function findSessionEntry(sid: string): SessionEntry | null {
   const dir = path.join(claudeHome(), "sessions");
   let names: string[];
@@ -182,16 +195,23 @@ export function findSessionEntry(sid: string): SessionEntry | null {
   } catch {
     return null;
   }
+  let best: SessionEntry | null = null;
+  let bestAlive = false;
   for (const name of names) {
     if (!name.endsWith(".json")) {
       continue;
     }
     const entry = parseSessionEntry(readJson(path.join(dir, name)));
-    if (entry && entry.sessionId === sid) {
-      return entry;
+    if (!entry || entry.sessionId !== sid) {
+      continue;
+    }
+    const alive = pidAlive(entry.pid);
+    if (!best || (alive && !bestAlive) || (alive === bestAlive && entryRecency(entry) > entryRecency(best))) {
+      best = entry;
+      bestAlive = alive;
     }
   }
-  return null;
+  return best;
 }
 
 /**
