@@ -827,6 +827,77 @@ describe("runBridge", () => {
     }
   });
 
+  it("should follow a live entry that names the session once the watched pid dies, when the bridge started on the old process", async () => {
+    // Arrange
+    const hub = createMockHub({ pingMs: 5000 });
+    const url = await hub.listen();
+    const api = createApi({ baseUrl: url, devUser: DEV_USER });
+    const sid = `bridge-test-${++nextSession}`;
+    const { agent_id: agentId } = await api.register({ session_id: sid, name: sid, name_source: "derived", client_features: [...CLIENT_FEATURES] });
+    ensureStateDir(sid);
+    fs.writeFileSync(statePath(sid, "enabled"), "");
+    writeJson(statePath(sid, "agent.json"), { agent_id: agentId, session_id: sid, name: sid });
+    const oldPid = fakeClaude();
+    const newPid = fakeClaude();
+    writeJson(path.join(home.claude, "sessions", `${oldPid}.json`), { pid: oldPid, sessionId: sid, kind: "interactive", startedAt: 1 });
+    const env: Env = { ...process.env, CLAUDE_CODE_MESSAGING_TOKEN: "tok" };
+    delete env.AGENT_HUB_CLAUDE_PID;
+    let stopped = false;
+    const running = runBridge({ sid, env, api, deliver: async () => {}, heartbeatMs: 100, tmux: NO_TMUX }).then(() => {
+      stopped = true;
+    });
+
+    try {
+      await waitUntil(() => fs.readFileSync(statePath(sid, "log"), "utf8").includes("bridge started"), "the bridge to start");
+
+      // Act
+      writeJson(path.join(home.claude, "sessions", `${newPid}.json`), { pid: newPid, sessionId: sid, kind: "interactive", startedAt: 2 });
+      process.kill(oldPid, "SIGKILL");
+      await waitUntil(() => fs.readFileSync(statePath(sid, "log"), "utf8").includes(`bridge now watching claude pid ${newPid}`), "the switch to the new pid");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      // Assert
+      expect(stopped).toBe(false);
+      process.kill(newPid, "SIGKILL");
+      await running;
+      expect(fs.readFileSync(statePath(sid, "log"), "utf8")).toMatch(new RegExp(`claude pid ${newPid} exited`));
+    } finally {
+      fs.rmSync(statePath(sid, "enabled"), { force: true });
+      await hub.close();
+    }
+  });
+
+  it("should stop when the watched pid dies and no live entry names the session", async () => {
+    // Arrange
+    const hub = createMockHub({ pingMs: 5000 });
+    const url = await hub.listen();
+    const api = createApi({ baseUrl: url, devUser: DEV_USER });
+    const sid = `bridge-test-${++nextSession}`;
+    const { agent_id: agentId } = await api.register({ session_id: sid, name: sid, name_source: "derived", client_features: [...CLIENT_FEATURES] });
+    ensureStateDir(sid);
+    fs.writeFileSync(statePath(sid, "enabled"), "");
+    writeJson(statePath(sid, "agent.json"), { agent_id: agentId, session_id: sid, name: sid });
+    const pid = fakeClaude();
+    writeJson(path.join(home.claude, "sessions", `${pid}.json`), { pid, sessionId: sid, kind: "interactive" });
+    const env: Env = { ...process.env, CLAUDE_CODE_MESSAGING_TOKEN: "tok" };
+    delete env.AGENT_HUB_CLAUDE_PID;
+    const running = runBridge({ sid, env, api, deliver: async () => {}, heartbeatMs: 100, tmux: NO_TMUX });
+
+    try {
+      await waitUntil(() => fs.readFileSync(statePath(sid, "log"), "utf8").includes("bridge started"), "the bridge to start");
+
+      // Act
+      process.kill(pid, "SIGKILL");
+      await running;
+
+      // Assert
+      expect(fs.readFileSync(statePath(sid, "log"), "utf8")).toMatch(new RegExp(`claude pid ${pid} exited`));
+    } finally {
+      fs.rmSync(statePath(sid, "enabled"), { force: true });
+      await hub.close();
+    }
+  });
+
   it("should upload the transcript as lines are appended and once more as it stops, when it is running", async () => {
     // Arrange
     const line = (text: string) =>

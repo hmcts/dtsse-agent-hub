@@ -179,13 +179,18 @@ export function parseSessionEntry(value: unknown): SessionEntry | null {
 }
 
 function entryRecency(entry: SessionEntry): number {
-  return entry.updatedAt ?? entry.startedAt ?? 0;
+  return Math.max(entry.updatedAt ?? 0, entry.startedAt ?? 0);
+}
+
+function newerEntry(a: SessionEntry, b: SessionEntry): boolean {
+  const byRecency = entryRecency(a) - entryRecency(b);
+  return byRecency !== 0 ? byRecency > 0 : (a.pid ?? 0) > (b.pid ?? 0);
 }
 
 /**
  * A resumed session leaves its earlier process's entry in the registry beside the new one, so several can name one
- * session. The entry whose process is alive wins, the most recently written among those, and the most recent dead
- * one only when none is alive.
+ * session. The entry whose process is alive wins, the most recently written among those (the higher pid when equally
+ * recent), and the most recent dead one only when none is alive.
  */
 export function findSessionEntry(sid: string): SessionEntry | null {
   const dir = path.join(claudeHome(), "sessions");
@@ -206,7 +211,7 @@ export function findSessionEntry(sid: string): SessionEntry | null {
       continue;
     }
     const alive = pidAlive(entry.pid);
-    if (!best || (alive && !bestAlive) || (alive === bestAlive && entryRecency(entry) > entryRecency(best))) {
+    if (!best || (alive && !bestAlive) || (alive === bestAlive && newerEntry(entry, best))) {
       best = entry;
       bestAlive = alive;
     }

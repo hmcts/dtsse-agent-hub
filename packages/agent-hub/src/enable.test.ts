@@ -331,11 +331,35 @@ describe("waitForSessionEntry", () => {
     setTimeout(() => {
       fs.writeFileSync(
         path.join(home.claude, "sessions", "424242.json"),
-        JSON.stringify({ pid: 424242, sessionId: sid, name: "agent-hub", nameSource: "user" })
+        JSON.stringify({ pid: process.pid, sessionId: sid, name: "agent-hub", nameSource: "user" })
       );
     }, 100);
     const entry = await waitForSessionEntry(sid, { timeoutMs: 2000, intervalMs: 20 });
     expect(entry?.name).toBe("agent-hub");
+  });
+
+  it("should wait past the dead entry of an earlier process for the live one, when the session was resumed", async () => {
+    // Arrange
+    const sid = "sess-registry-resumed";
+    fs.writeFileSync(path.join(home.claude, "sessions", "dead.json"), JSON.stringify({ pid: DEAD_PID, sessionId: sid, name: "old" }));
+    setTimeout(() => {
+      fs.writeFileSync(path.join(home.claude, "sessions", "live.json"), JSON.stringify({ pid: process.pid, sessionId: sid, name: "new" }));
+    }, 100);
+
+    // Act
+    const entry = await waitForSessionEntry(sid, { timeoutMs: 2000, intervalMs: 20 });
+
+    // Assert
+    expect(entry).toMatchObject({ name: "new", pid: process.pid });
+  });
+
+  it("should fall back to the dead entry at the timeout when no live one appears", async () => {
+    // Arrange
+    const sid = "sess-registry-only-dead";
+    fs.writeFileSync(path.join(home.claude, "sessions", "only-dead.json"), JSON.stringify({ pid: DEAD_PID, sessionId: sid, name: "old" }));
+
+    // Act & Assert
+    expect(await waitForSessionEntry(sid, { timeoutMs: 100, intervalMs: 20 })).toMatchObject({ name: "old", pid: DEAD_PID });
   });
 });
 

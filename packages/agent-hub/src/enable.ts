@@ -205,12 +205,14 @@ export type WaitForSessionEntryOptions = {
   intervalMs?: number;
 };
 
-// SessionStart runs before Claude Code writes the session's registry entry, which holds the name and the pid.
+// SessionStart runs before Claude Code writes the session's registry entry, which holds the name and the pid. On a
+// resume the earlier process's entry is already there, so only an entry whose process is alive ends the wait; at the
+// timeout the entry found, if any, is returned.
 export async function waitForSessionEntry(sid: string, { timeoutMs = 10000, intervalMs = 250 }: WaitForSessionEntryOptions = {}): Promise<SessionEntry | null> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const entry = findSessionEntry(sid);
-    if (entry?.pid || Date.now() >= deadline) {
+    if (pidAlive(entry?.pid) || Date.now() >= deadline) {
       return entry;
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));

@@ -401,8 +401,42 @@ describe("findSessionEntry", () => {
       path.join(home.claude, "sessions", "a.json"),
       JSON.stringify({ pid: process.pid, sessionId: "sess-two-live", name: "older", updatedAt: 1 })
     );
-    fs.writeFileSync(path.join(home.claude, "sessions", "b.json"), JSON.stringify({ pid: 1, sessionId: "sess-two-live", name: "newer", updatedAt: 5 }));
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "b.json"),
+      JSON.stringify({ pid: process.ppid, sessionId: "sess-two-live", name: "newer", updatedAt: 5 })
+    );
     expect(findSessionEntry("sess-two-live")).toMatchObject({ name: "newer" });
+  });
+
+  it("should choose the most recent live entry whichever file is listed first", () => {
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "y.json"),
+      JSON.stringify({ pid: process.pid, sessionId: "sess-two-live-reversed", name: "older", updatedAt: 1 })
+    );
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "x.json"),
+      JSON.stringify({ pid: process.ppid, sessionId: "sess-two-live-reversed", name: "newer", updatedAt: 5 })
+    );
+    expect(findSessionEntry("sess-two-live-reversed")).toMatchObject({ name: "newer" });
+  });
+
+  it("should weigh the later of startedAt and updatedAt as an entry's recency", () => {
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "e.json"),
+      JSON.stringify({ pid: process.pid, sessionId: "sess-recency", name: "started-late", startedAt: 9, updatedAt: 2 })
+    );
+    fs.writeFileSync(
+      path.join(home.claude, "sessions", "f.json"),
+      JSON.stringify({ pid: process.ppid, sessionId: "sess-recency", name: "updated-mid", startedAt: 1, updatedAt: 5 })
+    );
+    expect(findSessionEntry("sess-recency")).toMatchObject({ name: "started-late" });
+  });
+
+  it("should choose the higher pid when entries are equally recent", () => {
+    const [low, high] = [process.pid, process.ppid].sort((a, b) => a - b);
+    fs.writeFileSync(path.join(home.claude, "sessions", "g.json"), JSON.stringify({ pid: high, sessionId: "sess-tie", name: "high", startedAt: 3 }));
+    fs.writeFileSync(path.join(home.claude, "sessions", "h.json"), JSON.stringify({ pid: low, sessionId: "sess-tie", name: "low", startedAt: 3 }));
+    expect(findSessionEntry("sess-tie")).toMatchObject({ name: "high" });
   });
 
   it("should return the most recent dead entry when none is alive", () => {
