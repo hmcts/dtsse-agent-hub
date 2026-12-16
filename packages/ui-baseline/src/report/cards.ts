@@ -4,6 +4,7 @@ import type { AxeSummary } from "../capture/capture-page.ts";
 import type { SheetContent } from "../compare/excel-cells.ts";
 import type { FileCompareResult } from "../compare/file-compare.ts";
 import { esc, plural, tag } from "./html.ts";
+import { type Marking, markedFindings, marksSvg, screenshotSize } from "./marks.ts";
 
 // The cards a report page shows a capture, a sheet or a PDF page in. Each reads what it shows from
 // disk, where the report has copied it, and links to it relative to the page it is drawn on.
@@ -65,7 +66,7 @@ export function axeSummary(file: string): { count: number; html: string } {
   };
 }
 
-const CAPTURE_FILES = ["aria.yml", "page.aria.yml", "text.txt", "meta.json", "axe.json", "provenance.json", "page.png", "page-full.png"];
+const CAPTURE_FILES = ["aria.yml", "page.aria.yml", "text.txt", "meta.json", "axe.json", "provenance.json", "boxes.json", "page.png", "page-full.png"];
 
 function fileLinks(base: string, dirOnDisk: string): string {
   const files = CAPTURE_FILES.filter((file) => existsSync(path.join(dirOnDisk, file)));
@@ -80,9 +81,10 @@ export function emptyCard(side: Side | string, colour: string, text: string): st
 /**
  * One capture: its screenshot, its address and status, its axe violations and links to its files.
  * `dirOnDisk` is where it is under the report; `href` the same, relative to the report's root.
+ * `marking`, when the card is one side of a comparison, marks the comparison's findings on the screenshot.
  */
-export function captureCard(options: { label: string; colour: string; dirOnDisk: string; href: string; depth: number }): string {
-  const { label, colour, dirOnDisk, href, depth } = options;
+export function captureCard(options: { label: string; colour: string; dirOnDisk: string; href: string; depth: number; marking?: Marking }): string {
+  const { label, colour, dirOnDisk, href, depth, marking } = options;
   const up = "../".repeat(depth);
   if (!existsSync(path.join(dirOnDisk, "page.png"))) {
     return emptyCard(label, colour, "Not captured");
@@ -92,11 +94,34 @@ export function captureCard(options: { label: string; colour: string; dirOnDisk:
   const wide = existsSync(path.join(dirOnDisk, "page-full.png")) ? ` · <a class="govuk-link" href="${up}${href}/page-full.png">unclipped screenshot</a>` : "";
   return `<div class="parity-card">
     <h3 class="govuk-heading-s">${tag(label, colour)} <span class="parity-url">${esc(provenance.url ?? "")}</span></h3>
-    <a href="${up}${href}/page.png" class="parity-shot"><img src="${up}${href}/page.png" alt="${esc(label)} screenshot" loading="lazy"></a>
+    ${screenshot({ label, dirOnDisk, src: `${up}${href}/page.png`, marking })}
     <p class="govuk-body-s">HTTP ${esc(provenance.status ?? "?")}${wide}</p>
     <h4 class="govuk-heading-s parity-subheading">Accessibility (axe)</h4>${axe.html}
     ${fileLinks(`${up}${href}`, dirOnDisk)}
   </div>`;
+}
+
+/**
+ * The screenshot, with the comparison's findings marked on it where the capture recorded where things
+ * are. Marked, it scrolls in its box rather than being cut off, so marks low on a long page can be seen.
+ */
+function screenshot(options: { label: string; dirOnDisk: string; src: string; marking: Marking | undefined }): string {
+  const { label, dirOnDisk, src, marking } = options;
+  const plain = `<a href="${src}" class="parity-shot"><img src="${src}" alt="${esc(label)} screenshot" loading="lazy"></a>`;
+  if (!marking?.result || marking.result.verdict === "not-captured") {
+    return plain;
+  }
+  const size = screenshotSize(dirOnDisk);
+  if (!size) {
+    return `${plain}<p class="govuk-body-s parity-unmarked">Nothing is marked on this screenshot: its capture did not record where things are on the page.</p>`;
+  }
+  const marked = markedFindings(marking.result, marking.sides);
+  const count = marked.filter((m) => m.finding.regions[marking.side].length).length;
+  const svg = marksSvg({ size, marked, side: marking.side, ids: marking.ids });
+  return `<div class="parity-shot parity-shot--marked" tabindex="0" role="region" aria-label="${esc(label)} screenshot, ${count} ${plural(count, "difference", "differences")} marked">
+      <div class="parity-shot__canvas"><img src="${src}" alt="${esc(label)} screenshot" loading="lazy">${svg}</div>
+    </div>
+    <p class="govuk-body-s"><a class="govuk-link" href="${src}">Open the screenshot</a> (unmarked)</p>`;
 }
 
 export function cellPosition(address: string): { row: number; column: number } {

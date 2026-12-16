@@ -1,6 +1,7 @@
 import type { AccessibilityFinding } from "../compare/accessibility.ts";
 import { type Finding, NOT_DECIDING, type PairResult } from "../compare/compare.ts";
 import { diffSequences } from "../compare/sequence-diff.ts";
+import { MARKS_KEY, type MarkSide, markedFindings, markNumber, type Numbering, notLocated } from "./marks.ts";
 
 // The HTML the report's pages are built from. Everything a captured service said is escaped: it is
 // other services' content, shown on a page of ours.
@@ -143,12 +144,12 @@ function axeNotComparedBlock(result: PairResult): string {
 }
 
 /** The header, banners and footer: the same on every page, so listed but not counted as the page differing. */
-function frameBlock(result: PairResult): string {
+function frameBlock(result: PairResult, numbered: Numbering | null): string {
   const frame = result.findings.filter((f) => f.category === "frame");
   if (!frame.length) {
     return "";
   }
-  return `<p class="govuk-body-s">${categoryTag("frame")} ${frame.map((f) => `<span class="parity-change">${change(f)}</span> ${esc(f.detail)}`).join("; ")}</p>`;
+  return `<p class="govuk-body-s">${categoryTag("frame")} ${frame.map((f) => findingItem(f, numbered)).join("; ")}</p>`;
 }
 
 export function groupBy<T>(items: readonly T[], key: (item: T) => string): [string, T[]][] {
@@ -161,19 +162,34 @@ export function groupBy<T>(items: readonly T[], key: (item: T) => string): [stri
   return [...groups];
 }
 
-export function differencesBlock(result: PairResult): string {
+/**
+ * A finding as listed, with the number it is marked with on the screenshots, or a note that it could
+ * not be found on them.
+ */
+function findingItem(finding: Finding, numbered: Numbering | null): string {
+  const number = numbered ? markNumber(numbered.marked, finding) : null;
+  const frameClass = finding.category === "frame" ? " parity-mark-number--frame" : "";
+  const mark =
+    numbered && number
+      ? `<a class="parity-mark-number${frameClass}" id="finding-${esc(numbered.ids)}-${number}" href="#mark-${esc(numbered.ids)}-${number}"><span class="govuk-visually-hidden">Mark </span>${number}</a> `
+      : "";
+  const unplaced = numbered && notLocated(finding, numbered.sides) ? ` <span class="govuk-hint parity-inline-hint">(not located on the page)</span>` : "";
+  return `${mark}<span class="parity-change">${change(finding)}</span> ${esc(finding.detail)}${unplaced}`;
+}
+
+export function differencesBlock(result: PairResult, numbered: Numbering | null = null): string {
   const differences = result.findings.filter((f) => !NOT_DECIDING.has(f.category));
   const inherited = result.findings.filter((f) => f.category === "axe-inherited");
-  const after = `${axeNotComparedBlock(result)}${frameBlock(result)}`;
+  const after = `${axeNotComparedBlock(result)}${frameBlock(result, numbered)}`;
   if (!differences.length) {
     const note = inherited.length ? ` · ${inherited.length} accessibility ${plural(inherited.length, "issue", "issues")} inherited from the reference` : "";
     return `<div class="govuk-panel parity-outcome parity-outcome--ok"><p class="govuk-panel__body">Matches the reference after normalisation${note}</p></div>${after}`;
   }
   const rows = groupBy(differences, (f) => f.category)
-    .map(
-      ([category, items]) =>
-        `<tr class="govuk-table__row"><td class="govuk-table__cell parity-category">${categoryTag(category)}</td><td class="govuk-table__cell"><ul class="govuk-list parity-findings">${items.map((f) => `<li><span class="parity-change">${change(f)}</span> ${esc(f.detail)}</li>`).join("")}</ul></td></tr>`
-    )
+    .map(([category, items]) => {
+      const list = items.map((f) => `<li>${findingItem(f, numbered)}</li>`).join("");
+      return `<tr class="govuk-table__row"><td class="govuk-table__cell parity-category">${categoryTag(category)}</td><td class="govuk-table__cell"><ul class="govuk-list parity-findings">${list}</ul></td></tr>`;
+    })
     .join("");
   const inheritedLine = inherited.length
     ? `<p class="govuk-body-s">${categoryTag("axe-inherited")} ${inherited.map((f) => esc(f.detail.split(":")[0])).join(", ")}</p>`
@@ -183,15 +199,21 @@ export function differencesBlock(result: PairResult): string {
     ${inheritedLine}${after}`;
 }
 
-/** How a page pair compares: its differences and the target's own accessibility issues. */
-export function findingsBlock(result: PairResult | null | undefined): string {
+/**
+ * How a page pair compares: its differences and the target's own accessibility issues. `marking`,
+ * when the pair's screenshots are drawn above with their marks (`ids` and `sides` as the cards have
+ * them), numbers the findings to match.
+ */
+export function findingsBlock(result: PairResult | null | undefined, marking?: { ids: string; sides?: MarkSide[] }): string {
   if (!result) {
     return "";
   }
   if (result.verdict === "not-captured") {
     return `<div class="govuk-inset-text">Not compared: one of the services did not capture this page.</div>`;
   }
-  return `${differencesBlock(result)}${accessibilityBlock(result.accessibility)}`;
+  const numbered = marking ? { ...marking, marked: markedFindings(result, marking.sides) } : null;
+  const key = numbered?.marked.length ? `<p class="govuk-body-s parity-marks-key">${esc(MARKS_KEY)}</p>` : "";
+  return `${key}${differencesBlock(result, numbered)}${accessibilityBlock(result.accessibility)}`;
 }
 
 export function findingList(findings: readonly Finding[]): string {

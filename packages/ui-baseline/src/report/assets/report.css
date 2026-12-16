@@ -109,6 +109,63 @@ body {
   object-position: top;
   border: 1px solid #b1b4b6;
 }
+/* A screenshot with the comparison's findings marked on it: it scrolls in its box, so marks low on
+   a long page can be reached, and the marks are an SVG the size of the image laid over it */
+.parity-shot--marked {
+  max-height: 900px;
+  overflow-y: auto;
+  border: 1px solid #b1b4b6;
+}
+.parity-shot--marked:focus {
+  outline: 3px solid #ffdd00;
+  outline-offset: 0;
+}
+.parity-shot__canvas {
+  position: relative;
+}
+.parity-shot--marked img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  object-fit: fill;
+  border: 0;
+}
+.parity-marks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.parity-mark-number {
+  display: inline-block;
+  min-width: 1.5em;
+  padding: 0 4px;
+  border-radius: 1em;
+  background: #d4351c;
+  color: #fff;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.parity-mark-number:link,
+.parity-mark-number:visited {
+  color: #fff;
+}
+.parity-mark-number--frame {
+  background: #505a5f;
+}
+.parity-mark-number:focus {
+  outline: 3px solid transparent;
+  background: #ffdd00;
+  color: #0b0c0c;
+  box-shadow: 0 4px #0b0c0c;
+}
+.parity-unmarked,
+.parity-marks-key {
+  color: #505a5f;
+}
 .parity-step__shot img {
   width: 100%;
   height: 190px;

@@ -9,7 +9,7 @@ across. CaTH's and pip's adapters stayed behind, because they import CaTH's own 
 services, and a verification now describes its own pair. Baselines recorded here have no link to the ones in
 cath-service.
 
-The copy differs from the source in seven ways:
+The copy differs from the source in eight ways:
 
 - relative imports carry `.ts` instead of `.js`, as everywhere else in the hub;
 - `system-command.ts` sits in `src/`, so the review code imports it from `../system-command.ts`;
@@ -19,6 +19,10 @@ The copy differs from the source in seven ways:
   itself, and nothing in the hub runs the engine from a command line;
 - `captureBatches` and `runJourneySuite` take an optional `signal`, whose abort closes the browser each launched and
   starts nothing more, so a run its pod is told to stop can clean up without captures or journeys still going;
+- captures record where things are on the page (`capture/boxes.ts`, written to `boxes.json`), and the comparison
+  gives each finding the `regions` it is at on both screenshots (`compare/regions.ts`), which the report marks
+  (`report/marks.ts`). This was written for VIBE-752 against cath-service's ui-baseline and ported here; cath-service
+  does not have it. Its DOM test runs in jsdom, which the hub has, rather than happy-dom;
 - `runJourneySuite` runs a suite built in memory, where `runJourneys` imports one from a module. The hub runs no
   journeys against deployed services, as ui-baseline runs none against a deployed pip.
 

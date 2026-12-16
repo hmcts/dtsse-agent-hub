@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "playwright";
+import { recordBoxes } from "./boxes.ts";
 
 const DEFAULT_REGION = "main";
 // WCAG 2.2 AA, matching what CaTH's E2E suite checks, but with no rules disabled: a baseline records everything
@@ -15,7 +16,8 @@ const MOBILE_WIDTH_MAX = 640;
 
 // Captures one page state: the region's accessibility tree and text (the comparison), the whole
 // page's tree and HTML (the frame: header, navigation, banners, footer), page details, axe results,
-// whether the page reflows, and screenshots as evidence.
+// whether the page reflows, screenshots as evidence, and where on the screenshot each thing compared
+// is (boxes.json), so the report can mark what differs.
 export async function capturePage(page: Page, outDir: string, options: CaptureOptions = {}): Promise<CaptureMeta> {
   const region = page.locator(options.region ?? DEFAULT_REGION).first();
   await region.waitFor({ timeout: 5000 });
@@ -40,6 +42,9 @@ export async function capturePage(page: Page, outDir: string, options: CaptureOp
     writeFile(path.join(outDir, "raw.html"), html),
     writeFile(path.join(outDir, "page.html"), pageHtml)
   ]);
+  // Recorded at page.png's size, before page-full.png widens the page
+  const boxes = await recordBoxes(page, options.region ?? DEFAULT_REGION);
+  await writeFile(path.join(outDir, "boxes.json"), `${JSON.stringify(boxes)}\n`);
   await screenshot(page, outDir);
   const withReflow = { ...meta, reflow: await measureReflow(page) };
   await writeFile(path.join(outDir, "meta.json"), `${JSON.stringify(withReflow, null, 2)}\n`);

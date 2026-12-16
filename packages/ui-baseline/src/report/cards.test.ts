@@ -2,8 +2,20 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import type { PairResult } from "../compare/compare.ts";
 import type { FileCompareResult } from "../compare/file-compare.ts";
 import { ariaHeading, axeSummary, captureCard, cellPosition, columnName, MAX_SHEET_ROWS, pdfPagePairs, readLines, sheetPair } from "./cards.ts";
+
+// A PNG's signature and IHDR chunk, which is all the marks read of a screenshot
+function pngHeader(width: number, height: number): Buffer {
+  const header = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
+  header.writeUInt32BE(13, 8);
+  header.write("IHDR", 12, "latin1");
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return header;
+}
 
 async function scratch(): Promise<string> {
   return await mkdtemp(path.join(tmpdir(), "report-cards-"));
@@ -91,6 +103,72 @@ describe("captureCard", () => {
 
     // Assert
     expect(html).toContain("HTTP ?");
+  });
+
+  const RESULT: PairResult = {
+    id: "a",
+    locale: "en",
+    state: "default",
+    verdict: "differs",
+    findings: [
+      { category: "heading", change: "missing", detail: "Welcome", regions: { source: [{ x: 10, y: 100, width: 300, height: 40 }], target: [] } },
+      { category: "link", change: "extra", detail: "Help", regions: { source: [], target: [{ x: 10, y: 200, width: 80, height: 20 }] } }
+    ]
+  };
+
+  it("should mark the findings on the screenshot, in a box that scrolls, when the capture recorded where things are", async () => {
+    // Arrange
+    const dir = await scratch();
+    await writeFile(path.join(dir, "page.png"), pngHeader(1280, 2000));
+    await writeFile(path.join(dir, "boxes.json"), JSON.stringify({ scale: 1, width: 1280, height: 2000, boxes: [] }));
+
+    // Act
+    const html = captureCard({
+      label: "Reference",
+      colour: "blue",
+      dirOnDisk: dir,
+      href: "x",
+      depth: 0,
+      marking: { result: RESULT, side: "source", ids: "en" }
+    });
+
+    // Assert
+    expect(html).toContain("parity-shot--marked");
+    expect(html).toContain('aria-label="Reference screenshot, 1 difference marked"');
+    expect(html).toContain('viewBox="0 0 1280 2000"');
+    expect(html).toContain('id="mark-en-1"');
+    expect(html).not.toContain('id="mark-en-2"');
+    expect(html).toContain("Open the screenshot");
+    expect(html).toContain(">boxes.json<");
+  });
+
+  it("should say nothing is marked when the capture did not record where things are, and mark nothing outside a comparison", async () => {
+    // Arrange
+    const dir = await scratch();
+    await writeFile(path.join(dir, "page.png"), pngHeader(1280, 2000));
+
+    // Act
+    const unrecorded = captureCard({
+      label: "Target",
+      colour: "purple",
+      dirOnDisk: dir,
+      href: "x",
+      depth: 0,
+      marking: { result: RESULT, side: "target", ids: "en" }
+    });
+    const notCompared = captureCard({
+      label: "Target",
+      colour: "purple",
+      dirOnDisk: dir,
+      href: "x",
+      depth: 0,
+      marking: { result: null, side: "target", ids: "en" }
+    });
+
+    // Assert
+    expect(unrecorded).toContain("Nothing is marked on this screenshot");
+    expect(notCompared).not.toContain("parity-shot--marked");
+    expect(notCompared).not.toContain("Nothing is marked");
   });
 });
 
