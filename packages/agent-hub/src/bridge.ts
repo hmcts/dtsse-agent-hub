@@ -22,9 +22,9 @@ import {
   log,
   pidAlive,
   readJson,
+  readPidFile,
   readText,
   releasePidFile,
-  removeFile,
   sessionInfo,
   statePath,
   writeJson
@@ -216,6 +216,13 @@ export async function runBridge({
     return stopped;
   }
 
+  // A bridge started for another Claude process has recorded its pid for the session, so this one is being replaced and
+  // leaves what they share, the agent's presence and transcript, to it.
+  function takenOver(): boolean {
+    const recorded = readPidFile(statePath(sid, "bridge.claude_pid"));
+    return Boolean(claudePid && recorded && recorded !== claudePid);
+  }
+
   async function doShutdown(reason: string): Promise<void> {
     stopping = true;
     log(sid, `bridge stopping: ${reason}`);
@@ -223,10 +230,7 @@ export async function runBridge({
     clearInterval(transcriptTimer);
     controller?.abort();
     wake?.();
-    // A replacement bridge is online for this agent by now, so a retired one touches nothing shared on the way out.
-    const retired = statePath(sid, `bridge.retired.${process.pid}`);
-    if (fs.existsSync(retired)) {
-      removeFile(retired);
+    if (takenOver()) {
       releasePidFile(pidFile);
       return;
     }
@@ -243,7 +247,7 @@ export async function runBridge({
     if (!transcriptRun && Date.now() < deadline) {
       await syncTranscript({ deadline });
     }
-    if (agent?.agent_id) {
+    if (agent?.agent_id && !takenOver()) {
       try {
         await api.offline(agent.agent_id, { timeoutMs: 5000 });
       } catch (e) {

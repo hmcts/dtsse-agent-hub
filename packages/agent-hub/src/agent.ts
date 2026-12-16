@@ -444,11 +444,10 @@ export function bridgePid(sid: string): number | null {
   return pid && pidAlive(pid) ? pid : null;
 }
 
-// A bridge whose Claude process has gone stops on its next heartbeat; this asks it to now, marks it retired so its
-// shutdown does not mark the agent offline under the bridge that replaces it, and frees its pid file for that bridge, which a late exit cannot remove: a bridge only releases a pid file it owns.
+// A bridge whose Claude process has gone stops on its next heartbeat; this asks it to now and frees its pid file for
+// the bridge that replaces it, which a late exit cannot remove: a bridge only releases a pid file it owns. The caller
+// has recorded the replacement's Claude pid, which tells the old bridge's shutdown to leave the agent's presence alone.
 async function retireBridge(sid: string, pid: number, waitMs = 300): Promise<void> {
-  const marker = statePath(sid, `bridge.retired.${pid}`);
-  fs.writeFileSync(marker, `${Date.now()}\n`);
   try {
     process.kill(pid, "SIGTERM");
   } catch {}
@@ -456,10 +455,10 @@ async function retireBridge(sid: string, pid: number, waitMs = 300): Promise<voi
   while (pidAlive(pid) && Date.now() < deadline) {
     await sleep(25);
   }
-  if (!pidAlive(pid)) {
-    removeFile(marker);
+  const pidFile = statePath(sid, "bridge.pid");
+  if (readPidFile(pidFile) === pid) {
+    removeFile(pidFile);
   }
-  removeFile(statePath(sid, "bridge.pid"));
 }
 
 export type EnsureBridgeResult = {
@@ -477,16 +476,16 @@ export async function ensureBridge(
     return { pid: running, started: false };
   }
   const claude = ownClaudePid(env, ancestor);
-  if (running) {
-    await retireBridge(sid, running);
-    log(sid, `replaced bridge pid ${running}, which watched claude pid ${watched}, which has exited`);
-  }
-  removeFile(statePath(sid, "bridge.stop"));
   if (claude) {
     fs.writeFileSync(statePath(sid, "bridge.claude_pid"), `${claude}\n`);
   } else {
     removeFile(statePath(sid, "bridge.claude_pid"));
   }
+  if (running) {
+    await retireBridge(sid, running);
+    log(sid, `replaced bridge pid ${running}, which watched claude pid ${watched}, which has exited`);
+  }
+  removeFile(statePath(sid, "bridge.stop"));
   let pid: number;
   try {
     pid = await spawnDetached(sid, ["bridge", "--session", sid], { env: claude ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env });

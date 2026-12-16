@@ -827,22 +827,22 @@ describe("runBridge", () => {
     }
   });
 
-  it("should not mark the agent offline when it is stopped after being retired", async () => {
+  it("should not mark the agent offline when another bridge has recorded a different Claude pid for the session", async () => {
     // Arrange
     const bridge = await startBridge({ pingMs: 5000 });
-    fs.writeFileSync(statePath(bridge.sid, `bridge.retired.${process.pid}`), "");
+    fs.writeFileSync(statePath(bridge.sid, "bridge.claude_pid"), `${process.ppid}\n`);
 
     // Act
     await bridge.stop();
 
     // Assert
     expect(bridge.hub.calls.some((c) => c.path === `/api/agent/${bridge.agentId}/offline`)).toBe(false);
-    expect(fs.existsSync(statePath(bridge.sid, `bridge.retired.${process.pid}`))).toBe(false);
   });
 
-  it("should mark the agent offline when it is stopped without being retired", async () => {
+  it("should mark the agent offline when the recorded Claude pid is its own", async () => {
     // Arrange
     const bridge = await startBridge({ pingMs: 5000 });
+    fs.writeFileSync(statePath(bridge.sid, "bridge.claude_pid"), `${process.pid}\n`);
 
     // Act
     await bridge.stop();
