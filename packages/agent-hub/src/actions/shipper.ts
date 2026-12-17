@@ -62,16 +62,17 @@ export function onTheWire({ input, ...rest }: ActionRecord): WireAction {
   return { ...rest, input_json: JSON.stringify(input ?? null) };
 }
 
-const actionBytes = (action: ActionRecord): number => Buffer.byteLength(JSON.stringify(onTheWire(action)), "utf8") + 1;
+const wireBytes = (wire: WireAction): number => Buffer.byteLength(JSON.stringify(wire), "utf8") + 1;
+const actionBytes = (action: ActionRecord): number => wireBytes(onTheWire(action));
 
-/** A batch as requests that each fit `MAX_BATCH_BYTES` sent, which a batch written before it was sized that way can need more than one of. */
+/** A batch as the requests it is sent in, each within `MAX_BATCH_BYTES` as sent, however the batch file was filled. */
 function requestsOf(actions: ActionRecord[]): WireAction[][] {
   const requests: WireAction[][] = [];
   let current: WireAction[] = [];
   let bytes = 0;
   for (const action of actions) {
     const wire = onTheWire(action);
-    const size = Buffer.byteLength(JSON.stringify(wire), "utf8") + 1;
+    const size = wireBytes(wire);
     if (current.length > 0 && bytes + size > MAX_BATCH_BYTES) {
       requests.push(current);
       current = [];

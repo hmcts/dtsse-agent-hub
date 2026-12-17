@@ -358,7 +358,7 @@ describe("runShipper", () => {
     }
   });
 
-  it("should send each action's input as a string of JSON, so prose keys never reach the hub as keys", async () => {
+  it("should send the input as a string of JSON when a tool input has prose for keys", async () => {
     const answers = { "Leaving V077-V079 free is unsafe, or any of them?": "Yes" };
     spool("ask", { tool_name: "AskUserQuestion", tool_input: { answers } });
     const api = fakeApi();
@@ -370,7 +370,7 @@ describe("runShipper", () => {
     expect(JSON.parse(sent.input_json as string)).toEqual({ answers });
   });
 
-  it("should split a batch queued before it was sized by what is sent into requests that each fit", async () => {
+  it("should send a batch in requests that each fit when its actions grow past the limit as they are sent", async () => {
     const quotes = '"'.repeat(1500);
     const actions = Array.from({ length: 120 }, (_, i) => ({ tool_use_id: `q${i}`, input: { text: quotes } }));
     fs.writeFileSync(path.join(outboxDir(), batch(1)), JSON.stringify({ actions }));
