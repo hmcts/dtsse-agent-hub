@@ -47,7 +47,7 @@ export function MoreLabel({ count, attention }: Readonly<{ count: number; attent
       </span>
       <span aria-hidden="true">
         +{count}
-        <span className="hidden min-[480px]:inline"> more</span>
+        <span className="hidden @min-[480px]:inline"> more</span>
       </span>
       {attention ? <Dot /> : null}
     </>

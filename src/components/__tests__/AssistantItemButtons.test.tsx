@@ -122,11 +122,26 @@ describe("ItemButtons", () => {
     expect(screen.queryByRole("button", { name: /more item/ })).toBeNull();
   });
 
-  it("should show the overflow button and only the open item when the row measures no width", () => {
+  it("should put the open item in the overflow menu too when the row measures no width", () => {
     layout.room = 0;
+    render(<ItemButtons items={FOUR} current="b" />);
+    expect(shown()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "4 more items" }));
+    expect(screen.getByRole("menuitemradio", { name: "Beta" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("should keep the open item as a button, to shrink, when the row holds it only at its narrowest", () => {
+    // Beside the 100 wide overflow button and its gap, 180 leaves 74: room for the open item at its narrowest 72.
+    layout.room = 180;
     render(<ItemButtons items={FOUR} current="b" />);
     expect(shown()).toEqual(["Beta"]);
     expect(screen.getByRole("button", { name: "3 more items" })).toBeTruthy();
+  });
+
+  it("should never let the row narrow below its overflow button", () => {
+    layout.room = 0;
+    render(<ItemButtons items={FOUR} current={null} />);
+    expect(screen.getByRole("group", { name: "Items" }).style.minWidth).toBe("100px");
   });
 
   it("should show the overflow button and no item when the row measures no width and none is open", () => {

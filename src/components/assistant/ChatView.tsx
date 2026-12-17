@@ -1254,10 +1254,14 @@ export function ChatView({
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-asst-field px-4">
+        {/*
+          A container, so what gives way in it goes by the header's own width: an open document panel narrows the chat
+          to 360px on any screen, where a breakpoint on the viewport would still lay the header out for a wide one.
+        */}
+        <header className="@container flex h-14 shrink-0 items-center gap-3 border-b border-asst-field px-4">
           <SidebarToggle />
           {/* Gives way long before the product chip beside it, keeping 4rem so the start of the name always shows. */}
-          <h1 className="min-w-[4rem] shrink-[999] min-[480px]:min-w-[10rem] truncate text-[15px] font-medium">{view.title}</h1>
+          <h1 className="min-w-[4rem] shrink-[999] @min-[480px]:min-w-[10rem] truncate text-[15px] font-medium">{view.title}</h1>
           <label className="sr-only" htmlFor="chat-product">
             Product
           </label>
@@ -1267,7 +1271,7 @@ export function ChatView({
             to 40 characters, and how a select renders a value too long for it is the engine's business rather than
             `text-overflow`'s. The chip never goes below 4rem, so it stays readable and operable in a 320px header.
           */}
-          <div className="relative flex min-w-[4rem] max-w-[9.5rem] shrink items-center min-[480px]:shrink-0 gap-1.5 rounded-md border border-asst-accent-line px-2 py-1 font-plex-mono text-[11px] uppercase leading-none tracking-wider text-asst-accent-soft focus-within:border-asst-accent">
+          <div className="relative flex min-w-[4rem] max-w-[9.5rem] shrink items-center @min-[480px]:shrink-0 gap-1.5 rounded-md border border-asst-accent-line px-2 py-1 font-plex-mono text-[11px] uppercase leading-none tracking-wider text-asst-accent-soft focus-within:border-asst-accent">
             <span aria-hidden="true" className="min-w-0 truncate">
               {productLabel(product)}
             </span>
