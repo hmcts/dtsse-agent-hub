@@ -131,6 +131,31 @@ describe("actionsBody", () => {
     expect(failure([action({ input })]).path).toBe("actions.0.input");
   });
 
+  it("should read input_json as the input when an action sends its input as a string of JSON", () => {
+    const { input: _input, ...rest } = action();
+    const answers = { "Leaving V077-V079 free is unsafe, or any of them?": "Yes" };
+    const result = actionsBody.parse({ actions: [{ ...rest, input_json: JSON.stringify({ answers }) }] });
+    expect(result.actions[0]?.input).toEqual({ answers });
+    expect("input_json" in (result.actions[0] ?? {})).toBe(false);
+  });
+
+  it.each([
+    ["input as well", { input: { a: 1 }, input_json: "{}" }, "cannot be sent with input"],
+    ["something that is not a string", { input_json: { a: 1 } }, "must be a string of JSON"],
+    ["text that is not JSON", { input_json: "{nope" }, "is not JSON"],
+    ["more than the limit", { input_json: JSON.stringify("x".repeat(MAX_INPUT_BYTES)) }, "truncate it"]
+  ])("should refuse input_json naming the field when it comes with %s", (_label, fields, message) => {
+    const { input: _input, ...rest } = action();
+    const issue = failure([{ ...rest, ...fields }]);
+    expect(issue.path).toBe("actions.0.input_json");
+    expect(issue.message).toContain(message);
+  });
+
+  it("should refuse a NUL character that input_json escapes, as it does in input", () => {
+    const { input: _input, ...rest } = action();
+    expect(failure([{ ...rest, input_json: JSON.stringify({ text: "a\u0000b" }) }]).path).toBe("actions.0.input");
+  });
+
   it("should accept an empty summary", () => {
     expect(actionsBody.safeParse({ actions: [action({ summary: "" })] }).success).toBe(true);
   });

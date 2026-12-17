@@ -58,7 +58,38 @@ function fitsInput(value: unknown): boolean {
   }
 }
 
-const action = z.object({
+/**
+ * An action may carry its input as `input_json`, the same JSON as a string, in place of `input`. Front Door's WAF
+ * reads every key of a JSON body and cannot be told to skip key names, and a tool's input can have prose for keys
+ * (AskUserQuestion's `answers` is keyed by each question), which it refuses as SQL; inside a string they are a value
+ * the hub's exclusions cover. It is parsed here into `input`, so every check below applies to both forms.
+ */
+function inputFromJson(raw: unknown, ctx: z.RefinementCtx): unknown {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw) || !("input_json" in raw)) {
+    return raw;
+  }
+  const { input_json: json, ...rest } = raw as Record<string, unknown>;
+  if ("input" in rest) {
+    ctx.addIssue({ code: "custom", path: ["input_json"], message: "cannot be sent with input" });
+    return z.NEVER;
+  }
+  if (typeof json !== "string") {
+    ctx.addIssue({ code: "custom", path: ["input_json"], message: "must be a string of JSON" });
+    return z.NEVER;
+  }
+  if (Buffer.byteLength(json, "utf8") > MAX_INPUT_BYTES) {
+    ctx.addIssue({ code: "custom", path: ["input_json"], message: `is larger than ${MAX_INPUT_BYTES} bytes; truncate it` });
+    return z.NEVER;
+  }
+  try {
+    return { ...rest, input: JSON.parse(json) };
+  } catch {
+    ctx.addIssue({ code: "custom", path: ["input_json"], message: "is not JSON" });
+    return z.NEVER;
+  }
+}
+
+const actionFields = z.object({
   session_id: z.string().regex(SESSION_ID_PATTERN, "must be 1-128 letters, digits, '_' and '-'"),
   tool_use_id: z.string().min(1).max(MAX_ENTRY_KEY).regex(ENTRY_KEY_PATTERN, "must be letters, digits, ':', '_' and '-'"),
   tool_name: text(MAX_TOOL_NAME).min(1),
@@ -78,6 +109,8 @@ const action = z.object({
     .transform((value) => new Date(value))
     .refine((value) => value.getUTCFullYear() >= MIN_YEAR && value.getUTCFullYear() <= MAX_YEAR, { message: `must be in the years ${MIN_YEAR} to ${MAX_YEAR}` })
 });
+
+const action = z.preprocess(inputFromJson, actionFields);
 
 export const actionsBody = z.object({
   actions: boundedArray(action, MAX_BATCH_ACTIONS, { min: 1, message: `at most ${MAX_BATCH_ACTIONS} actions per request` })
