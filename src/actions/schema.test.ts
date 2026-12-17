@@ -142,13 +142,20 @@ describe("actionsBody", () => {
   it.each([
     ["input as well", { input: { a: 1 }, input_json: "{}" }, "cannot be sent with input"],
     ["something that is not a string", { input_json: { a: 1 } }, "must be a string of JSON"],
-    ["text that is not JSON", { input_json: "{nope" }, "is not JSON"],
-    ["more than the limit", { input_json: JSON.stringify("x".repeat(MAX_INPUT_BYTES)) }, "truncate it"]
+    ["text that is not JSON", { input_json: "{nope" }, "is not JSON"]
   ])("should refuse input_json naming the field when it comes with %s", (_label, fields, message) => {
     const { input: _input, ...rest } = action();
     const issue = failure([{ ...rest, ...fields }]);
     expect(issue.path).toBe("actions.0.input_json");
     expect(issue.message).toContain(message);
+  });
+
+  it("should measure input_json by the JSON it parses to, as it measures input, when the string escapes what it holds", () => {
+    const { input: _input, ...rest } = action();
+    const escaped = JSON.stringify({ a: "é".repeat(1000) }).replace(/é/g, "\\u00e9");
+    expect(Buffer.byteLength(escaped, "utf8")).toBeGreaterThan(MAX_INPUT_BYTES);
+    expect(actionsBody.safeParse({ actions: [{ ...rest, input_json: escaped }] }).success).toBe(true);
+    expect(failure([{ ...rest, input_json: JSON.stringify({ a: "x".repeat(MAX_INPUT_BYTES) }) }]).path).toBe("actions.0.input");
   });
 
   it("should refuse a NUL character that input_json escapes, as it does in input", () => {

@@ -77,10 +77,6 @@ function inputFromJson(raw: unknown, ctx: z.RefinementCtx): unknown {
     ctx.addIssue({ code: "custom", path: ["input_json"], message: "must be a string of JSON" });
     return z.NEVER;
   }
-  if (Buffer.byteLength(json, "utf8") > MAX_INPUT_BYTES) {
-    ctx.addIssue({ code: "custom", path: ["input_json"], message: `is larger than ${MAX_INPUT_BYTES} bytes; truncate it` });
-    return z.NEVER;
-  }
   try {
     return { ...rest, input: JSON.parse(json) };
   } catch {
