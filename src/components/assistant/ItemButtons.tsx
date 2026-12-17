@@ -5,9 +5,12 @@ import { Dot, ItemSwitcher, itemState, MoreLabel, moreButtonClass, type Switcher
 import { fitItems } from "@/components/assistant/item-fit";
 
 const GAP = 6;
+/** The narrowest a button truncates to, 4.5rem: room for a few letters of its label and the ellipsis. */
+const BUTTON_MIN = 72;
 
+// A shown button only ever shrinks when it is the open item alone in a row too narrow for it, as fitItems decides.
 const BUTTON =
-  "flex h-[34px] max-w-[11rem] shrink-0 items-center gap-2 whitespace-nowrap rounded-[9px] border px-2.5 text-[13px] hover:border-asst-accent-line hover:bg-asst-field";
+  "flex h-[34px] min-w-[4.5rem] max-w-[11rem] shrink items-center gap-2 whitespace-nowrap rounded-[9px] border px-2.5 text-[13px] hover:border-asst-accent-line hover:bg-asst-field";
 
 function ItemButton({ item, current, testIds }: Readonly<{ item: SwitcherItem; current: boolean; testIds: boolean }>) {
   const marked = itemState(item);
@@ -70,12 +73,14 @@ export function ItemButtons({ items, current }: Readonly<{ items: readonly Switc
   const complete = widths.length === items.length + 1;
   // The room every item would need, so the title, which shrinks far faster, gives way before the items do.
   const wanted = complete && items.length > 0 ? widths.slice(0, items.length).reduce((sum, width) => sum + width, 0) + GAP * (items.length - 1) : null;
+  const overflowWidth = complete ? (widths[items.length] ?? 0) : 0;
   const fit = fitItems({
     widths: complete ? widths.slice(0, items.length) : items.map(() => 0),
     available: available ?? Number.POSITIVE_INFINITY,
-    overflowWidth: complete ? (widths[items.length] ?? 0) : 0,
+    overflowWidth,
     gap: GAP,
-    current: items.findIndex((item) => item.key === current)
+    current: items.findIndex((item) => item.key === current),
+    currentMin: BUTTON_MIN
   });
   const hidden = fit.hidden.map((index) => items[index]).filter((item): item is SwitcherItem => item !== undefined);
   return (
@@ -83,10 +88,12 @@ export function ItemButtons({ items, current }: Readonly<{ items: readonly Switc
       ref={row}
       role="group"
       aria-label="Items"
-      style={wanted === null ? undefined : { flexBasis: wanted }}
+      // The row never narrows below the "+N more" button, so the title gives way rather than the button overlapping it.
+      style={wanted === null ? undefined : { flexBasis: wanted, minWidth: overflowWidth }}
       className="relative flex min-w-0 shrink grow basis-auto items-center justify-end gap-1.5"
     >
-      <div ref={measure} aria-hidden="true" inert className="pointer-events-none invisible absolute flex h-0 gap-1.5 overflow-hidden">
+      {/* Wide as its content, not the row, so the copies measure at their natural width now the buttons can shrink. */}
+      <div ref={measure} aria-hidden="true" inert className="pointer-events-none invisible absolute flex h-0 w-max gap-1.5 overflow-hidden">
         {items.map((item) => (
           <ItemButton key={item.key} item={item} current={item.key === current} testIds={false} />
         ))}

@@ -27,12 +27,12 @@ export function CreateMenu({ options }: Readonly<{ options: readonly CreateOptio
         aria-expanded={menu.open}
         onClick={menu.toggle}
         onKeyDown={menu.onTriggerKeyDown}
-        className="flex h-[34px] items-center whitespace-nowrap rounded-[9px] border border-asst-strong px-2.5 text-[13px] hover:border-asst-accent-line hover:bg-asst-field min-[480px]:gap-2 min-[480px]:pr-3"
+        className="flex h-[34px] items-center whitespace-nowrap rounded-[9px] border border-asst-strong px-2.5 text-[13px] hover:border-asst-accent-line hover:bg-asst-field @min-[480px]:gap-2 @min-[480px]:pr-3"
       >
         <span aria-hidden="true" className="text-lg leading-none text-asst-accent">
           +
         </span>
-        <span className="hidden min-[480px]:inline">Create</span>
+        <span className="hidden @min-[480px]:inline">Create</span>
       </button>
       {menu.open ? (
         <div

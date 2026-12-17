@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fitItems } from "@/components/assistant/item-fit";
 
-const base = { overflowWidth: 50, gap: 10, current: -1 };
+const base = { overflowWidth: 50, gap: 10, current: -1, currentMin: 0 };
 
 describe("fitItems", () => {
   it("should show every item and hide none when they fit without the overflow button", () => {
@@ -23,6 +23,20 @@ describe("fitItems", () => {
 
   it("should show only the open item when not even the first fits beside the overflow button", () => {
     expect(fitItems({ ...base, widths: [100, 100], available: 120, current: 1 })).toEqual({ shown: [1], hidden: [0] });
+  });
+
+  it("should keep the open item, to shrink, when the room holds it at its narrowest though not at its full width", () => {
+    // Room is 60: too little for the open item's 100, enough for its 60 at the narrowest.
+    expect(fitItems({ ...base, widths: [100, 100], available: 120, current: 1, currentMin: 60 })).toEqual({ shown: [1], hidden: [0] });
+  });
+
+  it("should put the open item in the menu too when the room does not hold it even at its narrowest", () => {
+    // Room is 60, the open item's narrowest 72: a button there would spill out of the row over the header.
+    expect(fitItems({ ...base, widths: [100, 100], available: 120, current: 1, currentMin: 72 })).toEqual({ shown: [], hidden: [0, 1] });
+  });
+
+  it("should keep the open item when it fits at full width, whatever its narrowest", () => {
+    expect(fitItems({ ...base, widths: [100, 40], available: 120, current: 1, currentMin: 72 })).toEqual({ shown: [1], hidden: [0] });
   });
 
   it("should show no item when not even the first fits and none is open", () => {
