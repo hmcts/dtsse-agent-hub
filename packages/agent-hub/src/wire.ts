@@ -175,7 +175,13 @@ export type ActionRecord = {
   occurred_at: string;
 };
 
-export type ActionsBody = { actions: ActionRecord[] };
+/**
+ * An action as it is sent: its input as a string of JSON. The hub's WAF reads every key of a JSON body and refuses a
+ * tool input whose keys are prose (AskUserQuestion's `answers` is keyed by each question); inside a string they are a value.
+ */
+export type WireAction = Omit<ActionRecord, "input"> & { input_json: string };
+
+export type ActionsBody = { actions: WireAction[] };
 
 export type LoginPromptBody = {
   prompt: "device_code" | "paste_code";

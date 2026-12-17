@@ -1196,7 +1196,7 @@ describe("postActions", () => {
           tool_use_id: "t1",
           tool_name: "Bash",
           summary: "ls",
-          input: { command: "ls" },
+          input_json: JSON.stringify({ command: "ls" }),
           is_error: false,
           cwd: null,
           repo: null,

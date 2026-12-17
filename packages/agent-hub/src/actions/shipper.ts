@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Api, ApiError, CredentialError, isMissingRoute } from "../api.ts";
 import { acquirePidFile, appendLog, readJson, readPidFile, releasePidFile, removeFile, rotateLogFile, writeJson } from "../session.ts";
-import type { ActionRecord } from "../wire.ts";
+import type { ActionRecord, WireAction } from "../wire.ts";
 import { toAction } from "./record.ts";
 import { actionsLogFile, ensureActionDirs, outboxDir, retryFile, shipperAlive, shipperPidFile, spoolDir } from "./spool.ts";
 
@@ -57,7 +57,34 @@ function say(message: string): void {
   appendLog(actionsLogFile(), message);
 }
 
-const actionBytes = (action: ActionRecord): number => Buffer.byteLength(JSON.stringify(action), "utf8") + 1;
+/** An action in the form it is sent, which a batch is sized by. */
+export function onTheWire({ input, ...rest }: ActionRecord): WireAction {
+  return { ...rest, input_json: JSON.stringify(input ?? null) };
+}
+
+const actionBytes = (action: ActionRecord): number => Buffer.byteLength(JSON.stringify(onTheWire(action)), "utf8") + 1;
+
+/** A batch as requests that each fit `MAX_BATCH_BYTES` sent, which a batch written before it was sized that way can need more than one of. */
+function requestsOf(actions: ActionRecord[]): WireAction[][] {
+  const requests: WireAction[][] = [];
+  let current: WireAction[] = [];
+  let bytes = 0;
+  for (const action of actions) {
+    const wire = onTheWire(action);
+    const size = Buffer.byteLength(JSON.stringify(wire), "utf8") + 1;
+    if (current.length > 0 && bytes + size > MAX_BATCH_BYTES) {
+      requests.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(wire);
+    bytes += size;
+  }
+  if (current.length > 0) {
+    requests.push(current);
+  }
+  return requests;
+}
 
 type BatchFile = { seq: number; pid: number; file: string };
 
@@ -245,7 +272,9 @@ async function upload(
       continue;
     }
     try {
-      await api.postActions({ actions }, { timeoutMs, signal });
+      for (const request of requestsOf(actions)) {
+        await api.postActions({ actions: request }, { timeoutMs, signal });
+      }
     } catch (e) {
       if (refusedForGood(e)) {
         say(`hub refused batch ${path.basename(file)} (${actions.length} actions), dropped: ${e instanceof Error ? e.message : String(e)}`);
