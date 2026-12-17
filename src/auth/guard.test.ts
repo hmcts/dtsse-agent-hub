@@ -39,6 +39,12 @@ describe("exempt", () => {
     expect(exempt("/api/virtualx")).toBe(false);
   });
 
+  it("should leave a visual regression runner's API to its own run token", () => {
+    expect(exempt("/api/visual-regression-runs/7679c159-2467-47d2-861b-cbb7888484b4/spec")).toBe(true);
+    expect(exempt("/api/visual-regression-runs/7679c159-2467-47d2-861b-cbb7888484b4/end")).toBe(true);
+    expect(exempt("/api/visual-regression-runsx")).toBe(false);
+  });
+
   it.each(["/api/ui/stream", "/api/ui/feed", "/api/ui/topics", "/api/ui/session"])(
     "should leave %s to answer 401 itself, because fetch and EventSource cannot act on a redirect to sign in",
     (path) => {

@@ -212,6 +212,28 @@ describe("createHubClient", () => {
     expect(refused.sent).toHaveLength(1);
   });
 
+  it("should not follow the hub to its sign-in page, saying where it was sent", async () => {
+    // Arrange
+    const sends: RequestInit[] = [];
+    const client = createHubClient({
+      hubUrl: "https://hub.test",
+      runId: "r1",
+      token: "ahr_token",
+      fetch: async (_input, init) => {
+        sends.push(init ?? {});
+        return new Response(null, { status: 307, headers: { location: "https://hub.test/auth/login?redirect=%2Fapi%2Fx" } });
+      }
+    });
+
+    // Act
+    const work = client.spec();
+
+    // Assert
+    await expect(work).rejects.toMatchObject({ status: 307, message: "the hub redirected spec to https://hub.test/auth/login, rather than answering it" });
+    expect(sends).toHaveLength(1);
+    expect(sends[0]?.redirect).toBe("manual");
+  });
+
   it("should use the process's own fetch, and pause between attempts, when given neither", async () => {
     // Arrange
     vi.useFakeTimers();

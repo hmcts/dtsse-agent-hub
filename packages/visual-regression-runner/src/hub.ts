@@ -92,7 +92,14 @@ export function createHubClient(options: HubClientOptions): HubClient {
     for (let attempt = 1; attempt <= attempts; attempt++) {
       let response: Response;
       try {
-        response = await send(`${base}/${route}`, { method, headers: headers(body), body: body === undefined ? undefined : JSON.stringify(body) });
+        response = await send(`${base}/${route}`, {
+          method,
+          headers: headers(body),
+          body: body === undefined ? undefined : JSON.stringify(body),
+          // A route the hub's sign-in check does not exempt is sent to the sign-in page, which fetch would follow and
+          // hand back as a 200 HTML page.
+          redirect: "manual"
+        });
       } catch (error) {
         lastError = error;
         await pause(RETRY_MS * attempt);
@@ -102,6 +109,10 @@ export function createHubClient(options: HubClientOptions): HubClient {
         lastError = new HubRefused(response.status, `the hub answered ${response.status}`);
         await pause(RETRY_MS * attempt);
         continue;
+      }
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location")?.split("?")[0] ?? "nowhere";
+        throw new HubRefused(response.status, `the hub redirected ${route} to ${location}, rather than answering it`);
       }
       if (!response.ok) {
         throw await refusal(response, route);
