@@ -158,7 +158,7 @@ describe("actionsBody", () => {
     expect(failure([{ ...rest, input_json: JSON.stringify({ a: "x".repeat(MAX_INPUT_BYTES) }) }]).path).toBe("actions.0.input");
   });
 
-  it("should refuse a NUL character that input_json escapes, as it does in input", () => {
+  it("should refuse a NUL character naming input when input_json escapes one", () => {
     const { input: _input, ...rest } = action();
     expect(failure([{ ...rest, input_json: JSON.stringify({ text: "a\u0000b" }) }]).path).toBe("actions.0.input");
   });

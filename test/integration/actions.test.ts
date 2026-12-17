@@ -64,7 +64,7 @@ describe("POST /api/agent/actions", () => {
     expect(rows[0]?.occurredAt.toISOString()).toBe(at(0));
   });
 
-  it("should store the input of an action that sends it as input_json as it would store input", async () => {
+  it("should store the parsed input when an action sends it as input_json", async () => {
     const { input: _input, ...rest } = action("q", { tool_name: "AskUserQuestion" });
     const answers = { "Leaving V077-V079 free is unsafe: three open PRs claim V077, and any of them?": "Yes" };
 

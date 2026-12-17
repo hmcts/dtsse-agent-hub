@@ -58,12 +58,7 @@ function fitsInput(value: unknown): boolean {
   }
 }
 
-/**
- * An action may carry its input as `input_json`, the same JSON as a string, in place of `input`. Front Door's WAF
- * reads every key of a JSON body and cannot be told to skip key names, and a tool's input can have prose for keys
- * (AskUserQuestion's `answers` is keyed by each question), which it refuses as SQL; inside a string they are a value
- * the hub's exclusions cover. It is parsed here into `input`, so every check below applies to both forms.
- */
+/** `input_json` (why it exists: the Action type in docs/agent-api.md), parsed into `input` so every check below applies to both. */
 function inputFromJson(raw: unknown, ctx: z.RefinementCtx): unknown {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw) || !("input_json" in raw)) {
     return raw;
