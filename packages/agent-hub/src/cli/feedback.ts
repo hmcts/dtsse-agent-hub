@@ -1,5 +1,6 @@
 // `agent-hub feedback scenarios`: in a conversation that was started to write a feedback project's scenarios, read the
-// project's scenarios as the import takes them, replace them with a file, and try them on the hub's runner. The hub
+// project's scenarios as the import takes them, replace them with a file, try them on the hub's runner, and upload the
+// pictures a scenario's demo script shows. The hub
 // validates a put, and refuses it whole with every problem on a line of its own; a pod acts as its owner, and only for
 // a project one of its conversations was started for. See "Feedback scenarios from a pod" in dtsse-agent-hub's
 // docs/agent-api.md.
@@ -12,11 +13,13 @@ import { requireVirtualAgent } from "../virtual-agent.ts";
 import type { FeedbackScenarioTest } from "../wire.ts";
 import { type Cli, type Command, parseFlags, UsageError } from "./command.ts";
 
-const USAGE = `feedback scenarios <put|get|test>:
+const USAGE = `feedback scenarios <put|get|test|demo-image>:
   ${CLI} feedback scenarios put <projectId> <file.json>   write the file's scenarios into the project's; none are deleted
   ${CLI} feedback scenarios get <projectId>               print the project's scenarios as that file
   ${CLI} feedback scenarios test <projectId> [--scenario <id|title|key> | --all]
-                                                          try the scenarios on the hub's runner`;
+                                                          try the scenarios on the hub's runner
+  ${CLI} feedback scenarios demo-image put <projectId> <scenario id|title|key> <file...>
+                                                          upload pictures a scenario's demo shows (PNG, JPEG or WebP, 2 MB each)`;
 
 /** The hub's cap on a body, checked here so a file too big is refused before it is sent. */
 const MAX_FILE_BYTES = 256 * 1024;
@@ -200,6 +203,87 @@ async function test(cli: Cli, argv: string[]): Promise<number> {
   }
 }
 
+/** The hub's cap on one demo picture, checked here so a file too big is refused before it is sent. */
+const MAX_DEMO_IMAGE_BYTES = 2 * 1024 * 1024;
+
+/** A picture's file name as the demo names it; the hub holds names to the same. */
+const DEMO_IMAGE_NAME = /^[a-z0-9-]+\.(png|jpe?g|webp)$/;
+
+function demoImageType(name: string): string {
+  return name.endsWith(".png") ? "image/png" : name.endsWith(".webp") ? "image/webp" : "image/jpeg";
+}
+
+/** Each file's name and bytes, every one checked before any is sent, so a bad one in the list sends none. */
+function demoImageFiles(cli: Cli, files: string[]): { file: string; name: string; bytes: Uint8Array }[] {
+  return files.map((file) => {
+    const name = path.basename(file);
+    if (!DEMO_IMAGE_NAME.test(name)) {
+      throw new UsageError(
+        `${file}: a demo picture's name is lower-case letters, digits and hyphens ending .png, .jpg, .jpeg or .webp, as the demo's "images" name it`
+      );
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = fs.readFileSync(path.resolve(cli.cwd(), file));
+    } catch {
+      throw new UsageError(`cannot read ${file}`);
+    }
+    if (bytes.length > MAX_DEMO_IMAGE_BYTES) {
+      throw new UsageError(`${file} is more than ${MAX_DEMO_IMAGE_BYTES} bytes; the hub takes no larger picture`);
+    }
+    return { file, name, bytes };
+  });
+}
+
+async function demoImage(cli: Cli, argv: string[]): Promise<number> {
+  const [verb, ...args] = argv;
+  const { rest } = parseFlags(args, []);
+  const [projectId, wanted, ...files] = rest;
+  if (verb !== "put" || projectId === undefined || wanted === undefined || files.length === 0) {
+    throw new UsageError(USAGE);
+  }
+  const pictures = demoImageFiles(cli, files);
+  const { id } = requireVirtualAgent(cli.env);
+  const api = cli.api();
+  try {
+    const { scenarios } = await api.feedbackScenarios(id, projectId);
+    const matching = scenarios.filter((entry) => entry.id === wanted || entry.title === wanted || entry.jira_key === wanted);
+    const scenario = matching[0];
+    if (scenario === undefined) {
+      cli.printError(`agent-hub feedback: no scenario of the project is ${wanted}`);
+      return 2;
+    }
+    if (matching.length > 1) {
+      cli.printError(`agent-hub feedback: more than one scenario is ${wanted}; name it by id: ${matching.map((entry) => entry.id).join(", ")}`);
+      return 2;
+    }
+    let failed = 0;
+    for (const picture of pictures) {
+      try {
+        await api.putFeedbackDemoImage(id, projectId, scenario.id, picture.name, picture.bytes, demoImageType(picture.name));
+        cli.print(`agent-hub: uploaded ${picture.name} for ${scenario.title}`);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 400 || e.status === 413)) {
+          cli.printError(`agent-hub feedback: the hub refused ${picture.file}: ${failureMessage(e)}`);
+          failed += 1;
+          continue;
+        }
+        throw e;
+      }
+    }
+    if (scenario.has_demo === false) {
+      cli.printError(`agent-hub feedback: ${scenario.title} has no demo yet; put one whose steps' "images" name these files`);
+    }
+    return failed === 0 ? 0 : 1;
+  } catch (e) {
+    const explained = explain(e, cli);
+    if (explained !== undefined) {
+      return explained;
+    }
+    throw e;
+  }
+}
+
 export const feedback: Command = async (cli, argv) => {
   const [area, action, ...rest] = argv;
   if (area !== "scenarios") {
@@ -213,6 +297,9 @@ export const feedback: Command = async (cli, argv) => {
   }
   if (action === "test") {
     return await test(cli, rest);
+  }
+  if (action === "demo-image") {
+    return await demoImage(cli, rest);
   }
   throw new UsageError(USAGE);
 };

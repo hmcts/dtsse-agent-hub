@@ -14,7 +14,9 @@ const SCENARIO: ReviewerScenario = {
   story: "As a landlord",
   background: "",
   acceptanceCriteria: [],
-  hasSetUp: true
+  hasSetUp: true,
+  hasDemo: false,
+  demo: null
 };
 
 function run(status: ScenarioRunView["status"], more: Partial<ScenarioRunView> = {}): ScenarioRunView {

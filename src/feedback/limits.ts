@@ -58,3 +58,18 @@ export const MAX_ACCEPTANCE_CRITERIA = 50;
 export const MAX_RECIPE_BYTES = 64 * 1024;
 export const MAX_RECIPE_STEPS = 200;
 export const MAX_BROWSER_ACTIONS = 100;
+
+/** One scenario's demo script, so a pasted file cannot make a row the review page has to hold more of than a presenter reads. */
+export const MAX_DEMO_BYTES = 64 * 1024;
+export const MAX_DEMO_SECTIONS = 20;
+/** Steps in all of a demo's sections together. */
+export const MAX_DEMO_STEPS = 60;
+export const MAX_DEMO_IMAGES_PER_STEP = 8;
+export const MAX_DEMO_GO_LIVE = 8;
+export const MAX_DEMO_GO_LIVE_LINE = 300;
+export const MAX_DEMO_SECTION_TITLE = 120;
+export const MAX_DEMO_CHECK = 500;
+export const MAX_DEMO_CAPTION = 300;
+export const MAX_DEMO_IMAGE_NAME = 100;
+/** One picture a demo step shows, uploaded through the hub rather than by SAS, so the hub reads it whole. */
+export const MAX_DEMO_IMAGE_BYTES = 2 * 1024 * 1024;

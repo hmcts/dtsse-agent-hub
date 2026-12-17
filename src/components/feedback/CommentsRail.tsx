@@ -34,7 +34,8 @@ export function CommentsRail({
   canComment,
   focused,
   missing,
-  actionsFor
+  actionsFor,
+  switcher
 }: {
   path: string | null;
   /** The page in the frame has no widget, so `path` is the last page that had one. */
@@ -54,9 +55,12 @@ export function CommentsRail({
   focused: string | null;
   missing: readonly string[];
   actionsFor: (thread: FeedbackThreadView) => ThreadActions;
+  /** The Script and Comments switch, while a demo is open. */
+  switcher?: React.ReactNode;
 }) {
   return (
     <aside id="review-comments" aria-label="Comments on this page" className={`${RAIL} flex flex-col border-l border-asst-line bg-asst-panel`}>
+      {switcher === undefined ? null : <div className="flex items-center border-b border-asst-line px-4 py-2.5">{switcher}</div>}
       <div className="flex items-start gap-2 border-b border-asst-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold text-asst-text">Comments on this page</h2>

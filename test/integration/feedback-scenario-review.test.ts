@@ -134,8 +134,28 @@ describe("the scenarios a reviewer is shown", () => {
         title: "Epic",
         jiraKey: "HDPI-1",
         scenarios: [
-          { id: expect.any(String), title: "A", jiraKey: null, story: "Story A", background: "", acceptanceCriteria: [], hasSetUp: true },
-          { id: expect.any(String), title: "B", jiraKey: null, story: "Story B", background: "", acceptanceCriteria: [], hasSetUp: true }
+          {
+            id: expect.any(String),
+            title: "A",
+            jiraKey: null,
+            story: "Story A",
+            background: "",
+            acceptanceCriteria: [],
+            hasSetUp: true,
+            hasDemo: false,
+            demo: null
+          },
+          {
+            id: expect.any(String),
+            title: "B",
+            jiraKey: null,
+            story: "Story B",
+            background: "",
+            acceptanceCriteria: [],
+            hasSetUp: true,
+            hasDemo: false,
+            demo: null
+          }
         ]
       }
     ]);

@@ -63,6 +63,7 @@ function scenario(id: string, title: string): ScenarioView {
     acceptanceCriteria: [],
     recipe: { steps: [{ label: "Open", browser: [{ goto: "/" }] }], start: "/begin" },
     startPath: "/begin",
+    demo: null,
     position: 0,
     lastRunStatus: null,
     lastRunAt: null,

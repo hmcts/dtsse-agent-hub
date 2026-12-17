@@ -33,7 +33,17 @@ export type MockFeedbackProject = {
   /** How many tries the runner turns away as busy before it takes one. */
   busy?: number;
   groups: unknown[];
-  scenarios: { id: string; title: string; group_title: string; jira_key: string | null; has_set_up?: boolean; last_run_status: string | null }[];
+  scenarios: {
+    id: string;
+    title: string;
+    group_title: string;
+    jira_key: string | null;
+    has_set_up?: boolean;
+    has_demo?: boolean;
+    last_run_status: string | null;
+  }[];
+  /** Demo pictures put, by `<scenarioId>/<name>`, with the type they were sent as. */
+  demoImages?: Map<string, { type: string; bytes: Buffer }>;
   outcomes: Map<string, { status: "passed" | "failed"; steps_completed: number; step_count: number; duration_ms: number; error: string | null }>;
 };
 
@@ -507,7 +517,8 @@ export function createMockHub({
       chunks.push(Buffer.from(chunk));
     }
     const bytes = Buffer.concat(chunks);
-    if (req.headers["content-type"] === "application/octet-stream" || req.headers["content-type"] === "application/pdf") {
+    const type = req.headers["content-type"] ?? "";
+    if (type === "application/octet-stream" || type === "application/pdf" || type.startsWith("image/")) {
       return { body: {}, rawBytes: bytes.byteLength, octets: bytes };
     }
     const raw = bytes.toString("utf8");
@@ -647,7 +658,8 @@ export function createMockHub({
     projectId: string,
     action: string | undefined,
     body: Body,
-    conversation: string | undefined
+    conversation: string | undefined,
+    request: { parts: string[]; contentType: string; octets: Buffer | null }
   ) {
     const project = feedbackProjects.get(projectId);
     if (project === undefined) {
@@ -672,10 +684,28 @@ export function createMockHub({
           group_title: group.title,
           jira_key: scenario.jiraKey ?? null,
           has_set_up: scenario.recipe !== undefined,
+          has_demo: scenario.demo !== undefined,
           last_run_status: null
         }))
       );
       return send(res, 200, { groups: body.groups.length, scenarios: project.scenarios.length });
+    }
+    if (method === "PUT" && action === "demo-images") {
+      const [scenarioId, name] = [request.parts[7], request.parts[8]];
+      if (!project.scenarios.some((scenario) => scenario.id === scenarioId)) {
+        return send(res, 404, { error: "that scenario is not there" });
+      }
+      const bytes = request.octets ?? Buffer.alloc(0);
+      if (bytes.byteLength > 2 * 1024 * 1024) {
+        return send(res, 413, { error: "a demo picture is at most 2 MB" });
+      }
+      // The hub checks the bytes are the type the name says; the fixture's stand-in is a PNG's first byte.
+      if (name?.endsWith(".png") && bytes[0] !== 0x89) {
+        return send(res, 400, { error: `${name} is not the image/png its name says it is` });
+      }
+      project.demoImages ??= new Map();
+      project.demoImages.set(`${scenarioId}/${decodeURIComponent(name ?? "")}`, { type: request.contentType, bytes });
+      return send(res, 201, { name, bytes: bytes.byteLength });
     }
     if (method === "POST" && action === "test") {
       if ((project.busy ?? 0) > 0) {
@@ -804,7 +834,11 @@ export function createMockHub({
       }
     }
     if (area === "feedback" && kind === "scenarios" && sub) {
-      return handleFeedbackScenarios(res, req.method ?? "", sub, parts[6], body, req.headers["x-agent-hub-conversation"] as string | undefined);
+      return handleFeedbackScenarios(res, req.method ?? "", sub, parts[6], body, req.headers["x-agent-hub-conversation"] as string | undefined, {
+        parts,
+        contentType: req.headers["content-type"] ?? "",
+        octets
+      });
     }
     if (req.method === "PUT" && area === "uploads" && !kind) {
       const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;

@@ -127,6 +127,34 @@ export function checkPagePath(token: string, input: string): { ok: true; path: s
   return { ok: true, path: `${resolved.pathname.slice(prefix.length)}${resolved.search}${resolved.hash}` };
 }
 
+/** Where the review page reads a picture of a scenario's demo script: the hub's own route, which checks the link. */
+export function demoImageUrl(token: string, scenarioId: string, name: string): string {
+  return `/api/ui/feedback/review/${encodeURIComponent(token)}/scenarios/${encodeURIComponent(scenarioId)}/demo-images/${encodeURIComponent(name)}`;
+}
+
+/** The page a scenario's demo script is read on, in a tab of its own so a presenter can share the prototype's tab without it. */
+export function demoScriptPath(token: string, scenarioId: string): string {
+  return `/review/${encodeURIComponent(token)}/script/${encodeURIComponent(scenarioId)}`;
+}
+
+/** The name of the tab a scenario's script opens in, so pressing Demo or Open script again brings back the same tab. */
+export function demoScriptTarget(scenarioId: string): string {
+  return `agent-hub-demo-script-${scenarioId}`;
+}
+
+/**
+ * Opens a scenario's script in its tab, which has to be called inside the click that asks for it or the browser blocks
+ * it. No window features, so the browser opens a tab rather than a pop-up window. False when the browser blocked it.
+ */
+export function openDemoScript(token: string, scenarioId: string): boolean {
+  const opened = window.open(demoScriptPath(token, scenarioId), demoScriptTarget(scenarioId));
+  if (opened === null) {
+    return false;
+  }
+  opened.focus();
+  return true;
+}
+
 export function reviewApi(token: string): ReviewApi {
   const base = `/api/ui/feedback/review/${encodeURIComponent(token)}`;
   return {
