@@ -118,6 +118,7 @@ Fields outside the role's shape are dropped. `content` is at most 16,384 bytes a
   "tool_name": "string",              // 1–200 characters
   "summary": "string",                // 0–500 characters (UTF-16 code units, as `max` counts them); one line saying what the call did
   "input": { … },                     // any JSON value, at most 4,096 bytes as UTF-8 JSON; scrubbed and cut by the client
+  "input_json": "string",             // instead of input: the same JSON as a string; one of the two, never both
   "is_error": false,
   "cwd": "string | null",             // at most 1,024 characters
   "repo": "string | null",            // at most 200 characters; the clone's directory name, such as pcs-api
@@ -127,6 +128,8 @@ Fields outside the role's shape are dropped. `content` is at most 16,384 bytes a
 ```
 
 `input` is what the client's scrubber left of the tool call's input: `{"redacted": "<pattern>"}` when a secret pattern matched, or `{"truncated": "<string>"}` when it was cut to fit.
+
+In place of `input`, an action may send `input_json`: the same JSON as a string, which the hub parses into `input` and stores the same way. Sending both is refused. Every limit on `input` applies to what it parses to, and a refusal of that value names `input` (`actions.3.input: …`); `input_json` itself is named only when it is not a string of JSON or comes with `input`. Front Door's WAF reads every key of a JSON body and cannot be told to skip key names, and a tool's input can have prose for keys (AskUserQuestion's `answers` is keyed by each question), which it refuses as SQL. Inside a string, the same text is a value the hub's exclusions cover.
 
 Topic slugs match `^[a-z0-9][a-z0-9-]{0,63}$`. The service lowercases input and rejects anything else with `400`.
 

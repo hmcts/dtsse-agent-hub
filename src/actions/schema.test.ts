@@ -131,6 +131,38 @@ describe("actionsBody", () => {
     expect(failure([action({ input })]).path).toBe("actions.0.input");
   });
 
+  it("should read input_json as the input when an action sends its input as a string of JSON", () => {
+    const { input: _input, ...rest } = action();
+    const answers = { "Leaving V077-V079 free is unsafe, or any of them?": "Yes" };
+    const result = actionsBody.parse({ actions: [{ ...rest, input_json: JSON.stringify({ answers }) }] });
+    expect(result.actions[0]?.input).toEqual({ answers });
+    expect("input_json" in (result.actions[0] ?? {})).toBe(false);
+  });
+
+  it.each([
+    ["input as well", { input: { a: 1 }, input_json: "{}" }, "cannot be sent with input"],
+    ["something that is not a string", { input_json: { a: 1 } }, "must be a string of JSON"],
+    ["text that is not JSON", { input_json: "{nope" }, "is not JSON"]
+  ])("should refuse input_json naming the field when it comes with %s", (_label, fields, message) => {
+    const { input: _input, ...rest } = action();
+    const issue = failure([{ ...rest, ...fields }]);
+    expect(issue.path).toBe("actions.0.input_json");
+    expect(issue.message).toContain(message);
+  });
+
+  it("should measure input_json by the JSON it parses to, as it measures input, when the string escapes what it holds", () => {
+    const { input: _input, ...rest } = action();
+    const escaped = JSON.stringify({ a: "é".repeat(1000) }).replace(/é/g, "\\u00e9");
+    expect(Buffer.byteLength(escaped, "utf8")).toBeGreaterThan(MAX_INPUT_BYTES);
+    expect(actionsBody.safeParse({ actions: [{ ...rest, input_json: escaped }] }).success).toBe(true);
+    expect(failure([{ ...rest, input_json: JSON.stringify({ a: "x".repeat(MAX_INPUT_BYTES) }) }]).path).toBe("actions.0.input");
+  });
+
+  it("should refuse a NUL character naming input when input_json escapes one", () => {
+    const { input: _input, ...rest } = action();
+    expect(failure([{ ...rest, input_json: JSON.stringify({ text: "a\u0000b" }) }]).path).toBe("actions.0.input");
+  });
+
   it("should accept an empty summary", () => {
     expect(actionsBody.safeParse({ actions: [action({ summary: "" })] }).success).toBe(true);
   });
