@@ -358,6 +358,33 @@ describe("runShipper", () => {
     }
   });
 
+  it("should send the input as a string of JSON when a tool input has prose for keys", async () => {
+    const answers = { "Leaving V077-V079 free is unsafe, or any of them?": "Yes" };
+    spool("ask", { tool_name: "AskUserQuestion", tool_input: { answers } });
+    const api = fakeApi();
+
+    await runShipper({ api, ...harness(1) });
+
+    const sent = api.calls[0]?.body.actions[0] as Record<string, unknown>;
+    expect("input" in sent).toBe(false);
+    expect(JSON.parse(sent.input_json as string)).toEqual({ answers });
+  });
+
+  it("should send a batch in requests that each fit when its actions grow past the limit as they are sent", async () => {
+    const quotes = '"'.repeat(1500);
+    const actions = Array.from({ length: 120 }, (_, i) => ({ tool_use_id: `q${i}`, input: { text: quotes } }));
+    fs.writeFileSync(path.join(outboxDir(), batch(1)), JSON.stringify({ actions }));
+    const api = fakeApi();
+
+    await runShipper({ api, ...harness(1) });
+
+    const sizes = api.calls.map((c) => Buffer.byteLength(JSON.stringify(c.body), "utf8"));
+    expect(api.calls.length).toBeGreaterThan(1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(MAX_BATCH_BYTES + 100);
+    expect(api.calls.flatMap((c) => c.body.actions.map((a) => a.tool_use_id))).toEqual(actions.map((a) => a.tool_use_id));
+    expect(outbox()).toEqual([]);
+  });
+
   it("should send batches ordered by seq and then pid when their names carry both", async () => {
     fs.writeFileSync(path.join(outboxDir(), batch(2, 99)), JSON.stringify({ actions: [{ tool_use_id: "from-99" }] }));
     fs.writeFileSync(path.join(outboxDir(), batch(2, 7)), JSON.stringify({ actions: [{ tool_use_id: "from-7" }] }));
