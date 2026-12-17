@@ -1,0 +1,360 @@
+{
+  "courts": [
+    {
+      "locationId": 1,
+      "name": "Oxford Combined Court Centre",
+      "welshName": "Canolfan Llysoedd Cyfun Rhydychen",
+      "regionIds": [
+        3
+      ],
+      "subJurisdictionIds": [
+        1,
+        4
+      ],
+      "regions": [
+        {
+          "name": "South East",
+          "welshName": "De-ddwyrain Lloegr"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Civil",
+          "welshName": "Sifil"
+        },
+        {
+          "name": "Crime",
+          "welshName": "Troseddau"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Civil Court",
+          "welshName": "Llys Sifil"
+        },
+        {
+          "name": "Crown Court",
+          "welshName": "Llys y Goron"
+        }
+      ]
+    },
+    {
+      "locationId": 2,
+      "name": "Birmingham Civil and Family Justice Centre",
+      "welshName": "Canolfan Cyfiawnder Sifil a Theulu Birmingham",
+      "regionIds": [
+        2
+      ],
+      "subJurisdictionIds": [
+        1,
+        2
+      ],
+      "regions": [
+        {
+          "name": "Midlands",
+          "welshName": "Canolbarth Lloegr"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Civil",
+          "welshName": "Sifil"
+        },
+        {
+          "name": "Family",
+          "welshName": "Teulu"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Civil Court",
+          "welshName": "Llys Sifil"
+        },
+        {
+          "name": "Family Court",
+          "welshName": "Llys Teulu"
+        }
+      ]
+    },
+    {
+      "locationId": 4,
+      "name": "Royal Courts of Justice",
+      "welshName": "Llysoedd Barn Brenhinol",
+      "regionIds": [
+        1
+      ],
+      "subJurisdictionIds": [
+        1,
+        5,
+        10,
+        11,
+        12
+      ],
+      "regions": [
+        {
+          "name": "London",
+          "welshName": "Llundain"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Civil",
+          "welshName": "Sifil"
+        },
+        {
+          "name": "Family",
+          "welshName": "Teulu"
+        },
+        {
+          "name": "Crime",
+          "welshName": "Troseddau"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Civil Court",
+          "welshName": "Llys Sifil"
+        },
+        {
+          "name": "Court of Appeal (Civil Division)",
+          "welshName": "Y Llys Apêl (Adran Sifil)"
+        },
+        {
+          "name": "High Court",
+          "welshName": "Yr Uchel Lys"
+        },
+        {
+          "name": "High Court of the Family Division",
+          "welshName": "Adran Deulu yr Uchel Lys"
+        },
+        {
+          "name": "Court of Appeal (Criminal Division)",
+          "welshName": "Y Llys Apêl (Adran Troseddol)"
+        }
+      ]
+    },
+    {
+      "locationId": 9,
+      "name": "Single Justice Procedure",
+      "welshName": "Gweithdrefn Un Ynad",
+      "regionIds": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "subJurisdictionIds": [
+        7
+      ],
+      "regions": [
+        {
+          "name": "London",
+          "welshName": "Llundain"
+        },
+        {
+          "name": "Midlands",
+          "welshName": "Canolbarth Lloegr"
+        },
+        {
+          "name": "South East",
+          "welshName": "De-ddwyrain Lloegr"
+        },
+        {
+          "name": "North West",
+          "welshName": "Gogledd Orllewin Lloegr"
+        },
+        {
+          "name": "Wales",
+          "welshName": "Cymru"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Crime",
+          "welshName": "Troseddau"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Magistrates Court",
+          "welshName": "Llys Ynadon"
+        }
+      ]
+    },
+    {
+      "locationId": 13,
+      "name": "First-tier Tribunal (Special Educational Needs and Disability)",
+      "welshName": "Tribiwnlys Haen Gyntaf (Anghenion Addysgol Arbennig ac Anabledd)",
+      "regionIds": [
+        8
+      ],
+      "subJurisdictionIds": [
+        18
+      ],
+      "regions": [
+        {
+          "name": "National",
+          "welshName": "Cenedlaethol"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Tribunal",
+          "welshName": "Tribiwnlys"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "First-tier Tribunal (Special Educational Needs and Disability)",
+          "welshName": "Tribiwnlys Haen Gyntaf (Anghenion Addysgol Arbennig ac Anabledd)"
+        }
+      ]
+    },
+    {
+      "locationId": 14,
+      "name": "Criminal Injuries Compensation Tribunal",
+      "welshName": "Tribiwnlys Iawndal am Anafiadau Troseddol",
+      "regionIds": [
+        8
+      ],
+      "subJurisdictionIds": [
+        14
+      ],
+      "regions": [
+        {
+          "name": "National",
+          "welshName": "Cenedlaethol"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Tribunal",
+          "welshName": "Tribiwnlys"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Criminal Injuries Compensation Tribunal",
+          "welshName": "Tribiwnlys Digolledu am Anafiadau Troseddol"
+        }
+      ]
+    },
+    {
+      "locationId": 15,
+      "name": "East London Tribunal Service",
+      "welshName": "Gwasanaeth Tribiwnlys Dwyrain Llundain",
+      "regionIds": [
+        1
+      ],
+      "subJurisdictionIds": [
+        13
+      ],
+      "regions": [
+        {
+          "name": "London",
+          "welshName": "Llundain"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Tribunal",
+          "welshName": "Tribiwnlys"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Asylum Support Tribunal",
+          "welshName": "Tribiwnlys Cefnogi Ceiswyr Lloches"
+        }
+      ]
+    },
+    {
+      "locationId": 17,
+      "name": "Midlands Social Security and Child Support Tribunal",
+      "welshName": "Tribiwnlys Nawdd Cymdeithasol a Chynhaliaeth Plant Canolbarth Lloegr",
+      "regionIds": [
+        2
+      ],
+      "subJurisdictionIds": [
+        8
+      ],
+      "regions": [
+        {
+          "name": "Midlands",
+          "welshName": "Canolbarth Lloegr"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Tribunal",
+          "welshName": "Tribiwnlys"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Social Security and Child Support",
+          "welshName": "Tribiwnlys Nawdd Cymdeithasol a Chynnal Plant"
+        }
+      ]
+    },
+    {
+      "locationId": 25,
+      "name": "Primary Health Tribunal",
+      "welshName": "Tribiwnlys Iechyd Sylfaenol",
+      "regionIds": [
+        8
+      ],
+      "subJurisdictionIds": [
+        22
+      ],
+      "regions": [
+        {
+          "name": "National",
+          "welshName": "Cenedlaethol"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Tribunal",
+          "welshName": "Tribiwnlys"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "Primary Health Tribunal",
+          "welshName": "Tribiwnlys Iechyd Sylfaenol"
+        }
+      ]
+    },
+    {
+      "locationId": 27,
+      "name": "First-tier Tribunal (Property Chamber) - Residential Property Division",
+      "welshName": "Tribiwnlys Haen Gyntaf (Siambr Eiddo) – Adran Eiddo Preswyl",
+      "regionIds": [
+        8
+      ],
+      "subJurisdictionIds": [
+        24
+      ],
+      "regions": [
+        {
+          "name": "National",
+          "welshName": "Cenedlaethol"
+        }
+      ],
+      "jurisdictions": [
+        {
+          "name": "Tribunal",
+          "welshName": "Tribiwnlys"
+        }
+      ],
+      "subJurisdictions": [
+        {
+          "name": "First-tier Tribunal (Property Chamber) - Residential Property Division",
+          "welshName": "Tribiwnlys Haen Gyntaf (Siambr Eiddo) – Adran Eiddo Preswyl"
+        }
+      ]
+    }
+  ]
+}

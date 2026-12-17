@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { descriptionText, issueArgs, MAX_EPIC_STORIES, parseEpic, parseIssue, splitStory, storiesArgs } from "./jira-detail.ts";
+import { descriptionText, issueArgs, MAX_EPIC_STORIES, parseEpic, parseIssue, parseResumeToken, splitStory, storiesArgs } from "./jira-detail.ts";
 
 const text = (value: string, marks: unknown[] = []) => ({ type: "text", text: value, marks });
 const paragraph = (...content: unknown[]) => ({ type: "paragraph", content });
@@ -213,11 +213,17 @@ const EPIC = parseIssue(issueOutput({ key: "HDPI-9833", summary: "Assess Risk le
   ReturnType<typeof parseIssue>
 >;
 
-function storiesOutput(count: number, description = "As a clerk"): string {
+function storiesOutput(count: number, description = "As a clerk", pageInfo?: { hasNextPage: boolean; nextCursor?: string }, first = 1): string {
   return JSON.stringify({
     data: {
-      issues: Array.from({ length: count }, (_, index) => ({ key: `HDPI-${index + 1}`, summary: `Story ${index + 1}`, status: { name: "To Do" }, description }))
-    }
+      issues: Array.from({ length: count }, (_, index) => ({
+        key: `HDPI-${first + index}`,
+        summary: `Story ${first + index}`,
+        status: { name: "To Do" },
+        description
+      }))
+    },
+    ...(pageInfo === undefined ? {} : { pageInfo })
   });
 }
 
@@ -232,19 +238,88 @@ describe("parseEpic", () => {
     expect(epic).not.toHaveProperty("truncated");
   });
 
-  it("should say it is cut when Jira answers more stories than are kept", () => {
-    const epic = parseEpic(EPIC, storiesOutput(MAX_EPIC_STORIES + 1));
+  it("should give the next page's cursor as the token when Jira says another page follows", () => {
+    const epic = parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: true, nextCursor: "Q3Vyc29yMg==" }));
 
-    expect(epic?.stories).toHaveLength(MAX_EPIC_STORIES);
-    expect(epic?.truncated).toBe(true);
+    expect(epic?.stories).toHaveLength(3);
+    expect(epic?.next).toBe("0:Q3Vyc29yMg==");
+    expect(epic).not.toHaveProperty("truncated");
   });
 
-  it("should stop adding stories once the answer would be too large for the hub to read", () => {
-    const epic = parseEpic(EPIC, storiesOutput(200, "x".repeat(3900)));
+  it("should give no token and no truncation when the page is the last", () => {
+    const epic = parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: false, nextCursor: "Q3Vyc29yMg==" }));
 
+    expect(epic).not.toHaveProperty("next");
+    expect(epic).not.toHaveProperty("truncated");
+  });
+
+  it("should say the epic is truncated when stories remain that no token can be given for", () => {
+    for (const pageInfo of [
+      { hasNextPage: true },
+      { hasNextPage: true, nextCursor: "" },
+      { hasNextPage: true, nextCursor: "a b;" },
+      { hasNextPage: true, nextCursor: "A".repeat(2000) }
+    ]) {
+      const epic = parseEpic(EPIC, storiesOutput(3, "As a clerk", pageInfo));
+
+      expect(epic).not.toHaveProperty("next");
+      expect(epic?.truncated).toBe(true);
+    }
+  });
+
+  it("should answer truncated with no token when the caller cannot page", () => {
+    const epic = parseEpic(EPIC, storiesOutput(MAX_EPIC_STORIES + 1), null, false);
+    const more = parseEpic(EPIC, storiesOutput(3, "As a clerk", { hasNextPage: true, nextCursor: "Q3Vyc29yMg==" }), null, false);
+
+    expect(epic?.stories).toHaveLength(MAX_EPIC_STORIES);
+    expect(epic).not.toHaveProperty("next");
     expect(epic?.truncated).toBe(true);
-    expect(epic?.stories.length).toBeLessThan(200);
-    expect(epic?.stories.length).toBeGreaterThan(20);
+    expect(more).not.toHaveProperty("next");
+    expect(more?.truncated).toBe(true);
+    expect(parseEpic(EPIC, storiesOutput(3), null, false)).not.toHaveProperty("truncated");
+  });
+
+  it("should resume at the story after the last kept when a page holds more than the most kept", () => {
+    const first = parseEpic(EPIC, storiesOutput(MAX_EPIC_STORIES + 1, "As a clerk", { hasNextPage: true, nextCursor: "TmV4dA==" }), "0:Q3Vyc29y");
+
+    expect(first?.stories).toHaveLength(MAX_EPIC_STORIES);
+    expect(first?.next).toBe(`${MAX_EPIC_STORIES}:Q3Vyc29y`);
+  });
+
+  it("should stop adding stories and resume exactly after the last kept when the answer would be too large for the hub to read", () => {
+    const stdout = storiesOutput(200, "x".repeat(3900), { hasNextPage: true, nextCursor: "TmV4dA==" });
+    const first = parseEpic(EPIC, stdout);
+    const kept = first?.stories.length ?? 0;
+
+    expect(kept).toBeLessThan(200);
+    expect(kept).toBeGreaterThan(20);
+    expect(first?.next).toBe(`${kept}:`);
+    const second = parseEpic(EPIC, stdout, first?.next);
+    expect(second?.stories[0]?.key).toBe(`HDPI-${kept + 1}`);
+    expect(second?.next).toBe(`${kept + (second?.stories.length ?? 0)}:`);
+  });
+
+  it("should go on to the cursor after the page when the resume token takes the last of a cut page", () => {
+    const stdout = storiesOutput(5, "As a clerk", { hasNextPage: true, nextCursor: "TmV4dA==" });
+
+    const epic = parseEpic(EPIC, stdout, "3:Q3Vyc29y");
+
+    expect(epic?.stories.map((story) => story.key)).toEqual(["HDPI-4", "HDPI-5"]);
+    expect(epic?.next).toBe("0:TmV4dA==");
+  });
+
+  it("should count an issue as taken when it is skipped, so a resume does not read it again", () => {
+    const stdout = JSON.stringify({ data: { issues: [{ key: "bad" }, { key: "HDPI-5", summary: "Kept" }, { key: "HDPI-6", summary: "Also" }] } });
+
+    expect(parseEpic(EPIC, stdout, "2:")?.stories.map((story) => story.key)).toEqual(["HDPI-6"]);
+  });
+
+  it("should read nothing when the token is not one, and keep a story when it alone passes the size", () => {
+    expect(parseEpic(EPIC, storiesOutput(2), "nope")).toBeNull();
+    expect(parseEpic(EPIC, storiesOutput(2), "1:")?.stories).toHaveLength(1);
+    expect(parseResumeToken("1:abc")).toEqual({ skip: 1, cursor: "abc" });
+    expect(parseResumeToken("1:abc def")).toBeNull();
+    expect(parseResumeToken(`1:${"A".repeat(2000)}`)).toBeNull();
   });
 
   it("should skip an issue that is not a story and read nothing from an answer that is not a list", () => {
@@ -271,8 +346,15 @@ describe("the twg arguments", () => {
     ]);
   });
 
-  it("should query an epic's Stories in rank order, one more than are kept", () => {
+  it("should query an epic's Stories in rank order a page at a time when given no token", () => {
     expect(storiesArgs("HDPI-1")).toContain("--jql=parent = HDPI-1 AND issuetype = Story ORDER BY Rank ASC");
-    expect(storiesArgs("HDPI-1")).toContain("--limit=201");
+    expect(storiesArgs("HDPI-1")).toContain("--first=200");
+    expect(storiesArgs("HDPI-1").some((arg) => arg.startsWith("--after"))).toBe(false);
+  });
+
+  it("should start after the cursor of a resume token, and from the first page when the token has no cursor", () => {
+    expect(storiesArgs("HDPI-1", "7:Q3Vyc29y")).toContain("--after=Q3Vyc29y");
+    expect(storiesArgs("HDPI-1", "7:").some((arg) => arg.startsWith("--after"))).toBe(false);
+    expect(storiesArgs("HDPI-1", "garbage").some((arg) => arg.startsWith("--after"))).toBe(false);
   });
 });

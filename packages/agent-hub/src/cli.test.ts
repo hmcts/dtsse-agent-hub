@@ -4812,7 +4812,10 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: J
     const n = hub.calls.length;
 
     // Act
-    const r = await run(["hook", "SessionStart"], { input: JSON.stringify({ session_id: SID, source: "resume" }) });
+    const r = await run(["hook", "SessionStart"], {
+      input: JSON.stringify({ session_id: SID, source: "resume" }),
+      extraEnv: { AGENT_HUB_CLAUDE_PID: String(fakeClaude.pid) }
+    });
 
     // Assert
     expect(r.status).toBe(0);
@@ -5204,7 +5207,7 @@ describe("feedback scenarios, from the pod of a conversation writing them", () =
     expect([notJson.code, missing.code, none.code]).toEqual([2, 2, 2]);
     expect(notJson.errors.join("\n")).toMatch(/text.json is not valid JSON/);
     expect(missing.errors.join("\n")).toMatch(/cannot read absent.json/);
-    expect(hub.calls.length).toBe(calls);
+    expect(hub.calls).toHaveLength(calls);
   });
 
   it("should refuse a file larger than the hub takes, before sending it", async () => {

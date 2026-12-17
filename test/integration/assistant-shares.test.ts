@@ -47,7 +47,7 @@ const ALICE = persona("alice");
 const BOB = persona("bob");
 const CAROL = persona("carol");
 
-const viewerOf = (who: Person) => ({ ...who, tid: "dev", modelRoute: "own-licence" as const });
+const viewerOf = (who: Person) => ({ ...who, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false });
 
 /** Long enough for a NOTIFY committed before it to have reached this pod's hub. */
 function settle(): Promise<void> {
@@ -516,6 +516,18 @@ describe("/api/ui/people", () => {
     const answered = await jsonOf<{ people: { oid: string }[] }>(await people(request("alice", "/api/ui/people?q=dev")));
 
     expect(answered.people.map((person) => person.oid)).toEqual([BOB.oid, CAROL.oid]);
+  });
+
+  it("should offer a reader everyone, themselves too, when the action log's picker asks", async () => {
+    await insertUser(persona("action-log-reader"));
+
+    const answered = await jsonOf<{ people: { oid: string }[] }>(await people(request("action-log-reader", "/api/ui/people?for=actions&q=dev")));
+
+    expect(answered.people.map((person) => person.oid)).toEqual(["dev-action-log-reader", ALICE.oid, BOB.oid, CAROL.oid]);
+  });
+
+  it("should offer nobody to a person without the role when the action log's picker asks", async () => {
+    expect(await jsonOf<{ people: unknown[] }>(await people(request("alice", "/api/ui/people?for=actions&q=dev")))).toEqual({ people: [] });
   });
 
   it("should answer a query too short to be specific with nobody, rather than with everyone", async () => {

@@ -42,7 +42,7 @@ const ALICE = persona("alice");
 const BOB = persona("bob");
 const CAROL = persona("carol");
 
-const viewerOf = (who: Person) => ({ ...who, tid: "dev", modelRoute: "own-licence" as const });
+const viewerOf = (who: Person) => ({ ...who, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false });
 
 /** Alice's chat, with one question, one answer and a document. */
 async function chat(): Promise<{ id: string; agentId: string }> {

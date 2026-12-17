@@ -38,7 +38,8 @@ const SETTINGS: OrchestratorSettings = {
     storageClass: null,
     hostAliases: [],
     publicDomain: "preview.platform.hmcts.net"
-  }
+  },
+  runner: null
 };
 
 const GATEWAY = { apim_key: "apim-key" };
@@ -61,7 +62,7 @@ function agent(overrides: Partial<ClaimedAgent> = {}): ClaimedAgent {
 type Store = { [K in Kind]: Map<string, Kinds[K]> };
 
 function fakeKube() {
-  const store: Store = { statefulsets: new Map(), pods: new Map(), services: new Map(), ingresses: new Map() };
+  const store: Store = { statefulsets: new Map(), pods: new Map(), services: new Map(), ingresses: new Map(), jobs: new Map() };
   const calls: string[] = [];
   const failing = new Set<string>();
   /** What a failing call says, for a refusal that quotes the spec it was given; its own name by default. */
@@ -117,6 +118,15 @@ function fakeHub(claims: ClaimedAgent[][] = [], live: LiveAgent[] = []) {
   const hub: Hub = {
     async claim() {
       return lease.holder === undefined ? { active: true, agents: claims.shift() ?? [] } : { active: false, lease: lease.holder };
+    },
+    async claimRuns() {
+      throw new Error("runs are claimed only with a runner image");
+    },
+    async recordRunJob() {
+      throw new Error("runs are claimed only with a runner image");
+    },
+    async endRun() {
+      throw new Error("runs are claimed only with a runner image");
     },
     async observed(id, body) {
       const refusal = refusing.get(id);
@@ -1006,5 +1016,46 @@ describe("apply errors", () => {
     expect(applyErrorText(refusal, ["apim-key"])).toBe(
       'StatefulSet is invalid: spec.template.spec.containers[0].env[6].value: "[redacted]" and ahv_[redacted]'
     );
+  });
+});
+
+describe("reconcilePass with visual regression runs", () => {
+  const RUNNER = {
+    namespace: "dtsse",
+    image: `registry/runner@sha256:${"d".repeat(64)}`,
+    serviceAccount: "default",
+    hubUrl: "https://hub",
+    allowPrivateTargets: true,
+    hostAliases: []
+  };
+  const RUN = "2b3c4d5e-1234-4000-8000-000000000003";
+
+  it("should start a claimed run's Job in the same pass as the agents, and count it as claimed", async () => {
+    const t = setup([[]]);
+    const recorded: string[] = [];
+    t.deps.hub.claimRuns = async () => ({ active: true, runs: [{ id: RUN, kind: "baseline", token: "ahr_token", limit_seconds: 3600 }], running: [] });
+    t.deps.hub.recordRunJob = async (id, name) => {
+      recorded.push(`${id} ${name}`);
+    };
+
+    const result = await reconcilePass({ ...t.deps, settings: { ...SETTINGS, runner: RUNNER } }, t.state);
+
+    expect(result).toEqual({ claimed: 1, reported: 0, errors: 0, orphans: 0 });
+    expect(recorded).toEqual([`${RUN} visual-regression-${RUN}`]);
+  });
+
+  it("should log a failure at runs as one error and leave the agents' pass standing", async () => {
+    const t = setup([[agent({ launch_token: "ahv_new" })]]);
+
+    const result = await reconcilePass({ ...t.deps, settings: { ...SETTINGS, runner: RUNNER } }, t.state);
+
+    expect(result).toEqual({ claimed: 1, reported: 1, errors: 1, orphans: 0 });
+    expect(t.logs).toContainEqual({ level: "error", message: "visual regression runs failed", fields: { error: "runs are claimed only with a runner image" } });
+  });
+
+  it("should not ask for runs when there is no runner image", async () => {
+    const t = setup([[]]);
+
+    expect(await t.pass()).toEqual({ claimed: 0, reported: 0, errors: 0, orphans: 0 });
   });
 });

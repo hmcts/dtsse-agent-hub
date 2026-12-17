@@ -17,6 +17,8 @@ import {
   lastPortTarget,
   parseViewerPath,
   refererTarget,
+  reportCookieName,
+  reportPrefix,
   reviewPath,
   SIGN_IN_GRANT_COOKIE,
   scenarioClearOf,
@@ -29,17 +31,20 @@ import {
   viewerCookieName,
   viewerPrefix
 } from "./paths.ts";
+import { type ReportDependencies, serveReport } from "./report.ts";
 import { prototypeHandoffCookies, signInHandoffCookies } from "./scenario-handoff.ts";
 import { type ViewerSettings, viewerSettings } from "./settings.ts";
 import {
   openFeedbackCookie,
   openFeedbackTicket,
+  openReportTicket,
   openSignInGrant,
   openTicket,
   openViewerCookie,
   SIGN_IN_GRANT_MAX_AGE,
   sealFeedbackCookie,
   sealFeedbackTicket,
+  sealReportCookie,
   sealSignInGrant,
   sealTicket,
   sealViewerCookie,
@@ -99,6 +104,7 @@ export interface ViewerDependencies {
   loadAgent: (id: string) => Promise<ViewerAgent | undefined>;
   fetch: Fetch;
   feedback?: FeedbackDependencies;
+  reports?: ReportDependencies;
   now?: () => Date;
 }
 
@@ -209,6 +215,15 @@ function framed(request: Request): boolean {
 }
 
 export async function serveViewer(request: Request, pathAndQuery: string, deps: ViewerDependencies): Promise<Response> {
+  const target = parseViewerPath(pathAndQuery);
+  if (target.kind === "report") {
+    // A report answer carries its own policy, which framing it in nothing is part of.
+    if (deps.reports === undefined) {
+      return denyFraming(text(404, "Not found"));
+    }
+    const cookie = cookieValue(request.headers.get("cookie"), reportCookieName(target.runId));
+    return await serveReport(request, target, cookie, deps.settings, deps.reports);
+  }
   const { response, hubFramed } = await answer(request, pathAndQuery, deps);
   return hubFramed ? framedByHub(response, deps.settings.hubOrigin) : denyFraming(response);
 }
@@ -236,6 +251,15 @@ async function answer(request: Request, pathAndQuery: string, deps: ViewerDepend
     case "widget":
       return deny(await serveWidget(request, deps.feedback));
 
+    case "report":
+      return deny(text(404, "Not found"));
+
+    case "bare-report":
+      if (deps.reports === undefined) {
+        return deny(text(404, "Not found"));
+      }
+      return deny(new Response(null, { status: 308, headers: { location: `${reportPrefix(target.runId)}/${target.search}` } }));
+
     case "bare-port":
       return deny(new Response(null, { status: 308, headers: { location: `${viewerPrefix(target.virtualAgentId, target.port)}/${target.search}` } }));
 
@@ -254,6 +278,14 @@ async function answer(request: Request, pathAndQuery: string, deps: ViewerDepend
           seeOther(`${prefix}${landingPath(ticket.path)}`, {
             "set-cookie": viewerCookie(viewerCookieName(ticket.virtualAgentId, ticket.port), cookie, prefix)
           })
+        );
+      }
+      const reportTicket = deps.reports === undefined ? undefined : await openReportTicket(target.ticket, settings.secret);
+      if (reportTicket !== undefined) {
+        const prefix = reportPrefix(reportTicket.runId);
+        const cookie = await sealReportCookie(reportTicket, settings.secret, deps.now?.());
+        return deny(
+          seeOther(`${prefix}${landingPath(reportTicket.path)}`, { "set-cookie": viewerCookie(reportCookieName(reportTicket.runId), cookie, prefix) })
         );
       }
       if (deps.feedback === undefined) {

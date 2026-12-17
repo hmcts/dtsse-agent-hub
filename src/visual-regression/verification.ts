@@ -3,17 +3,33 @@
  * so the client components and the server share the one list.
  */
 
-/** How much of the service a run checks unless asked otherwise: ui-baseline's `--all`, `--ticket`, `--list-type`, `--route` and `--journey`. */
-export const SCOPES = ["all", "ticket", "list-type", "route", "journey"] as const;
+/**
+ * The one comparison the hub can run: CaTH on AAT against pip on staging, the service it replaces, the APIs a run
+ * seeds and removes its data through, and the identity providers their sign-ins pass through. Both sign CFT users in
+ * through AAT IDAM, so one AAT test account signs in to both; pip test signs them in through perftest's instead. The
+ * engine's flows are written for these services, so a verification is not offered others and the server records these
+ * addresses whatever it is sent.
+ */
+export const COMPARISON = {
+  reference: { name: "pip", url: "https://pip-frontend.staging.platform.hmcts.net" },
+  target: { name: "CaTH", url: "https://cath.aat.platform.hmcts.net" },
+  endpoints: {
+    cath_api: "https://cath-api.aat.platform.hmcts.net",
+    pip_data_management: "https://pip-data-management.staging.platform.hmcts.net",
+    pip_account_management: "https://pip-account-management.staging.platform.hmcts.net"
+  },
+  signInOrigins: ["https://hmcts-access.aat.platform.hmcts.net", "https://idam-web-public.aat.platform.hmcts.net"]
+} as const;
+
+/** How much of the service a run checks unless asked otherwise: ui-baseline's `--all`, `--list-type` and `--route`. */
+export const SCOPES = ["all", "list-type", "route"] as const;
 
 export type Scope = (typeof SCOPES)[number];
 
 export const SCOPE_LABELS: Readonly<Record<Scope, string>> = {
   all: "Everything",
-  ticket: "One ticket's pages",
   "list-type": "One list type",
-  route: "One page",
-  journey: "One journey"
+  route: "One page"
 };
 
 /**
@@ -21,10 +37,8 @@ export const SCOPE_LABELS: Readonly<Record<Scope, string>> = {
  * on for it (`cli-input.ts`), so a value saved here is one a run can be given.
  */
 export const SCOPE_VALUES: Readonly<Record<Exclude<Scope, "all">, { label: string; hint: string; pattern: RegExp }>> = {
-  ticket: { label: "Ticket", hint: "The cath-service GitHub issue number whose pages to check, such as 743", pattern: /^\d+$/ },
   "list-type": { label: "List type", hint: "The list type's name, such as CIVIL_DAILY_CAUSE_LIST", pattern: /^[A-Z][A-Z0-9_]{2,}$/ },
-  route: { label: "Page", hint: "The page's path, such as /summary-of-publications", pattern: /^(?!.*\.\.)\/[A-Za-z0-9[\]._/-]*$/ },
-  journey: { label: "Journey", hint: "The journey's id, such as subscription-basket", pattern: /^[a-z0-9][a-z0-9-]*$/ }
+  route: { label: "Page", hint: "The page's path, such as /summary-of-publications", pattern: /^(?!.*\.\.)\/[A-Za-z0-9[\]._/-]*$/ }
 };
 
 export function isScope(value: unknown): value is Scope {
@@ -42,23 +56,12 @@ export function scopeValueProblem(scope: Exclude<Scope, "all">, value: string): 
   return SCOPE_VALUES[scope].pattern.test(value) ? null : `${label} is not in the shape a check takes. ${hint}`;
 }
 
-/**
- * Whether `value` is an address of a service a verification compares: written out as `https://` (the migration's check reads the text, not
- * the URL it parses to), with a host and no user name or password.
- */
-export function isServiceUrl(value: string): boolean {
-  if (!value.startsWith("https://") || !URL.canParse(value)) {
-    return false;
-  }
-  const url = new URL(value);
-  return url.hostname !== "" && url.username === "" && url.password === "";
-}
-
-function hostOf(url: string): string {
+/** A service's address as its host alone, as lists show it: "cath.aat.platform.hmcts.net". */
+export function serviceHost(url: string): string {
   return URL.canParse(url) ? new URL(url).host : url;
 }
 
-/** The two services as one phrase, the new one first: "cath.aat.platform.hmcts.net against pip-frontend.test…". */
+/** The two services as one phrase, the new one first: "cath.aat.platform.hmcts.net against pip-frontend.staging…". */
 export function comparesText(referenceUrl: string, targetUrl: string): string {
-  return `${hostOf(targetUrl)} against ${hostOf(referenceUrl)}`;
+  return `${serviceHost(targetUrl)} against ${serviceHost(referenceUrl)}`;
 }

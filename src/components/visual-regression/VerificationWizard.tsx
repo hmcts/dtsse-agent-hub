@@ -8,7 +8,7 @@ import { DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MAX_VERIFICATION_NAME, MIN_
 import type { VerificationView } from "@/visual-regression/store";
 import { scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
-import { type CheckDraft, CheckFields, checkInput, checkProblem, EMPTY_CHECK, nameProblem, retentionProblem } from "./CheckFields";
+import { type CheckDraft, CheckFields, Comparison, checkInput, checkProblem, EMPTY_CHECK, nameProblem, retentionProblem } from "./CheckFields";
 import { VISUAL_REGRESSION_PATH, verificationPath } from "./look";
 
 /**
@@ -172,13 +172,10 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
 
       {step === 2 ? (
         <div className="flex flex-col gap-4">
+          <Comparison />
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
             <dt className="text-asst-muted">Name</dt>
             <dd>{name.trim()}</dd>
-            <dt className="text-asst-muted">Reference service</dt>
-            <dd className="break-all">{check.referenceUrl.trim()}</dd>
-            <dt className="text-asst-muted">New service</dt>
-            <dd className="break-all">{check.targetUrl.trim()}</dd>
             <dt className="text-asst-muted">Checks</dt>
             <dd>{scopeText(check.scope, check.scope === "all" ? null : check.scopeValue.trim())}</dd>
             <dt className="text-asst-muted">Team</dt>

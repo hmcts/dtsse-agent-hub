@@ -18,6 +18,7 @@ Published from `packages/agent-hub/` to the HMCTS Azure Artifacts `hmcts-lib` fe
 | `UserPromptSubmit` | marks the session busy and makes sure the bridge is up |
 | `UserPromptContext` | attaches any note the stop worker held for the next prompt (synchronous) |
 | `PreToolUse` | intercepts `AskUserQuestion` where nobody is at a keyboard; see below |
+| `PostToolUse`, `PostToolUseFailure` | logs the tool call to the hub's action log, for every session whether or not comms are enabled; see below |
 | `Stop` | marks the session idle and starts the stop worker |
 | `SessionEnd` | stops the bridge, writes a handoff for `/clear`, marks the agent offline |
 
@@ -40,6 +41,32 @@ says nothing as "no decision" and draws the prompt. So the deny has to survive t
 in `bin/agent-hub` carries its own copy of it in bash and prints that whenever the CLI is not installed, crashes, is
 killed, or prints nothing; the CLI prints it from the `catch` around its own `hook` command, which is where a stdin
 body that is not JSON lands. `src/bin.test.ts` holds the bash copy in step with `UNDELIVERED_REASON`.
+
+## The action log
+
+Register `PostToolUse` and `PostToolUseFailure` with no matcher as `"async": true` command hooks. They log every tool call of
+every session, enabled or not.
+
+The gate in `bin/agent-hub` files each payload under `<config dir>/agent-hub/actions/spool/` (one directory per hub, when
+`AGENT_HUB_URL` or `AGENT_HUB_DEV_USER` is set) with shell builtins only, so a call costs a few milliseconds and does not start
+Node. It writes nothing when node is not on the PATH or the spool already holds 2000 files, and starts `agent-hub ship-actions`,
+at most once a minute, only when the shipper named in `actions/shipper.pid` is not alive.
+
+The shipper, one per hub, compacts on every pass, every 2 seconds, with no network or credential involved: each spool file is
+scrubbed with the transcript upload's secret patterns, its input cut to 4096 bytes, and the record added to a batch in
+`actions/outbox/` (at most 200 actions and 200 KB), so a raw payload lives about 2 seconds while a shipper is running. It posts
+to `POST /api/agent/actions` when a batch is full or its oldest action is 10 seconds old, closed batches first. The hub dedupes a
+resend on (user, session, tool call), and the outbox keeps the newest 500 batches.
+
+When the hub cannot be reached or answers 5xx, `actions/retry-at` records when to try next, so a shipper started a moment later
+keeps to it. The wait grows from 5 seconds to 5 minutes. A credential that fails 3 times running, or a hub with no such route,
+stands the shipper down to a wait of 30 minutes straight away; one failed token call is an ordinary failure. A success clears the file.
+Only 401, 403, a missing route, 408, 429, 5xx and network failures are retried: any other 4xx answer drops that batch with a log
+line, so one batch cannot block the queue.
+
+The shipper exits after 10 minutes with nothing new in the spool, whatever waits in the outbox; the next tool call starts one,
+which compacts and uploads if `retry-at` allows. It logs to `actions/log`, ignores SIGHUP so that closing the terminal does not
+stop it, and on SIGTERM sends one waiting batch before it exits. A shipper refused for running on a Node older than 22 writes `actions/unsupported-<that node's path>` and exits; for 24 hours the gate spools nothing for sessions whose `node` is that one, and leaves the spool and other nodes alone.
 
 ## Delivering messages
 

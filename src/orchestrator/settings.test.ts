@@ -33,7 +33,8 @@ describe("orchestratorSettings", () => {
         storageClass: null,
         hostAliases: [],
         publicDomain: "preview.platform.hmcts.net"
-      }
+      },
+      runner: null
     });
   });
 
@@ -192,5 +193,46 @@ describe("VIRTUAL_AGENT_PUBLIC_DOMAIN", () => {
 
   it("should refuse a domain that is not a DNS name", () => {
     expect(() => orchestratorSettings({ ...ENV, VIRTUAL_AGENT_PUBLIC_DOMAIN: "not a domain" }, "ns")).toThrow(/VIRTUAL_AGENT_PUBLIC_DOMAIN/);
+  });
+});
+
+describe("the visual regression runner's settings", () => {
+  const RUNNER = `hmctsprod.azurecr.io/dtsse/visual-regression-runner@sha256:${"b".repeat(64)}`;
+
+  it("should make runs Jobs on the agents' hub, account and aliases, with private addresses off, when only the image is set", () => {
+    const settings = orchestratorSettings(
+      { ...ENV, VISUAL_REGRESSION_RUNNER_IMAGE: RUNNER, VIRTUAL_AGENT_HOST_ALIASES: "build.hmcts.net=10.10.73.250" },
+      "dtsse"
+    );
+
+    expect(settings.runner).toEqual({
+      namespace: "dtsse",
+      image: RUNNER,
+      serviceAccount: "default",
+      hubUrl: "https://agent-hub.aat.platform.hmcts.net",
+      allowPrivateTargets: false,
+      hostAliases: [{ ip: "10.10.73.250", hostnames: ["build.hmcts.net"] }]
+    });
+  });
+
+  it("should read the runner's own hub and allow private addresses when they are set", () => {
+    const settings = orchestratorSettings(
+      { ...ENV, VISUAL_REGRESSION_RUNNER_IMAGE: RUNNER, VISUAL_REGRESSION_HUB_URL: "http://dtsse-agent-hub", VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS: "true" },
+      "dtsse"
+    );
+
+    expect(settings.runner).toMatchObject({ hubUrl: "http://dtsse-agent-hub", allowPrivateTargets: true });
+  });
+
+  it("should refuse a runner image not pinned by digest, a bad hub and a flag that is not true or false", () => {
+    const work = () =>
+      orchestratorSettings(
+        { ...ENV, VISUAL_REGRESSION_RUNNER_IMAGE: "runner:latest", VISUAL_REGRESSION_HUB_URL: "hub", VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS: "yes" },
+        "dtsse"
+      );
+
+    expect(work).toThrow(
+      /VISUAL_REGRESSION_RUNNER_IMAGE must be pinned by digest.*VISUAL_REGRESSION_HUB_URL must be an http or https URL.*VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS must be true or false/
+    );
   });
 });

@@ -21,7 +21,9 @@ import type { ModelRoute } from "../viewer/identity.ts";
  *   one rule where holding something, rather than being named, lets a signed-in person in, and what it lets them do is
  *   held to that link: comment on its prototype and see their own recordings.
  * - **A visual regression verification is its owner's and its team's**, and nobody else's: there is no link to it.
- *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`).
+ *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`). The
+ *   team starts its runs (`canStartVisualRegressionRun`), and the owner or whoever started one cancels it
+ *   (`canCancelVisualRegressionRun`).
  *
  * A direct message is between one owner's sessions, or is an agent's reply to a person (`canReadMessage`,
  * `replyRoute`). A launch token acts as its owner only for its own virtual agent and the agents its sessions
@@ -607,6 +609,54 @@ export function canSuggestPerson(viewerOid: string, person: { oid: string }): bo
 }
 
 /**
+ * Whose agent actions `viewer` may read: their own, or anyone's when they hold the `ActionLog.Reader` app role.
+ */
+export function canViewActionsOf(viewer: { oid: string; actionLogReader: boolean }, ownerOid: string): boolean {
+  return canViewOthersActions(viewer) || viewer.oid === ownerOid;
+}
+
+/**
+ * The person an action log read is filtered to, or `undefined` for everyone's. `requested` is whatever the query
+ * string said and is never trusted: anyone who may not read it is pinned to themselves, and only a reader may leave
+ * the filter empty to see everyone.
+ */
+export function actionLogOwner(viewer: { oid: string; actionLogReader: boolean }, requested: string | undefined): string | undefined {
+  if (requested === undefined || requested === "") {
+    return canViewOthersActions(viewer) ? undefined : viewer.oid;
+  }
+  return canViewActionsOf(viewer, requested) ? requested : viewer.oid;
+}
+
+/** What the people lookup is for: naming someone to share a chat with, or choosing whose actions the action log shows. */
+export type PeoplePurpose = "share" | "actions";
+
+/** Whether `viewer` may be answered a people lookup for `purpose` at all, so a refusal costs no query. */
+export function canAskPeopleFor(viewer: { actionLogReader: boolean }, purpose: PeoplePurpose): boolean {
+  return purpose === "share" || canViewOthersActions(viewer);
+}
+
+/**
+ * How many matches to fetch for `limit` answers. Sharing leaves the viewer out of its matches, so it fetches one more
+ * and taking them out cannot shorten the answer below the cap; the action log leaves nobody out.
+ */
+export function peopleFetchLimit(purpose: PeoplePurpose, limit: number): number {
+  return purpose === "share" ? limit + 1 : limit;
+}
+
+/** The matches `viewer` is offered: for sharing anyone but themselves, for the action log everyone. */
+export function offeredPeople<T extends { oid: string }>(viewer: { oid: string }, purpose: PeoplePurpose, matched: readonly T[]): T[] {
+  return purpose === "actions" ? [...matched] : matched.filter((person) => canSuggestPerson(viewer.oid, person));
+}
+
+/**
+ * Whether the action log is more than `viewer`'s own: they get its person picker and the people
+ * lookup behind the picker, which offers anyone at all, themselves included. Anyone else gets none of them.
+ */
+export function canViewOthersActions(viewer: { actionLogReader: boolean }): boolean {
+  return viewer.actionLogReader;
+}
+
+/**
  * What a launch token may read through `GET /api/agent/messages/{id}`: what its own virtual agent's sessions could
  * see as agents, never what its owner could. Posts, and directs to or from any of `sessionAgentIds`, which covers an
  * agent's reply into its own UI thread (`targetAgent: null`, authored by the session). A direct between the owner and
@@ -656,6 +706,19 @@ export function visualRegressionAccess(viewerOid: string, verification: { ownerO
 /** Whether the viewer may rename a verification, change its settings or team, or archive it: its owner alone. */
 export function canChangeVisualRegression(access: VisualRegressionAccess): boolean {
   return access === "owner";
+}
+
+/** Whether the viewer may start a run of a verification, a baseline or a check: anyone on its team. */
+export function canStartVisualRegressionRun(access: VisualRegressionAccess): boolean {
+  return access !== "none";
+}
+
+/**
+ * Whether the viewer may cancel a run: the verification's owner, or the team member who started it. Another member
+ * waits for it, because runs share the verification's test accounts and seeded data.
+ */
+export function canCancelVisualRegressionRun(viewerOid: string, access: VisualRegressionAccess, run: { startedByOid: string }): boolean {
+  return access === "owner" || (access === "member" && run.startedByOid === viewerOid);
 }
 
 export type FeedbackLinkAccess = "team" | "reviewer" | "none";
@@ -748,11 +811,16 @@ export function podScenarioGrant(
   if (ownerAccess === "none") {
     return "not_found";
   }
-  const granted =
-    generation !== null &&
+  return conversationGranted(generation, caller, now) ? "granted" : "not_generating";
+}
+
+/** Whether the pod names the very conversation `record` was made for, on this virtual agent, within the grant's week. */
+function conversationGranted(record: PodScenarioGeneration | null, caller: { conversationId: string | null; virtualAgentId: string }, now: Date): boolean {
+  return (
+    record !== null &&
     caller.conversationId !== null &&
-    generation.conversationId === caller.conversationId &&
-    generation.virtualAgentId === caller.virtualAgentId &&
-    now.getTime() - generation.createdAt.getTime() < POD_SCENARIO_GRANT_MS;
-  return granted ? "granted" : "not_generating";
+    record.conversationId === caller.conversationId &&
+    record.virtualAgentId === caller.virtualAgentId &&
+    now.getTime() - record.createdAt.getTime() < POD_SCENARIO_GRANT_MS
+  );
 }

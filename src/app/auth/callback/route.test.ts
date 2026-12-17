@@ -31,7 +31,7 @@ const SETTINGS = "/assistant?settings=connections";
 
 async function callback(query: string, aiGateway = true): Promise<Response> {
   const signIn = await sealSignIn(beginSignIn(SETTINGS, "microsoft"), SECRET);
-  const session = await sealSession({ oid: "an-oid", tid: "a-tenant", name: "A Person", aiGateway }, SECRET);
+  const session = await sealSession({ oid: "an-oid", tid: "a-tenant", name: "A Person", aiGateway, actionLogReader: false }, SECRET);
   return await GET(new NextRequest(`${HUB}/auth/callback?${query}`, { headers: { cookie: `ah_sign_in=${signIn}; ${SESSION_COOKIE}=${session}` } }));
 }
 
@@ -104,7 +104,7 @@ describe("the callback completing a Microsoft 365 connect", () => {
 
 describe("the callback completing a sign-in", () => {
   async function signIn(aiGateway: boolean): Promise<Response> {
-    completeSignIn.mockResolvedValue({ oid: "an-oid", tid: "a-tenant", name: "A Person", aiGateway });
+    completeSignIn.mockResolvedValue({ oid: "an-oid", tid: "a-tenant", name: "A Person", aiGateway, actionLogReader: false });
     const sealed = await sealSignIn(beginSignIn("/assistant"), SECRET);
     return await GET(new NextRequest(`${HUB}/auth/callback?code=a-code&state=a-state`, { headers: { cookie: `ah_sign_in=${sealed}` } }));
   }

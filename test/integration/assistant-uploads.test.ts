@@ -54,7 +54,7 @@ const { assistantConversation } = await import("../../src/web/data.ts");
 
 const ALICE: Person = { oid: "dev-alice", name: "Dev alice (sign-in disabled)", email: "alice@dev.invalid" };
 const BOB: Person = { oid: "dev-bob", name: "Dev bob (sign-in disabled)", email: "bob@dev.invalid" };
-const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const };
+const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false };
 
 type Handler<P> = (request: Request, context: { params: Promise<P> }) => Promise<Response>;
 

@@ -117,3 +117,24 @@ resource "azurerm_role_assignment" "hub_assistant_video_blobs" {
   principal_id         = azurerm_user_assigned_identity.hub[0].principal_id
   principal_type       = "ServicePrincipal"
 }
+
+# The visual regression tool's runs: each run's report, and a baseline's captures, under the run's own folder. The run's
+# Job puts them by write-only SAS the hub signs for that folder alone, and a check gets its baseline's by read SAS, so
+# the Job holds no identity of its own. No age backstop: a verification's current baseline is kept until another
+# replaces it, however old it is. The hub's sweep deletes a run's folder when the run expires or its verification goes.
+resource "azurerm_storage_container" "visual_regression" {
+  count = local.feedback_storage_enabled ? 1 : 0
+
+  name                  = "visual-regression"
+  storage_account_id    = azurerm_storage_account.feedback[0].id
+  container_access_type = "private"
+}
+
+resource "azurerm_role_assignment" "hub_visual_regression_blobs" {
+  count = local.feedback_storage_enabled ? 1 : 0
+
+  scope                = azurerm_storage_container.visual_regression[0].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.hub[0].principal_id
+  principal_type       = "ServicePrincipal"
+}

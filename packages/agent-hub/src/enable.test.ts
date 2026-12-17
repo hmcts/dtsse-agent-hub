@@ -151,7 +151,7 @@ describe("maybeAutoEnable", () => {
 
     // Act
     for (const source of ["startup", "resume", "clear", "compact"]) {
-      expect(await maybeAutoEnable("SessionStart", "on-sess", { source, cwd: "/some/dir" }, { env: ON, spawn }), source).toBe("spawned");
+      expect(await maybeAutoEnable("SessionStart", "on-sess", { source, cwd: "/some/dir" }, { env: ON, spawn, ancestor: () => null }), source).toBe("spawned");
     }
 
     // Assert
@@ -160,6 +160,18 @@ describe("maybeAutoEnable", () => {
     expect(calls[0]?.opts.env).toBe(ON);
     expect(fs.existsSync(stateFile("on-sess", "auto-enable.last"))).toBe(true);
     expect(fs.existsSync(stateFile("on-sess", "enabled"))).toBe(false);
+  });
+
+  it("should give the worker the hook's Claude pid, which it cannot find from where it is detached", async () => {
+    // Arrange
+    registry("pid-sess", { kind: "interactive" });
+    const { calls, spawn } = spawnStub();
+
+    // Act
+    await maybeAutoEnable("SessionStart", "pid-sess", { source: "startup" }, { env: ON, spawn, ancestor: () => 31337 });
+
+    // Assert
+    expect(calls[0]?.opts.env).toEqual({ ...ON, AGENT_HUB_CLAUDE_PID: "31337" });
   });
 
   it("should take the working directory from the session registry when the hook gave none", async () => {
@@ -318,6 +330,10 @@ describe("clearOptOut", () => {
   });
 });
 
+function sessionFile(name: string, fields: Record<string, unknown>) {
+  fs.writeFileSync(path.join(home.claude, "sessions", `${name}.json`), JSON.stringify(fields));
+}
+
 describe("waitForSessionEntry", () => {
   it("should give up after the timeout and return the entry once Claude Code writes it", async () => {
     // Arrange
@@ -329,13 +345,32 @@ describe("waitForSessionEntry", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(200);
 
     setTimeout(() => {
-      fs.writeFileSync(
-        path.join(home.claude, "sessions", "424242.json"),
-        JSON.stringify({ pid: 424242, sessionId: sid, name: "agent-hub", nameSource: "user" })
-      );
+      sessionFile("424242", { pid: process.pid, sessionId: sid, name: "agent-hub", nameSource: "user" });
     }, 100);
     const entry = await waitForSessionEntry(sid, { timeoutMs: 2000, intervalMs: 20 });
     expect(entry?.name).toBe("agent-hub");
+  });
+
+  it("should wait past the dead entry of an earlier process for the live one, when the session was resumed", async () => {
+    // Arrange
+    const sid = "sess-registry-resumed";
+    sessionFile("dead", { pid: DEAD_PID, sessionId: sid, name: "old" });
+    setTimeout(() => sessionFile("live", { pid: process.pid, sessionId: sid, name: "new" }), 100);
+
+    // Act
+    const entry = await waitForSessionEntry(sid, { timeoutMs: 2000, intervalMs: 20 });
+
+    // Assert
+    expect(entry).toMatchObject({ name: "new", pid: process.pid });
+  });
+
+  it("should fall back to the dead entry at the timeout when no live one appears", async () => {
+    // Arrange
+    const sid = "sess-registry-only-dead";
+    sessionFile("only-dead", { pid: DEAD_PID, sessionId: sid, name: "old" });
+
+    // Act & Assert
+    expect(await waitForSessionEntry(sid, { timeoutMs: 100, intervalMs: 20 })).toMatchObject({ name: "old", pid: DEAD_PID });
   });
 });
 

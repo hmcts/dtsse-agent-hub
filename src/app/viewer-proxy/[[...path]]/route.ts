@@ -10,6 +10,8 @@ import { readWidget } from "@/port-viewer/widget";
 import { prisma } from "@/store/prisma";
 import { publicDomain, virtualAgentsEnabled } from "@/virtual-agents/settings";
 import { findVirtualAgent } from "@/virtual-agents/store";
+import { visualRegressionBlobs } from "@/visual-regression/blob";
+import { readableReport } from "@/visual-regression/run-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +28,7 @@ const feedbackFetch = pinnedFetch(publicAddresses);
  * Every request to the viewer's host, which the proxy rewrites here with the original path and query in
  * `VIEWER_URL_HEADER`. The proxy answers this path with 404 on every other host, so the header is always its own.
  * Agents' ports are served while virtual agents are on, and feedback links while feedback is; with neither on, the
- * viewer serves nothing.
+ * viewer serves nothing. Visual regression reports are served while virtual agents are on and the hub has storage.
  */
 async function handle(request: NextRequest): Promise<Response> {
   const settings = viewerSettings();
@@ -36,6 +38,7 @@ async function handle(request: NextRequest): Promise<Response> {
   if ((!ports && !feedback) || settings === undefined || pathAndQuery === null) {
     return denyFraming(errorResponse(404, "not found"));
   }
+  const reportBlobs = visualRegressionBlobs();
   return await serveViewer(request, pathAndQuery, {
     settings,
     publicDomain: publicDomain(),
@@ -51,7 +54,15 @@ async function handle(request: NextRequest): Promise<Response> {
           consumeScenarioRun: (run) => consumeScenarioRun(prisma, { ...run, sessionSecret: settings.secret }),
           signInOrigins: feedbackSignInOrigins()
         }
-      : undefined
+      : undefined,
+    reports:
+      ports && reportBlobs !== undefined
+        ? {
+            findReport: (oid, runId) => readableReport(prisma, oid, runId),
+            readUrl: (blobPath) => reportBlobs.readUrl(blobPath),
+            fetch: (input, init) => fetch(input, init)
+          }
+        : undefined
   });
 }
 

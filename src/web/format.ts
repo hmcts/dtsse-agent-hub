@@ -37,7 +37,7 @@ const DAY_MONTH_YEAR = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, day: "
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
+export const DAY_MS = 24 * HOUR_MS;
 
 function parse(iso: string): Date | undefined {
   const date = new Date(iso);
@@ -127,4 +127,17 @@ export function duration(seconds: number): string {
     return plural(seconds / 3600, "hour");
   }
   return seconds % 60 === 0 ? plural(seconds / 60, "minute") : plural(seconds, "second");
+}
+
+const MIDNIGHT_CHECK = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hour: "2-digit", hourCycle: "h23" });
+
+/**
+ * The instant a UK calendar day (`YYYY-MM-DD`) starts. London is an hour ahead of UTC in summer, so midnight on that
+ * date is 23:00 UTC the evening before; the clock changes are at 01:00 and 02:00, so midnight always exists once.
+ */
+export function ukDayStart(isoDate: string): Date {
+  const [year, month, day] = isoDate.split("-").map(Number) as [number, number, number];
+  const winter = new Date(Date.UTC(year, month - 1, day));
+  const summer = new Date(winter.getTime() - HOUR_MS);
+  return partsOf(MIDNIGHT_CHECK, summer)("hour") === "00" && ukIsoDate(summer) === isoDate ? summer : winter;
 }

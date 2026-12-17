@@ -161,6 +161,28 @@ export type TranscriptBody = {
   entries: TranscriptEntry[];
 };
 
+/** One tool call, as `POST /api/agent/actions` takes it; the hub keeps one per (user, session_id, tool_use_id). */
+export type ActionRecord = {
+  session_id: string;
+  tool_use_id: string;
+  tool_name: string;
+  summary: string;
+  input: unknown;
+  is_error: boolean;
+  cwd: string | null;
+  repo: string | null;
+  host: string | null;
+  occurred_at: string;
+};
+
+/**
+ * An action as it is sent: its input as a string of JSON. The hub's WAF reads every key of a JSON body and refuses a
+ * tool input whose keys are prose (AskUserQuestion's `answers` is keyed by each question); inside a string they are a value.
+ */
+export type WireAction = Omit<ActionRecord, "input"> & { input_json: string };
+
+export type ActionsBody = { actions: WireAction[] };
+
 export type LoginPromptBody = {
   prompt: "device_code" | "paste_code";
   verification_uri: string;
@@ -492,6 +514,7 @@ export type TopicListResponse = { topics: string[] };
 export type TopicsResponse = { topics: TopicSummary[] };
 export type AgentsResponse = { agents: AgentSummary[] };
 export type TranscriptResponse = { accepted: number };
+export type ActionsResponse = { accepted: number };
 export type CredentialResponse = { value: string };
 /** A Microsoft Graph access token minted from the owner's Microsoft 365 connection; see "Microsoft 365" in docs/agent-api.md. */
 export type MicrosoftTokenResponse = { access_token: string; expires_at: string; permissions: string[] };
@@ -571,8 +594,12 @@ export type JiraStoryFound = {
   status: string | null;
 };
 
-/** An epic and its stories in Jira's order; `truncated` when it has more than one answer carries. */
-export type JiraEpicFound = { key: string; summary: string; stories: JiraStoryFound[]; truncated?: boolean };
+/**
+ * An epic and one page of its stories in Jira's order. `next` is the opaque token to ask for the rest with, given only
+ * to a frame that carries `after` and absent when nothing remains; `truncated` is set when stories remain and no `next`
+ * is given: the frame has no `after`, or no token can be given.
+ */
+export type JiraEpicFound = { key: string; summary: string; stories: JiraStoryFound[]; next?: string; truncated?: boolean };
 
 /** One issue a lookup read. */
 export type JiraIssueFound = JiraStoryFound & { type: string; parent_key: string | null };

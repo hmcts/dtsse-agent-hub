@@ -10,6 +10,16 @@ export function verificationPath(verificationId: string): string {
   return `${VISUAL_REGRESSION_PATH}/${verificationId}`;
 }
 
+/** A run's own page, with its progress, log and summary. */
+export function runPath(verificationId: string, runId: string): string {
+  return `${verificationPath(verificationId)}/runs/${runId}`;
+}
+
+/** Where a run's report opens: the hub hands the team a ticket to it on the viewer's host. */
+export function reportPath(runId: string): string {
+  return `${VISUAL_REGRESSION_PATH}/report/${runId}`;
+}
+
 export const TABS = ["overview", "runs", "people", "settings"] as const;
 export type VerificationTab = (typeof TABS)[number];
 
@@ -24,4 +34,18 @@ export const TAB_LABELS: Readonly<Record<VerificationTab, string>> = {
 export function verificationTab(value: unknown, owner: boolean): VerificationTab {
   const tab = TABS.find((t) => t === value) ?? "overview";
   return tab === "settings" && !owner ? "overview" : tab;
+}
+
+/**
+ * The badge colour a run's status shows in: green passed, amber for differences found, which are for the team to judge,
+ * red for every way a run can go wrong, blue while it is going.
+ */
+export function runBadge(status: string): "passed" | "differs" | "failed" | "open" | "neutral" {
+  if (status === "passed" || status === "differs") {
+    return status;
+  }
+  if (status === "failed" || status === "timed-out" || status === "interrupted") {
+    return "failed";
+  }
+  return status === "queued" || status === "running" ? "open" : "neutral";
 }

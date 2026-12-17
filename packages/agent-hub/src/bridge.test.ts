@@ -827,6 +827,23 @@ describe("runBridge", () => {
     }
   });
 
+  for (const [recorded, pid, posted] of [
+    ["another bridge has recorded a different Claude pid for the session", process.ppid, false],
+    ["the recorded Claude pid is its own", process.pid, true]
+  ] as const) {
+    it(`should ${posted ? "" : "not "}mark the agent offline when ${recorded}`, async () => {
+      // Arrange
+      const bridge = await startBridge({ pingMs: 5000 });
+      fs.writeFileSync(statePath(bridge.sid, "bridge.claude_pid"), `${pid}\n`);
+
+      // Act
+      await bridge.stop();
+
+      // Assert
+      expect(bridge.hub.calls.some((c) => c.path === `/api/agent/${bridge.agentId}/offline`)).toBe(posted);
+    });
+  }
+
   it("should upload the transcript as lines are appended and once more as it stops, when it is running", async () => {
     // Arrange
     const line = (text: string) =>

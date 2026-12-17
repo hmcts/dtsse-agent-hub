@@ -33,6 +33,8 @@ export interface LookupQuestion {
   space: string | null;
   /** For a GitHub Project: the repository owner whose Projects to search, already checked. */
   owner?: string | null;
+  /** For a `jira_epic`: the token of the pod's last page, to read the page after it; absent for the first. */
+  after?: string | null;
   signIn: boolean;
 }
 
@@ -40,18 +42,21 @@ export interface LookupQuestion {
 export type Asked = { lookupId: string; virtualAgentId: string } | { answer: LookupResponse };
 
 /** The claim a pod needs to answer a kind of lookup. */
-function lookupClaim(kind: LookupQuestion["kind"]): "github-lookups" | "jira-lookups" | "lookups" {
-  if (isGithubKind(kind)) {
+function lookupClaim(question: Pick<LookupQuestion, "kind" | "after">): "github-lookups" | "jira-epic-paging" | "jira-lookups" | "lookups" {
+  if (isGithubKind(question.kind)) {
     return "github-lookups";
   }
-  return isJiraDetailKind(kind) ? "jira-lookups" : "lookups";
+  if (question.after !== undefined && question.after !== null) {
+    return "jira-epic-paging";
+  }
+  return isJiraDetailKind(question.kind) ? "jira-lookups" : "lookups";
 }
 
 /**
  * Records the question for the viewer's own assistant and tells its pod. A stopped assistant is started, and a failed
  * one tried again, rather than asked, and a pod whose client cannot answer is not sent a frame nobody would read: a GitHub search needs
  * `github-lookups` as well, and a read of one Jira epic or issue `jira-lookups`, which a client that knows only the
- * search kinds does not claim.
+ * search kinds does not claim; a further page of an epic's stories needs `jira-epic-paging`.
  */
 export async function askLookup(prisma: PrismaClient, question: LookupQuestion, now: Date = new Date()): Promise<Asked> {
   const found = await findAssistantWithClaims(prisma, question.viewerOid);
@@ -64,7 +69,7 @@ export async function askLookup(prisma: PrismaClient, question: LookupQuestion, 
     await wakeAssistant(prisma, question.viewerOid, assistant, now);
     return { answer: { status: "waking" } };
   }
-  const gate = podGate({ status: assistant.status, ...claims }, lookupClaim(question.kind));
+  const gate = podGate({ status: assistant.status, ...claims }, lookupClaim(question));
   if (gate !== "ok") {
     return { answer: { status: gate } };
   }
@@ -85,6 +90,7 @@ export async function askLookup(prisma: PrismaClient, question: LookupQuestion, 
         query: question.query,
         spaceKey: question.space,
         githubOwner: question.owner ?? null,
+        after: question.after ?? null,
         signIn: question.signIn,
         createdAt: now
       },
@@ -208,6 +214,8 @@ export interface LookupFrame {
   space: string | null;
   /** For a GitHub Project: the owner whose Projects to search. */
   owner: string | null;
+  /** For a `jira_epic`: the pod's token for the page to read, null for the first. */
+  after: string | null;
   sign_in: boolean;
 }
 
@@ -215,10 +223,10 @@ export interface LookupFrame {
 export async function pendingLookup(db: Database, virtualAgentId: string, lookupId: string): Promise<LookupFrame | undefined> {
   const row = await db.assistantLookup.findUnique({
     where: { id: lookupId },
-    select: { virtualAgentId: true, kind: true, query: true, spaceKey: true, githubOwner: true, signIn: true, status: true }
+    select: { virtualAgentId: true, kind: true, query: true, spaceKey: true, githubOwner: true, after: true, signIn: true, status: true }
   });
   if (row === null || row.virtualAgentId !== virtualAgentId || row.status !== "pending") {
     return undefined;
   }
-  return { lookup_id: lookupId, kind: row.kind, query: row.query, space: row.spaceKey, owner: row.githubOwner, sign_in: row.signIn };
+  return { lookup_id: lookupId, kind: row.kind, query: row.query, space: row.spaceKey, owner: row.githubOwner, after: row.after, sign_in: row.signIn };
 }

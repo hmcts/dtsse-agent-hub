@@ -304,6 +304,38 @@ It manages one kind of object, a StatefulSet per virtual agent, and reads their 
   `app.kubernetes.io/managed-by=agent-hub-orchestrator` that `GET /api/orchestrator/live` does not name is deleted,
   and its disk with it. Nothing is deleted when the hub cannot answer.
 
+**Visual regression runs.** With `VISUAL_REGRESSION_RUNNER_IMAGE` set, each pass also takes the hub's runs
+(`src/orchestrator/runs.ts`), after its agents and only while it holds the lease:
+
+- **Claim** (`POST /api/orchestrator/visual-regression-runs/claim`): the hub first ends as `interrupted` any running run
+  whose runner has not reported for 15 minutes, on whichever cluster. Then it marks the oldest queued run of each
+  verification with none running as running on this cluster, mints each one's token, and answers with those runs and
+  every run running on this cluster.
+- **Start** each claimed run: apply the Job `visual-regression-<run id>` and record its name
+  (`POST …/visual-regression-runs/{runId}/job`). A Job that cannot be applied ends its run as `interrupted`
+  (`POST …/{runId}/end`).
+- **Settle** each running run by its Job, listed by `app.kubernetes.io/name=visual-regression-runner`. The runner ends
+  its own run. The orchestrator ends one only when the runner could not:
+
+  | The Job | The run ends as |
+  | --- | --- |
+  | gone, two minutes after the claim | `interrupted`, or `cancelled` if a cancel was asked for |
+  | failed with `DeadlineExceeded` | `timed-out` |
+  | failed for any other reason | `interrupted`, with the reason |
+  | complete, with the run still running | `interrupted` |
+
+  A cancelled run's runner stops at the end of its current phase and removes what it seeded. If it is still running ten
+  minutes after the cancel, its Job is deleted in the foreground: the pod gets `SIGTERM` and five minutes to stop, and
+  the Job stays until the pod has gone.
+- **Delete** any active Job whose run the hub no longer has running here.
+
+A Job has one pod, never restarted (`backoffLimit: 0`), with `activeDeadlineSeconds` set to the run's limit. It is
+kept for a day after it finishes for its log. The pod runs as uid 10001, the runner image's own user, with no
+ServiceAccount token, every capability dropped, a 1Gi in-memory `/dev/shm` for Chromium and an 8Gi `/work`. The run's
+token is a plain `RUN_TOKEN` in its environment, as the launch token is in a StatefulSet's, so the orchestrator needs
+no access to Secrets. Only this cluster's orchestrator judges this cluster's Jobs, so a switchover leaves a run to finish
+where it started.
+
 **Which orchestrator acts.** Preview has two clusters, `cft-preview-00` and `-01`, and during a switchover Flux runs
 an orchestrator in both. The active one is whichever holds the hub's orchestrator lease, which every claim renews; it
 needs no setting of its own. Any other is on **standby**: the hub gives it nothing to claim, so it reports nothing, and
@@ -420,6 +452,9 @@ successful.
 | `VIRTUAL_AGENT_PUBLIC_DOMAIN` | `preview.platform.hmcts.net` | The domain of each reported port's Ingress host, also given to the pod; preview's external-dns makes the records |
 | `ORCHESTRATOR_INTERVAL_SECONDS` | `10` | Seconds between passes |
 | `ORCHESTRATOR_PORT` | `8080` | The health server's port |
+| `VISUAL_REGRESSION_RUNNER_IMAGE` | none | The visual regression runner's image, pinned by digest. Unset, the orchestrator claims no runs |
+| `VISUAL_REGRESSION_HUB_URL` | `VIRTUAL_AGENT_HUB_URL` | The hub the runners call |
+| `VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS` | `false` | `true` lets runners reach services on private addresses, which HMCTS test environments have from inside the cluster |
 
 The namespace is the ServiceAccount's own, from `/var/run/secrets/kubernetes.io/serviceaccount/namespace`; nothing
 assumes it is `dtsse` or that it is the orchestrator's alone. A missing or invalid variable stops it at startup with
@@ -433,6 +468,7 @@ every problem in one line.
 | `""` | `pods` | `get`, `list` |
 | `""` | `services` | `get`, `list`, `create`, `patch`, `delete` |
 | `networking.k8s.io` | `ingresses` | `get`, `list`, `create`, `patch`, `delete` |
+| `batch` | `jobs` | `get`, `list`, `create`, `patch`, `delete` |
 
 Applies are server-side (`fieldManager=agent-hub-orchestrator`, `force=true`), so `create` is needed alongside
 `patch`; scaling is a merge patch of the StatefulSet itself, not its `scale` subresource. The StatefulSet controller,

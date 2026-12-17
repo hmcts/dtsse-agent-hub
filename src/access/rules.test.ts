@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   type AgentRef,
+  actionLogOwner,
   agentLookup,
   attachmentDownload,
   type ConversationShare,
   canActAsVirtualAgent,
   canAgentMessageAgent,
+  canAskPeopleFor,
   canAttachUpload,
+  canCancelVisualRegressionRun,
   canChangeDeck,
   canChangeDocmosis,
   canChangeFeedbackProject,
@@ -38,9 +41,12 @@ import {
   canSeeOtherFeedbackLinks,
   canSessionUseAttachment,
   canShareConversationWith,
+  canStartVisualRegressionRun,
   canSuggestPerson,
   canUseCredentialRoutes,
   canUseDocmosisLibrary,
+  canViewActionsOf,
+  canViewOthersActions,
   canViewTranscript,
   canVirtualAgentStoreCredential,
   canWriteUpload,
@@ -53,7 +59,9 @@ import {
   MAX_PEOPLE_SUGGESTIONS,
   type MessageRef,
   MIN_PEOPLE_QUERY,
+  offeredPeople,
   POD_SCENARIO_GRANT_MS,
+  peopleFetchLimit,
   peopleLookup,
   podScenarioGrant,
   replyRoute,
@@ -1051,6 +1059,86 @@ describe("the people lookup rules", () => {
   });
 });
 
+describe("action log access", () => {
+  const READER = { oid: OWNER, actionLogReader: true };
+  const MEMBER = { oid: OWNER, actionLogReader: false };
+
+  describe("canViewActionsOf", () => {
+    it("should let a person read actions when they are their own", () => {
+      expect(canViewActionsOf(MEMBER, OWNER)).toBe(true);
+    });
+
+    it("should not let a person read actions when they are another person's and the person lacks the role", () => {
+      expect(canViewActionsOf(MEMBER, COLLEAGUE)).toBe(false);
+    });
+
+    it("should let a reader read actions when they are another person's", () => {
+      expect(canViewActionsOf(READER, COLLEAGUE)).toBe(true);
+    });
+  });
+
+  describe("actionLogOwner", () => {
+    it.each([undefined, ""])("should pin a person without the role to themselves when the request names %j", (requested) => {
+      expect(actionLogOwner(MEMBER, requested)).toBe(OWNER);
+    });
+
+    it("should pin a person without the role to themselves when the request names someone else", () => {
+      expect(actionLogOwner(MEMBER, COLLEAGUE)).toBe(OWNER);
+    });
+
+    it("should keep a person without the role on themselves when the request names them", () => {
+      expect(actionLogOwner(MEMBER, OWNER)).toBe(OWNER);
+    });
+
+    it.each([undefined, ""])("should leave a reader on everyone when the request names %j", (requested) => {
+      expect(actionLogOwner(READER, requested)).toBeUndefined();
+    });
+
+    it("should let a reader pick anyone when the request names them", () => {
+      expect(actionLogOwner(READER, COLLEAGUE)).toBe(COLLEAGUE);
+    });
+
+    it("should let a reader pick themselves when the request names them", () => {
+      expect(actionLogOwner(READER, OWNER)).toBe(OWNER);
+    });
+  });
+
+  describe("people lookups", () => {
+    const MATCHED = [{ oid: OWNER }, { oid: COLLEAGUE }];
+
+    it.each([
+      [MEMBER, "share", true],
+      [READER, "share", true],
+      [READER, "actions", true],
+      [MEMBER, "actions", false]
+    ] as const)("should answer a lookup for %j with purpose %s: %s", (viewer, purpose, answered) => {
+      expect(canAskPeopleFor(viewer, purpose)).toBe(answered);
+    });
+
+    it("should fetch one more than the answer when the purpose is sharing and no more when it is the action log", () => {
+      expect([peopleFetchLimit("share", 8), peopleFetchLimit("actions", 8)]).toEqual([9, 8]);
+    });
+
+    it("should leave the viewer out of the people offered when the purpose is sharing", () => {
+      expect(offeredPeople(MEMBER, "share", MATCHED)).toEqual([{ oid: COLLEAGUE }]);
+    });
+
+    it("should offer everyone, the viewer included, when the purpose is the action log", () => {
+      expect(offeredPeople(READER, "actions", MATCHED)).toEqual(MATCHED);
+    });
+  });
+
+  describe("canViewOthersActions", () => {
+    it("should offer a reader anyone, themselves included, when the role is held", () => {
+      expect(canViewOthersActions(READER)).toBe(true);
+    });
+
+    it("should offer nobody when the person lacks the role", () => {
+      expect(canViewOthersActions(MEMBER)).toBe(false);
+    });
+  });
+});
+
 describe("tagRefusal", () => {
   it("should let a post tag any agent, of any owner", () => {
     expect(tagRefusal(null, TARGET)).toBeUndefined();
@@ -1121,6 +1209,29 @@ describe("prototype feedback", () => {
       expect(canChangeVisualRegression("owner")).toBe(true);
       expect(canChangeVisualRegression("member")).toBe(false);
       expect(canChangeVisualRegression("none")).toBe(false);
+    });
+  });
+
+  describe("canStartVisualRegressionRun", () => {
+    it("should let anyone on the team start a run, and nobody else", () => {
+      expect(canStartVisualRegressionRun("owner")).toBe(true);
+      expect(canStartVisualRegressionRun("member")).toBe(true);
+      expect(canStartVisualRegressionRun("none")).toBe(false);
+    });
+  });
+
+  describe("canCancelVisualRegressionRun", () => {
+    it("should let the owner cancel anyone's run", () => {
+      expect(canCancelVisualRegressionRun(OWNER, "owner", { startedByOid: COLLEAGUE })).toBe(true);
+    });
+
+    it("should let a member cancel only a run they started", () => {
+      expect(canCancelVisualRegressionRun(COLLEAGUE, "member", { startedByOid: COLLEAGUE })).toBe(true);
+      expect(canCancelVisualRegressionRun(COLLEAGUE, "member", { startedByOid: OWNER })).toBe(false);
+    });
+
+    it("should not let someone off the team cancel a run, even one they once started", () => {
+      expect(canCancelVisualRegressionRun(ELSEWHERE, "none", { startedByOid: ELSEWHERE })).toBe(false);
     });
   });
 

@@ -32,7 +32,7 @@ function actions(): Mocked {
     clearSecret: vi.fn().mockResolvedValue({ ok: true, names: [] }),
     generate: vi.fn().mockResolvedValue({ ok: true, id: "conv-9" }),
     addEpic: vi.fn().mockResolvedValue({ ok: true, id: "g2", imported: null }),
-    importStories: vi.fn().mockResolvedValue({ ok: true, added: 2, updated: 12, skipped: 1, left: 0, truncated: false }),
+    importStories: vi.fn().mockResolvedValue({ ok: true, added: 2, updated: 12, skipped: 1, left: 0, truncated: false, incomplete: false }),
     renameEpic: vi.fn().mockResolvedValue({ ok: true }),
     removeEpic: vi.fn().mockResolvedValue({ ok: true }),
     moveEpic: vi.fn().mockResolvedValue({ ok: true }),
@@ -363,7 +363,7 @@ describe("ScenariosView epics and stories", () => {
 
   it("should offer to import stories only once a Jira link or key is given, ticked by default, and say how many came in", async () => {
     const a = actions();
-    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 4, updated: 0, skipped: 0, truncated: true } });
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 4, updated: 0, skipped: 0, truncated: true, incomplete: false } });
     render(<ScenariosView data={data(false, false)} actions={a} />);
 
     expect(screen.queryByLabelText("Import its user stories as scenarios")).toBeNull();
@@ -376,7 +376,7 @@ describe("ScenariosView epics and stories", () => {
       expect(a.addEpic).toHaveBeenCalledWith({ projectId: "p1", title: "", jira: "https://hmcts.atlassian.net/browse/HDPI-7", importStories: true })
     );
     expect((await screen.findByRole("status")).textContent).toContain("Added 4 stories from Jira.");
-    expect(screen.getByRole("status").textContent).toContain("more stories than could be read at once");
+    expect(screen.getByRole("status").textContent).toContain("more stories than can be imported at once");
   });
 
   it("should not import when the box is cleared, and link a bad Jira value to its field", async () => {
@@ -430,19 +430,137 @@ describe("ScenariosView epics and stories", () => {
     expect(screen.queryByRole("button", { name: "Import stories from Jira" })).toBeNull();
   });
 
-  it("should write set-ups with the Assistant for the stories that lack one, and go to the conversation", async () => {
+  it("should write set-ups with the Assistant at once, and go to the conversation, when no story has one", async () => {
+    const a = actions();
+    const base = withBare();
+    const [group] = base.groups;
+    const none = { ...base, groups: [{ ...(group as NonNullable<typeof group>), scenarios: [bare({ id: "s3" }), bare({ id: "s4", title: "Other" })] }] };
+    render(<ScenariosView data={none} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: false }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
+  });
+
+  it("should write only the missing set-ups by default, and offer to replace the existing ones too, when some stories have one", async () => {
     const a = actions();
     render(<ScenariosView data={withBare()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
 
-    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1" }));
+    expect(a.generate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Write the missing and replace 2 existing set-ups" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Write the 1 missing set-up" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: false }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
+  });
+
+  it("should rewrite every set-up when the missing and existing are chosen together, and not when it is kept", async () => {
+    const a = actions();
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.getByRole("button", { name: "Write set-ups with the Assistant" })).toBeTruthy();
+    expect(a.generate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write the missing and replace 2 existing set-ups" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: true }));
+  });
+
+  it("should close the replace confirmation when stories are imported from Jira while it is open", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" }));
+    expect(screen.getByRole("button", { name: "Confirm replacing 2 existing set-ups" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    await waitFor(() => expect(a.importStories).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm replacing 2 existing set-ups" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" })).toBeTruthy();
+  });
+
+  it("should offer to rewrite the set-ups, only after a confirmation that names how many are replaced, when every story has one", async () => {
+    const a = actions();
+    render(<ScenariosView data={data()} actions={a} />);
+    expect(screen.queryByRole("button", { name: "Write set-ups with the Assistant" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" }));
+
+    expect(a.generate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Write the/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm replacing 2 existing set-ups" }));
+
+    await waitFor(() => expect(a.generate).toHaveBeenCalledWith({ projectId: "p1", jiraKeys: [], stories: "", groupId: "g1", rewrite: true }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/assistant/conv-9"));
+  });
+
+  it("should show Starting on the missing set-ups button alone, and disable every button, when it was the one clicked", async () => {
+    const a = actions();
+    a.generate.mockReturnValue(new Promise(() => {}));
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write the 1 missing set-up" }));
+
+    const starting = await screen.findByRole("button", { name: "Starting…" });
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    const replace = screen.getByRole("button", { name: "Write the missing and replace 2 existing set-ups" }) as HTMLButtonElement;
+    expect(replace.getAttribute("aria-busy")).toBe("false");
+    expect(replace.disabled).toBe(true);
+    expect((starting as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("should show Starting on the replace button alone, and disable every button, when it was the one clicked", async () => {
+    const a = actions();
+    a.generate.mockReturnValue(new Promise(() => {}));
+    render(<ScenariosView data={withBare()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write the missing and replace 2 existing set-ups" }));
+
+    const starting = await screen.findByRole("button", { name: "Starting…" });
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    const missing = screen.getByRole("button", { name: "Write the 1 missing set-up" }) as HTMLButtonElement;
+    expect(missing.getAttribute("aria-busy")).toBe("false");
+    expect(missing.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("should show Starting on the confirm button, when every story has a set-up and replacing is confirmed", async () => {
+    const a = actions();
+    a.generate.mockReturnValue(new Promise(() => {}));
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rewrite set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm replacing 2 existing set-ups" }));
+
+    const starting = await screen.findByRole("button", { name: "Starting…" });
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    expect((starting as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("should offer no Assistant button when the epic has no stories or the project has no live link", () => {
+    const base = data();
+    const empty = { ...base, groups: [{ id: "g2", title: "Empty epic", jiraKey: null, position: 0, scenarios: [] }] };
+    const { unmount } = render(<ScenariosView data={empty} actions={actions()} />);
+    expect(screen.queryByRole("button", { name: /set-ups with the Assistant/ })).toBeNull();
+    unmount();
+
+    const link = base.project.links[0] as (typeof base.project.links)[number];
+    render(<ScenariosView data={{ ...base, project: { ...base.project, links: [{ ...link, revokedAt: "2026-01-01T00:00:00Z" }] } }} actions={actions()} />);
+    expect(screen.queryByRole("button", { name: /set-ups with the Assistant/ })).toBeNull();
   });
 
   it("should say nothing changed when an import finds every story as it was", async () => {
     const a = actions();
-    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 0, truncated: false });
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 0, truncated: false, incomplete: false });
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
@@ -452,7 +570,7 @@ describe("ScenariosView epics and stories", () => {
 
   it("should say how many stories did not fit when an import leaves some out", async () => {
     const a = actions();
-    a.importStories.mockResolvedValueOnce({ ok: true, added: 100, updated: 0, skipped: 0, left: 5, truncated: false });
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 100, updated: 0, skipped: 0, left: 5, truncated: false, incomplete: false });
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
@@ -462,7 +580,7 @@ describe("ScenariosView epics and stories", () => {
 
   it("should not say nothing changed when an import only leaves stories out", async () => {
     const a = actions();
-    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 5, truncated: false });
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 5, truncated: false, incomplete: false });
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
@@ -474,20 +592,30 @@ describe("ScenariosView epics and stories", () => {
 
   it("should not say nothing changed when the epic was read only in part", async () => {
     const a = actions();
-    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 0, truncated: true });
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 0, updated: 0, skipped: 0, left: 0, truncated: true, incomplete: false });
+    render(<ScenariosView data={data()} actions={a} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("No stories were updated or added. The epic has more stories than can be imported at once.");
+  });
+
+  it("should say Jira could not be read for the rest, and to import again, when a later page fails", async () => {
+    const a = actions();
+    a.importStories.mockResolvedValueOnce({ ok: true, added: 3, updated: 0, skipped: 0, left: 0, truncated: false, incomplete: true });
     render(<ScenariosView data={data()} actions={a} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Import stories from Jira" }));
 
     expect((await screen.findByRole("status")).textContent).toBe(
-      "No stories were updated or added. The epic has more stories than could be read at once; import again for the rest."
+      "Added 3 stories from Jira. Jira could not be read for the rest of the epic's stories; import again to add them."
     );
   });
 
   it("should say no stories were found when a new epic imports none, and when they are all in other epics", async () => {
     const a = actions();
-    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 0, updated: 0, skipped: 0, left: 0, truncated: false } });
-    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g3", imported: { added: 0, updated: 0, skipped: 3, left: 0, truncated: false } });
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g2", imported: { added: 0, updated: 0, skipped: 0, left: 0, truncated: false, incomplete: false } });
+    a.addEpic.mockResolvedValueOnce({ ok: true, id: "g3", imported: { added: 0, updated: 0, skipped: 3, left: 0, truncated: false, incomplete: false } });
     render(<ScenariosView data={data(false, false)} actions={a} />);
     fireEvent.change(screen.getByLabelText("Jira epic link or key"), { target: { value: "HDPI-7" } });
 
@@ -499,15 +627,12 @@ describe("ScenariosView epics and stories", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Epic added. Its 3 stories are already in other epics."));
   });
 
-  it("should offer no Assistant set-ups when every story has one, and show a refusal when it is refused", async () => {
+  it("should show a refusal when the Assistant refuses to start", async () => {
     const a = actions();
-    const { unmount } = render(<ScenariosView data={data()} actions={a} />);
-    expect(screen.queryByRole("button", { name: "Write set-ups with the Assistant" })).toBeNull();
-    unmount();
-
     a.generate.mockResolvedValueOnce({ ok: false, error: "Connect GitHub and Claude to start chatting" });
     render(<ScenariosView data={withBare()} actions={a} />);
     fireEvent.click(screen.getByRole("button", { name: "Write set-ups with the Assistant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write the 1 missing set-up" }));
 
     expect((await screen.findByRole("alert")).textContent).toBe("Connect GitHub and Claude to start chatting");
     expect(push).not.toHaveBeenCalled();

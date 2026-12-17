@@ -20,7 +20,7 @@ const { assistantConversation } = await import("../../src/web/data.ts");
 
 const ALICE: Person = person("alice");
 const BOB: Person = person("bob");
-const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const };
+const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false };
 
 /**
  * The question Claude Code v2.1.304 sends a `PreToolUse` hook for `AskUserQuestion`, as the client forwards it.

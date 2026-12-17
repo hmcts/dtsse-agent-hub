@@ -40,6 +40,9 @@ withPipeline(type, product, component) {
   before('test') {
     yarnBuilder.yarn('db:generate')
     yarnBuilder.yarn('typecheck')
+    // The visual regression runner's unit tests drive a real Chromium, so the build Playwright 1.64.1 launches has to be
+    // on the agent before `yarn test`, as it is before the smoke and functional tests.
+    yarnBuilder.yarn('e2e:browser')
 
     if (!buildRef) {
       error 'BRANCH_NAME is not set, so the integration Postgres container would not be unique to this build'

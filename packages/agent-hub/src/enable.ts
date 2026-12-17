@@ -9,12 +9,14 @@ import { requireAzureLogin } from "./az-token.ts";
 import type { Env } from "./env.ts";
 import {
   acquirePidFile,
+  claudeAncestorPid,
   conversationId,
   ensureStateDir,
   findSessionEntry,
   hubHome,
   isEnabled,
   log,
+  ownClaudePid,
   pidAlive,
   readPidFile,
   readText,
@@ -151,6 +153,7 @@ export type MaybeAutoEnableOptions = {
   env?: Env;
   spawn?: SpawnWorker;
   now?: () => number;
+  ancestor?: () => number | null;
 };
 
 /**
@@ -161,7 +164,7 @@ export async function maybeAutoEnable(
   event: string,
   sid: string,
   input: HookInput,
-  { env = process.env, spawn = spawnDetached, now = Date.now }: MaybeAutoEnableOptions = {}
+  { env = process.env, spawn = spawnDetached, now = Date.now, ancestor = claudeAncestorPid }: MaybeAutoEnableOptions = {}
 ): Promise<AutoEnableOutcome> {
   if (!autoEnableOn(env)) {
     return "off";
@@ -183,11 +186,8 @@ export async function maybeAutoEnable(
     return "opted-out";
   }
   const lastFile = statePath(sid, "auto-enable.last");
-  if (event === "UserPromptSubmit") {
-    const last = Number.parseInt(readText(lastFile), 10);
-    if (Number.isFinite(last) && now() - last < AUTO_ENABLE_RETRY_MS) {
-      return "too-soon";
-    }
+  if (event === "UserPromptSubmit" && retriedTooSoon(lastFile, now())) {
+    return "too-soon";
   }
   ensureStateDir(sid);
   fs.writeFileSync(lastFile, `${now()}\n`);
@@ -196,8 +196,19 @@ export async function maybeAutoEnable(
   if (cwd) {
     args.push("--cwd", cwd);
   }
-  await spawn(sid, args, { env: env as NodeJS.ProcessEnv });
+  await spawn(sid, args, { env: workerEnv(env, ancestor) });
   return "spawned";
+}
+
+function retriedTooSoon(lastFile: string, at: number): boolean {
+  const last = Number.parseInt(readText(lastFile), 10);
+  return Number.isFinite(last) && at - last < AUTO_ENABLE_RETRY_MS;
+}
+
+// The worker is detached, so it cannot find the Claude process above this hook itself.
+function workerEnv(env: Env, ancestor: () => number | null): NodeJS.ProcessEnv {
+  const claude = env.AGENT_HUB_CLAUDE_PID ? null : ownClaudePid(env, ancestor);
+  return (claude ? { ...env, AGENT_HUB_CLAUDE_PID: String(claude) } : env) as NodeJS.ProcessEnv;
 }
 
 export type WaitForSessionEntryOptions = {
@@ -205,12 +216,14 @@ export type WaitForSessionEntryOptions = {
   intervalMs?: number;
 };
 
-// SessionStart runs before Claude Code writes the session's registry entry, which holds the name and the pid.
+// SessionStart runs before Claude Code writes the session's registry entry, which holds the name and the pid. On a
+// resume the earlier process's entry is already there, so only an entry whose process is alive ends the wait; at the
+// timeout the entry found, if any, is returned.
 export async function waitForSessionEntry(sid: string, { timeoutMs = 10000, intervalMs = 250 }: WaitForSessionEntryOptions = {}): Promise<SessionEntry | null> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const entry = findSessionEntry(sid);
-    if (entry?.pid || Date.now() >= deadline) {
+    if (pidAlive(entry?.pid) || Date.now() >= deadline) {
       return entry;
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));

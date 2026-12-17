@@ -11,7 +11,7 @@ import type { Database, PrismaClient } from "../store/prisma.ts";
 import { checkedTeam } from "../users/store.ts";
 import { MAX_VERIFICATIONS_LISTED } from "./limits.ts";
 import type { CreateVerificationInput, VerificationSettingsInput } from "./schemas.ts";
-import { isScope, type Scope } from "./verification.ts";
+import { COMPARISON, isScope, type Scope } from "./verification.ts";
 
 /**
  * Visual regression verifications and their teams: what the owner sets up and the team comes back to. Who may do what
@@ -89,7 +89,7 @@ function storedScope(scope: string): Scope {
   return scope;
 }
 
-async function announce(db: Database, verificationId: string, removedOids: readonly string[] = []): Promise<void> {
+export async function announceVerification(db: Database, verificationId: string, removedOids: readonly string[] = []): Promise<void> {
   await notify(db, { type: "visual_regression", verification_id: verificationId, removed_oids: [...removedOids] });
 }
 
@@ -110,7 +110,7 @@ export async function teamVerification(db: Database, viewerOid: string, verifica
 }
 
 /** The verification when the viewer owns it and it is not archived, or why not. */
-async function ownedVerification(db: Database, viewerOid: string, verificationId: string): Promise<TeamVerification> {
+export async function ownedVerification(db: Database, viewerOid: string, verificationId: string): Promise<TeamVerification> {
   const team = await teamVerification(db, viewerOid, verificationId);
   if (!canChangeVisualRegression(team.access)) {
     throw new HttpError(403, OWNER_ONLY);
@@ -136,8 +136,8 @@ export async function createVerification(
         id,
         ownerOid,
         name: input.name,
-        referenceUrl: input.referenceUrl,
-        targetUrl: input.targetUrl,
+        referenceUrl: COMPARISON.reference.url,
+        targetUrl: COMPARISON.target.url,
         scope: input.scope,
         scopeValue: input.scopeValue,
         retentionDays: input.retentionDays,
@@ -146,7 +146,7 @@ export async function createVerification(
         members: { create: memberOids.map((memberOid) => ({ memberOid, addedByOid: ownerOid, createdAt: now })) }
       }
     });
-    await announce(tx, id);
+    await announceVerification(tx, id);
   });
   return await getVerification(prisma, ownerOid, id);
 }
@@ -262,7 +262,7 @@ export async function setVerificationMembers(
       skipDuplicates: true
     });
     await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { updatedAt: now } });
-    await announce(
+    await announceVerification(
       tx,
       verificationId,
       removed.map((member) => member.memberOid)
@@ -271,7 +271,10 @@ export async function setVerificationMembers(
   return (await getVerification(prisma, viewerOid, verificationId)).members;
 }
 
-/** Renames the verification, or changes where and how much it checks and how long its runs are kept. */
+/**
+ * Renames the verification, or changes how much it checks and how long its runs are kept. Saving them moves a
+ * verification made before the comparison was fixed onto `COMPARISON`'s addresses.
+ */
 export async function updateVerificationSettings(
   prisma: PrismaClient,
   viewerOid: string,
@@ -285,15 +288,15 @@ export async function updateVerificationSettings(
       where: { id: verificationId },
       data: {
         name: input.name,
-        referenceUrl: input.referenceUrl,
-        targetUrl: input.targetUrl,
+        referenceUrl: COMPARISON.reference.url,
+        targetUrl: COMPARISON.target.url,
         scope: input.scope,
         scopeValue: input.scopeValue,
         retentionDays: input.retentionDays,
         updatedAt: now
       }
     });
-    await announce(tx, verificationId);
+    await announceVerification(tx, verificationId);
   });
   return await getVerification(prisma, viewerOid, verificationId);
 }
@@ -303,7 +306,7 @@ export async function archiveVerification(prisma: PrismaClient, viewerOid: strin
   await ownedVerification(prisma, viewerOid, verificationId);
   await prisma.$transaction(async (tx) => {
     await tx.visualRegressionVerification.update({ where: { id: verificationId }, data: { archivedAt: now, updatedAt: now } });
-    await announce(tx, verificationId);
+    await announceVerification(tx, verificationId);
   });
 }
 

@@ -1,0 +1,13 @@
+[
+  {
+    "venue": "Venue 1",
+    "appealReferenceNumber": "1234567",
+    "hearingType": "Directions",
+    "appellant": "Appellant 1",
+    "courtroom": "Courtroom 1",
+    "hearingTime": "10am",
+    "tribunal": "Tribunal member 1\nTribunal member 2\nTribunal member 3",
+    "respondent": "Responsdent 1",
+    "additionalInformation": "Additional information 1"
+  }
+]

@@ -42,6 +42,19 @@ export interface VirtualAgentSpec {
   publicDomain: string;
 }
 
+/** How each visual regression run's Job is made. */
+export interface RunnerSpec {
+  namespace: string;
+  /** `VISUAL_REGRESSION_RUNNER_IMAGE`, pinned by digest. */
+  image: string;
+  serviceAccount: string;
+  /** The hub the runner calls: `VISUAL_REGRESSION_HUB_URL`, else the hub the virtual agents call. */
+  hubUrl: string;
+  /** `VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS=true`: whether the runner may reach services on private addresses. */
+  allowPrivateTargets: boolean;
+  hostAliases: HostAlias[];
+}
+
 export interface OrchestratorSettings {
   cluster: string;
   namespace: string;
@@ -52,6 +65,8 @@ export interface OrchestratorSettings {
   orphanSweepEvery: number;
   port: number;
   agent: VirtualAgentSpec;
+  /** `null` when `VISUAL_REGRESSION_RUNNER_IMAGE` is unset: the orchestrator then claims no runs. */
+  runner: RunnerSpec | null;
 }
 
 export class OrchestratorConfigurationError extends Error {}
@@ -178,6 +193,16 @@ export function orchestratorSettings(env: Environment, namespace: string | undef
   const publicDomain = text(env, "VIRTUAL_AGENT_PUBLIC_DOMAIN")?.toLowerCase() ?? DEFAULT_PUBLIC_DOMAIN;
   check(dnsName(publicDomain), "VIRTUAL_AGENT_PUBLIC_DOMAIN must be a DNS name, as preview.platform.hmcts.net");
 
+  const runnerImage = text(env, "VISUAL_REGRESSION_RUNNER_IMAGE");
+  check(
+    runnerImage === undefined || digestPinned(runnerImage),
+    "VISUAL_REGRESSION_RUNNER_IMAGE must be pinned by digest: <registry>/<repository>@sha256:<64 hex digits>"
+  );
+  const runnerHubUrl = text(env, "VISUAL_REGRESSION_HUB_URL") ?? agentHubUrl;
+  check(httpUrl(runnerHubUrl), "VISUAL_REGRESSION_HUB_URL must be an http or https URL");
+  const allowPrivate = text(env, "VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS") ?? "false";
+  check(allowPrivate === "true" || allowPrivate === "false", "VISUAL_REGRESSION_ALLOW_PRIVATE_TARGETS must be true or false");
+
   const audience = text(env, "AGENT_HUB_AUDIENCE") ?? DEFAULT_HUB_AUDIENCE;
   const intervalSeconds = whole("ORCHESTRATOR_INTERVAL_SECONDS", DEFAULT_INTERVAL_SECONDS, 3600);
   const port = whole("ORCHESTRATOR_PORT", DEFAULT_PORT, 65535);
@@ -204,7 +229,18 @@ export function orchestratorSettings(env: Environment, namespace: string | undef
       storageClass,
       hostAliases: hostAliases.aliases,
       publicDomain
-    }
+    },
+    runner:
+      runnerImage === undefined
+        ? null
+        : {
+            namespace: ns!,
+            image: runnerImage,
+            serviceAccount,
+            hubUrl: runnerHubUrl,
+            allowPrivateTargets: allowPrivate === "true",
+            hostAliases: hostAliases.aliases
+          }
   };
 }
 

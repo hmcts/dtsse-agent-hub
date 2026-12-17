@@ -34,6 +34,10 @@ export const LOOKUP_RATE_LIMIT = 30;
 /** How long a read of an epic and its stories waits for the pod: two twg calls that return whole descriptions. */
 export const JIRA_DETAIL_WAIT_MS = 25_000;
 export const MAX_EPIC_STORIES = 200;
+/** The most a pod's resume token for the next page of an epic's stories may be; only the pod reads inside it. */
+export const MAX_RESUME_TOKEN = 2000;
+/** The most pages one import reads, whatever a pod answers: a pod that never stops saying there are more ends here. */
+export const MAX_EPIC_PAGES = 20;
 export const MAX_ISSUE_TEXT = 4000;
 export const MAX_CRITERION_TEXT = 2000;
 export const MAX_ISSUE_CRITERIA = 50;
@@ -119,11 +123,12 @@ const jiraStoryAnswer = z.strictObject({
   status: text(100).nullable()
 });
 
-/** An epic and its stories in Jira's order, `truncated` when it has more than the pod could carry. */
+/** One page of an epic's stories in Jira's order: `next` the token to ask for the rest with, `truncated` from a pod that cannot page. */
 const jiraEpicAnswer = z.strictObject({
   key: jiraKey,
   summary: text(MAX_ISSUE_TITLE),
   stories: boundedArray(jiraStoryAnswer, MAX_EPIC_STORIES),
+  next: z.string().min(1).max(MAX_RESUME_TOKEN).optional(),
   truncated: z.boolean().optional()
 });
 

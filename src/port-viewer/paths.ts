@@ -35,6 +35,8 @@ export type ViewerPath =
   | { kind: "bare-port"; virtualAgentId: string; port: number; search: string }
   | { kind: "feedback"; token: string; rest: string; search: string }
   | { kind: "bare-feedback"; token: string; search: string }
+  | { kind: "report"; runId: string; rest: string; search: string }
+  | { kind: "bare-report"; runId: string; search: string }
   | { kind: "none" };
 
 /** A port as written in a path: canonical decimal only, so `08080` is not a second spelling of a prefix. */
@@ -44,6 +46,22 @@ export function portOf(value: string): number | undefined {
   }
   const port = Number(value);
   return port >= MIN_EXPOSED_PORT && port <= MAX_EXPOSED_PORT ? port : undefined;
+}
+
+/** `/f/<token>…`: a feedback link's prototype. */
+function feedbackPath(token: string, rest: string | undefined, search: string): ViewerPath {
+  if (!isFeedbackToken(token)) {
+    return { kind: "none" };
+  }
+  return rest === undefined ? { kind: "bare-feedback", token, search } : { kind: "feedback", token, rest, search };
+}
+
+/** `/vr/<run id>…`: a visual regression run's report. Lower case only, for the same reason as an agent's id below. */
+function reportViewerPath(runId: string, rest: string | undefined, search: string): ViewerPath {
+  if (!isUuid(runId) || runId !== runId.toLowerCase()) {
+    return { kind: "none" };
+  }
+  return rest === undefined ? { kind: "bare-report", runId, search } : { kind: "report", runId, rest, search };
 }
 
 /**
@@ -64,12 +82,10 @@ export function parseViewerPath(pathAndQuery: string): ViewerPath {
   }
   const match = /^\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
   if (match?.[1] === FEEDBACK_SEGMENT) {
-    const token = match[2]!;
-    const rest = match[3];
-    if (!isFeedbackToken(token)) {
-      return { kind: "none" };
-    }
-    return rest === undefined ? { kind: "bare-feedback", token, search } : { kind: "feedback", token, rest, search };
+    return feedbackPath(match[2]!, match[3], search);
+  }
+  if (match?.[1] === REPORT_SEGMENT) {
+    return reportViewerPath(match[2]!, match[3], search);
   }
   const port = match === null ? undefined : portOf(match[2]!);
   const virtualAgentId = match?.[1];
@@ -80,6 +96,17 @@ export function parseViewerPath(pathAndQuery: string): ViewerPath {
   }
   const rest = match[3];
   return rest === undefined ? { kind: "bare-port", virtualAgentId, port, search } : { kind: "port", virtualAgentId, port, rest, search };
+}
+
+/** The first segment of every visual regression report's prefix, which no virtual agent id can be. */
+export const REPORT_SEGMENT = "vr";
+
+/** The hub's route that hands a signed-in member of a verification's team a ticket to a run's report. */
+export const REPORT_TICKETS = "/assistant/visual-regression/report";
+
+/** Where a run's report is served on the viewer's host, with its own cookie scoped to that path. */
+export function reportPrefix(runId: string): string {
+  return `/${REPORT_SEGMENT}/${runId}`;
 }
 
 export function viewerPrefix(virtualAgentId: string, port: number): string {
@@ -168,6 +195,15 @@ export function viewerCookieName(virtualAgentId: string, port: number): string {
 /** A feedback link's cookie, scoped to its prefix as a port's is. */
 export function feedbackCookieName(token: string): string {
   return `${VIEWER_COOKIE_PREFIX}${FEEDBACK_SEGMENT}-${token}`;
+}
+
+export function reportCookieName(runId: string): string {
+  return `${VIEWER_COOKIE_PREFIX}${REPORT_SEGMENT}-${runId}`;
+}
+
+/** The hub's route that checks the person and hands back a ticket for a run's report, landing on `path` under its prefix. */
+export function reportTicketPath(runId: string, path: string): string {
+  return `${REPORT_TICKETS}/${encodeURIComponent(runId)}?${new URLSearchParams({ path })}`;
 }
 
 /** The hub's route that checks the person and hands back a ticket for a port, landing on `path` under its prefix. */

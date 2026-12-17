@@ -803,12 +803,12 @@ describe("PUT /api/virtual/{id}/ports", () => {
     const agent = await row(id);
     expect((await ports(id, token, { ports: [5173], local_only: [9229] })).status).toBe(204);
 
-    expect(await assistantAgent({ ...ALICE, tid: "dev", modelRoute: "gateway" })).toMatchObject({
+    expect(await assistantAgent({ ...ALICE, tid: "dev", modelRoute: "gateway", actionLogReader: false })).toMatchObject({
       exposedPorts: [{ port: 5173, url: `https://${agent.statefulsetName}-5173.example.net` }],
       localOnlyPorts: [9229]
     });
     await insertUser(BOB);
-    expect(await assistantAgent({ ...BOB, tid: "dev", modelRoute: "gateway" })).toBeUndefined();
+    expect(await assistantAgent({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false })).toBeUndefined();
   });
 
   it("should refuse an unservable port list in the database too, whatever writes it", async () => {

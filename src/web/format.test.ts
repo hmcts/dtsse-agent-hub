@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { age, duration, fullInstant, instant, ukDate, ukIsoDate, ukLongDate } from "./format.ts";
+import { age, duration, fullInstant, instant, ukDate, ukDayStart, ukIsoDate, ukLongDate } from "./format.ts";
 
 const NOW = Date.parse("2026-09-29T14:05:00.000Z");
 
@@ -142,5 +142,18 @@ describe("ukDate", () => {
 
   it("should take the UK day, not the UTC one, just before midnight in summer", () => {
     expect(ukDate(new Date("2026-06-30T23:30:00Z"))).toBe("1 July 2026");
+  });
+});
+
+describe("ukDayStart", () => {
+  it.each([
+    ["2026-01-15", "2026-01-15T00:00:00.000Z"],
+    ["2026-07-15", "2026-07-14T23:00:00.000Z"],
+    ["2026-03-29", "2026-03-29T00:00:00.000Z"],
+    ["2026-03-30", "2026-03-29T23:00:00.000Z"],
+    ["2026-10-25", "2026-10-24T23:00:00.000Z"],
+    ["2026-10-26", "2026-10-26T00:00:00.000Z"]
+  ])("should start the UK day %s at %s in UTC when the clocks are as they are on that date", (date, instant) => {
+    expect(ukDayStart(date).toISOString()).toBe(instant);
   });
 });

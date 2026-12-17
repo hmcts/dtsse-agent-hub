@@ -10,7 +10,7 @@ import { GITHUB_OWNER_RE } from "../github.ts";
 import { withRetry } from "../retry.ts";
 import type { ConfluencePageFound, JiraProjectFound, LookupAnswer } from "../wire.ts";
 import { githubOwners, runGithubLookup } from "./github-lookups.ts";
-import { issueArgs, JIRA_KEY_RE, parseEpic, parseIssue, storiesArgs } from "./jira-detail.ts";
+import { issueArgs, JIRA_KEY_RE, parseEpic, parseIssue, parseResumeToken, storiesArgs } from "./jira-detail.ts";
 
 export type LookupKind = "jira_project" | "confluence_page" | "github_repo" | "github_project" | "jira_epic" | "jira_issue";
 
@@ -29,6 +29,10 @@ export type LookupFrame = {
   space: string | null;
   /** For a GitHub Project: the repository owner whose Projects to search. */
   owner: string | null;
+  /** For a `jira_epic`: the resume token of the page to read, null for the first. */
+  after: string | null;
+  /** Whether the frame carried `after` at all: only a hub that does takes `next` in the answer. */
+  paging: boolean;
   sign_in: boolean;
 };
 
@@ -83,7 +87,8 @@ export function parseLookupFrame(value: unknown): LookupFrame | null {
     raw.query.length > 100 ||
     !(raw.space === null || raw.space === undefined || (typeof raw.space === "string" && SPACE_KEY_RE.test(raw.space))) ||
     (raw.kind === "github_project" && !(typeof raw.owner === "string" && GITHUB_OWNER_RE.test(raw.owner))) ||
-    ((raw.kind === "jira_epic" || raw.kind === "jira_issue") && !JIRA_KEY_RE.test(raw.query))
+    ((raw.kind === "jira_epic" || raw.kind === "jira_issue") && !JIRA_KEY_RE.test(raw.query)) ||
+    !(raw.after === null || raw.after === undefined || (typeof raw.after === "string" && parseResumeToken(raw.after) !== null))
   ) {
     return null;
   }
@@ -94,6 +99,8 @@ export function parseLookupFrame(value: unknown): LookupFrame | null {
     query: raw.query,
     space: kind === "confluence_page" ? ((raw.space as string | null | undefined) ?? null) : null,
     owner: kind === "github_project" ? (raw.owner as string) : null,
+    after: kind === "jira_epic" ? ((raw.after as string | null | undefined) ?? null) : null,
+    paging: "after" in raw,
     // gh is signed in on every pod, so a GitHub search has no sign-in to ask for.
     sign_in: raw.sign_in === true && (kind === "jira_project" || kind === "confluence_page")
   };
@@ -325,14 +332,23 @@ function failureReason(status: unknown, message: unknown, key: string): string {
 
 /**
  * Reads an issue, or an epic with its stories, as the person: `twg jira workitem get`, and for an epic `twg jira
- * workitem query` for the Stories whose parent it is, run side by side inside `DETAIL_BUDGET_MS`.
+ * workitem query` for the Stories whose parent it is, run side by side inside `DETAIL_BUDGET_MS`. A page after the first
+ * reads only the stories: the first page already showed the key to be an epic, and the hub keeps that page's summary.
  */
 async function runJiraDetail(deps: LookupDeps, frame: LookupFrame): Promise<LookupAnswer> {
   const key = frame.query;
   const opts = { env: deps.env, timeoutMs: DETAIL_BUDGET_MS };
+  if (frame.kind === "jira_epic" && frame.after !== null) {
+    const page = await deps.run("twg", storiesArgs(key, frame.after), opts);
+    if (twgSignedOut(page)) {
+      return { error: "signed_out" };
+    }
+    const epic = page.code === 0 ? parseEpic({ key, summary: key }, page.stdout, frame.after, frame.paging) : null;
+    return epic === null ? { error: "failed", detail: detailFailure(page, key) } : { results: [epic] };
+  }
   const [issue, stories] = await Promise.all([
     deps.run("twg", issueArgs(key), opts),
-    frame.kind === "jira_epic" ? deps.run("twg", storiesArgs(key), opts) : Promise.resolve(null)
+    frame.kind === "jira_epic" ? deps.run("twg", storiesArgs(key, frame.after), opts) : Promise.resolve(null)
   ]);
   if (twgSignedOut(issue) || (stories !== null && twgSignedOut(stories))) {
     return { error: "signed_out" };
@@ -347,7 +363,7 @@ async function runJiraDetail(deps: LookupDeps, frame: LookupFrame): Promise<Look
   if (found.type !== "Epic") {
     return { error: "failed", detail: `${key} is a ${found.type}, not an epic.` };
   }
-  const epic = stories.code === 0 ? parseEpic(found, stories.stdout) : null;
+  const epic = stories.code === 0 ? parseEpic(found, stories.stdout, frame.after, frame.paging) : null;
   return epic === null ? { error: "failed", detail: detailFailure(stories, key) } : { results: [epic] };
 }
 

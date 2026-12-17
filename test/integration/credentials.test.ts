@@ -364,7 +364,7 @@ describe("reading credentials back", () => {
   it("should give the settings page metadata and never a value when the viewer has credentials stored", async () => {
     await put(ALICE, "github", { value: GITHUB });
 
-    const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" });
+    const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway", actionLogReader: false });
 
     expect(settings).toMatchObject({ available: true, modelRoute: "gateway" });
     expect(JSON.stringify(settings)).not.toContain(GITHUB);
@@ -373,14 +373,14 @@ describe("reading credentials back", () => {
   it("should tell the settings page credentials are unavailable when the deployment cannot store them", async () => {
     vi.stubEnv("CREDENTIALS_VAULT_URL", "https://dtsse-ah-creds-test.vault.azure.net/");
 
-    expect(await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" })).toMatchObject({
+    expect(await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway", actionLogReader: false })).toMatchObject({
       available: false,
       reason: expect.stringContaining("development identity")
     });
 
     vi.stubEnv("CREDENTIALS_VAULT_URL", "");
     vi.stubEnv("SESSION_SECRET", "");
-    expect(await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" })).toMatchObject({ available: false });
+    expect(await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway", actionLogReader: false })).toMatchObject({ available: false });
   });
 });
 
@@ -524,7 +524,10 @@ describe("saveCredential and removeCredential", () => {
     await insertUser(ALICE);
     await createVirtualAgent(prisma, { owner: ALICE, modelRoute: "own-licence", name: "assistant" });
 
-    expect(await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" })).toMatchObject({ modelRoute: "gateway", claudeTokenUsable: true });
+    expect(await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway", actionLogReader: false })).toMatchObject({
+      modelRoute: "gateway",
+      claudeTokenUsable: true
+    });
   });
 
   it.each([
@@ -835,7 +838,7 @@ describe("a CLAUDE.md", () => {
   it("should leave it out of the credentials the settings list shows when one is stored", async () => {
     await put(ALICE, "claude_md", { value: TEXT });
 
-    const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" });
+    const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway", actionLogReader: false });
 
     expect(settings.available && settings.statuses.map((status) => status.kind)).toEqual([
       "github",
@@ -967,7 +970,7 @@ describe("a git identity", () => {
   it("should leave it out of the credentials the settings list shows when one is stored", async () => {
     await put(ALICE, "git_identity", { value: IDENTITY });
 
-    const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway" });
+    const settings = await credentialSettings({ ...devIdentity("alice"), modelRoute: "gateway", actionLogReader: false });
 
     expect(settings.available && settings.statuses.map((status) => status.kind)).toEqual([
       "github",

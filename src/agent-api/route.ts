@@ -9,10 +9,13 @@ import { InvalidTopics } from "../topics/slug.ts";
 import { upsertUser } from "../users/store.ts";
 import { virtualAgentsEnabled } from "../virtual-agents/settings.ts";
 import { callerForLaunchToken, findVirtualAgent, type VirtualAgentRow } from "../virtual-agents/store.ts";
+import { runnerRun } from "../visual-regression/run-store.ts";
+import { bearerToken } from "../visual-regression/run-token.ts";
 import { errorResponse, HttpError } from "./http.ts";
 
 /**
- * The wrappers every `/api/agent/*`, `/api/virtual/*` and `/api/orchestrator/*` handler is written inside:
+ * The wrappers every `/api/agent/*`, `/api/virtual/*`, `/api/orchestrator/*` and `/api/visual-regression-runs/*` handler
+ * is written inside:
  * authenticate the bearer token, record the caller, and render every refusal as the contract's `{"error": …}`.
  */
 
@@ -35,6 +38,12 @@ export interface VirtualAgentRequest<P> {
 
 export interface OrchestratorRequest<P> {
   orchestrator: Orchestrator;
+  request: Request;
+  params: P;
+}
+
+export interface RunnerRequest<P> {
+  run: { id: string; verificationId: string };
   request: Request;
   params: P;
 }
@@ -143,6 +152,25 @@ export function orchestratorRoute<P = Record<string, never>>(handler: (request: 
       }
       const orchestrator = await authenticateOrchestrator(request.headers);
       return await handler({ orchestrator, request, params: await context.params });
+    } catch (error) {
+      return refusal(error);
+    }
+  };
+}
+
+/**
+ * For `/api/visual-regression-runs/{runId}/…`: only that run's own token, while it is running. Answers 404 with
+ * virtual agents off, because only the orchestrator, which runs with them, starts a run's Job.
+ */
+export function visualRegressionRunRoute<P extends { runId: string }>(handler: (request: RunnerRequest<P>) => Promise<Response>) {
+  return async (request: Request, context: Context<P>): Promise<Response> => {
+    try {
+      if (!virtualAgentsEnabled()) {
+        throw new HttpError(404, NOT_FOUND);
+      }
+      const params = await context.params;
+      const run = await runnerRun(prisma, params.runId, bearerToken(request.headers));
+      return await handler({ run, request, params });
     } catch (error) {
       return refusal(error);
     }

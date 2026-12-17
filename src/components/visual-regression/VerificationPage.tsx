@@ -7,14 +7,21 @@ import { DANGER, FIELD, PRIMARY, plural, when } from "@/components/feedback/dev/
 import { ArchiveDialog, call, RetentionField, SaveMessage } from "@/components/feedback/dev/parts";
 import { TeamEditor } from "@/components/feedback/dev/TeamEditor";
 import { ARCHIVED_VERIFICATION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS } from "@/visual-regression/limits";
+import type { RunSummary } from "@/visual-regression/run-store";
 import type { VerificationPerson, VerificationView } from "@/visual-regression/store";
 import { scopeText } from "@/visual-regression/verification";
 import type { ActionResult } from "@/web/action";
-import { type CheckDraft, CheckFields, checkInput, checkProblem, nameProblem, retentionProblem } from "./CheckFields";
+import { type CheckDraft, CheckFields, Comparison, checkInput, checkProblem, nameProblem, retentionProblem } from "./CheckFields";
 import { TAB_LABELS, TABS, type VerificationTab, VISUAL_REGRESSION_PATH, verificationPath } from "./look";
+import { type RunActions, RunsTab } from "./Runs";
+
+/** What the open tab reads beyond the verification: its runs. */
+export interface TabData {
+  runs?: RunSummary[];
+}
 
 /** The server actions a verification's page hands its tabs. */
-export interface VerificationActions {
+export interface VerificationActions extends RunActions {
   setMembers: (input: { verificationId: unknown; memberOids: unknown }) => Promise<ActionResult<{ members: VerificationPerson[] }>>;
   updateSettings: (input: { verificationId: unknown; settings: unknown }) => Promise<ActionResult<{ verification: VerificationView }>>;
   archive: (input: { verificationId: unknown }) => Promise<ActionResult>;
@@ -24,8 +31,9 @@ export interface VerificationActions {
 export function VerificationPage({
   verification,
   tab,
+  data = {},
   actions
-}: Readonly<{ verification: VerificationView; tab: VerificationTab; actions: VerificationActions }>) {
+}: Readonly<{ verification: VerificationView; tab: VerificationTab; data?: TabData; actions: VerificationActions }>) {
   const owner = verification.access === "owner";
   const archived = verification.archivedAt !== null;
   const tabs = TABS.filter((t) => t !== "settings" || owner);
@@ -53,7 +61,16 @@ export function VerificationPage({
         </ul>
       </nav>
       {tab === "overview" ? <Overview verification={verification} /> : null}
-      {tab === "runs" ? <Runs /> : null}
+      {tab === "runs" && data.runs !== undefined ? (
+        <RunsTab
+          verificationId={verification.id}
+          scope={verification.scope}
+          scopeValue={verification.scopeValue}
+          runs={data.runs}
+          archived={archived}
+          actions={actions}
+        />
+      ) : null}
       {tab === "people" ? <People verification={verification} actions={actions} owner={owner && !archived} /> : null}
       {tab === "settings" && owner ? <Settings verification={verification} actions={actions} /> : null}
     </div>
@@ -66,11 +83,16 @@ function Overview({ verification }: Readonly<{ verification: VerificationView }>
       <h2 id="verification-checks" className="text-[15px] font-semibold">
         What it checks
       </h2>
+      <Comparison />
+      <ul className="flex max-w-prose list-disc flex-col gap-1 pl-5 text-[13px] text-asst-body">
+        <li>
+          A baseline seeds pip with courts and lists of its own, signs in with CaTH&apos;s AAT test account, and captures pip&apos;s pages, generated files and
+          downloads.
+        </li>
+        <li>A check seeds CaTH the same way, captures its pages and compares each with the baseline.</li>
+        <li>Either removes everything it seeded when it ends, however it ends.</li>
+      </ul>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
-        <dt className="text-asst-muted">Reference service</dt>
-        <dd className="break-all">{verification.referenceUrl}</dd>
-        <dt className="text-asst-muted">New service</dt>
-        <dd className="break-all">{verification.targetUrl}</dd>
         <dt className="text-asst-muted">Checks</dt>
         <dd>{scopeText(verification.scope, verification.scopeValue)}</dd>
         <dt className="text-asst-muted">Runs kept for</dt>
@@ -82,20 +104,6 @@ function Overview({ verification }: Readonly<{ verification: VerificationView }>
           <time dateTime={verification.createdAt}>{when(verification.createdAt)}</time>
         </dd>
       </dl>
-    </section>
-  );
-}
-
-function Runs() {
-  return (
-    <section aria-labelledby="verification-runs" className="flex flex-col gap-3">
-      <h2 id="verification-runs" className="text-[15px] font-semibold">
-        Runs
-      </h2>
-      <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-asst-line px-5 py-6">
-        <p className="text-[15px]">No runs yet.</p>
-        <p className="text-[13px] text-asst-muted">Runs are an upcoming feature and are not available yet.</p>
-      </div>
     </section>
   );
 }
@@ -132,8 +140,6 @@ function Settings({ verification, actions }: Readonly<{ verification: Verificati
   const archived = verification.archivedAt !== null;
   const [name, setName] = useState(verification.name);
   const [check, setCheck] = useState<CheckDraft>({
-    referenceUrl: verification.referenceUrl,
-    targetUrl: verification.targetUrl,
     scope: verification.scope,
     scopeValue: verification.scopeValue ?? ""
   });

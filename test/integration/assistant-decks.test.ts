@@ -59,7 +59,7 @@ const CAROL = persona("carol");
 
 assistantSuite([ALICE, BOB, CAROL]);
 
-const viewerOf = (who: Person) => ({ ...who, tid: "dev", modelRoute: "own-licence" as const });
+const viewerOf = (who: Person) => ({ ...who, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false });
 
 interface Chat {
   id: string;

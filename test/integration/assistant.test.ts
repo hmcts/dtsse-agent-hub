@@ -37,7 +37,7 @@ import { createFolder } from "../../src/assistant/folder-store.ts";
 import { assistantFrame } from "../../src/assistant/frame.ts";
 import { GITHUB_EXPORT_TIMEOUT_MS } from "../../src/assistant/github.ts";
 import { JIRA_EXPORT_TIMEOUT_MS } from "../../src/assistant/jira.ts";
-import { askLookup } from "../../src/assistant/lookup-store.ts";
+import { askLookup, pendingLookup } from "../../src/assistant/lookup-store.ts";
 import { LOOKUP_RATE_LIMIT, LOOKUP_RETENTION_MS } from "../../src/assistant/lookups.ts";
 import { searchConversations } from "../../src/assistant/search-store.ts";
 import { linkSession, pendingWakes } from "../../src/assistant/session-store.ts";
@@ -77,7 +77,7 @@ const { agentAddress, assistantConversation, assistantFolder, assistantFolderNam
 
 const ALICE: Person = { oid: "dev-alice", name: "Dev alice (sign-in disabled)", email: "alice@dev.invalid" };
 const BOB: Person = { oid: "dev-bob", name: "Dev bob (sign-in disabled)", email: "bob@dev.invalid" };
-const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const };
+const VIEWER = { ...ALICE, tid: "dev", modelRoute: "own-licence" as const, actionLogReader: false };
 
 const CONFLUENCE_PARENT = { id: "280959611", title: "Guides", space_id: "280952876", space_key: "CCD", space_name: "Core Case Data" };
 
@@ -334,7 +334,7 @@ describe("the person's assistant", () => {
       await insertUser(ALICE);
       await createVirtualAgent(prisma, { owner: ALICE, modelRoute: rowRoute, name: "assistant" });
 
-      const home = await openAssistant({ ...ALICE, tid: "dev", modelRoute: viewerRoute });
+      const home = await openAssistant({ ...ALICE, tid: "dev", modelRoute: viewerRoute, actionLogReader: false });
 
       expect(home.assistant.needed).toEqual(needed);
       // The row's route and not the viewer's, because the Connections list words how this assistant reaches Claude.
@@ -597,7 +597,7 @@ describe("conversations", () => {
     const id = ((await actions.startConversation({ product: "probate", body: "hi" })) as { id: string }).id;
 
     expect(await assistantConversation(VIEWER, id)).toMatchObject({ id, productLabel: "Probate", agentStatus: "offline" });
-    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway" }, id)).toBeUndefined();
+    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false }, id)).toBeUndefined();
     actAs("bob");
     expect(await actions.sendAssistantMessage({ conversationId: id, body: "hi" })).toEqual({ ok: false, error: "that conversation no longer exists" });
   });
@@ -622,7 +622,7 @@ describe("conversations", () => {
     expect((await jsonOf(owner)).entries).toMatchObject([{ role: "tool_use", content: { id: "t1", name: "Agent" } }]);
 
     expect((await uiTranscript("bob", agentId)).status).toBe(404);
-    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway" }, id)).toBeUndefined();
+    expect(await assistantConversation({ ...BOB, tid: "dev", modelRoute: "gateway", actionLogReader: false }, id)).toBeUndefined();
   });
 
   it("should carry a session's skills to the conversation page and the new chat when it registers", async () => {
@@ -2451,7 +2451,15 @@ describe("atlassian lookups", () => {
     const asked = ask({ kind: "confluence_page", query: "  case  guides ", space: "CCD" });
     const [frame] = await stream.named("lookup", 1);
     const lookup = JSON.parse(frame!.data!);
-    expect(lookup).toEqual({ lookup_id: expect.any(String), kind: "confluence_page", query: "case guides", space: "CCD", owner: null, sign_in: false });
+    expect(lookup).toEqual({
+      lookup_id: expect.any(String),
+      kind: "confluence_page",
+      query: "case guides",
+      space: "CCD",
+      owner: null,
+      after: null,
+      sign_in: false
+    });
     expect((await answer(id, token, lookup.lookup_id, { results: [PAGE] })).status).toBe(204);
     const answered = await jsonOf<{ status: string; results: unknown[] }>(await asked);
     abort.abort();
@@ -2524,6 +2532,25 @@ describe("atlassian lookups", () => {
     expect(await prisma.assistantLookup.count()).toBe(0);
   });
 
+  it("should send a further page of an epic with the token when the pod claims jira-epic-paging", async () => {
+    await answeringAssistant(["lookups", "jira-lookups"]);
+    const question = { viewerOid: ALICE.oid, kind: "jira_epic" as const, query: "HDPI-1", space: null, after: "2:Q3Vyc29y", signIn: false };
+
+    expect(await askLookup(prisma, question)).toEqual({ answer: { status: "unsupported" } });
+    expect(await prisma.assistantLookup.count()).toBe(0);
+
+    await prisma.virtualAgent.updateMany({ data: { clientFeatures: ["lookups", "jira-lookups", "jira-epic-paging"] } });
+    const asked = await askLookup(prisma, question);
+
+    expect(asked).toEqual({ lookupId: expect.any(String), virtualAgentId: expect.any(String) });
+    expect(await prisma.assistantLookup.findMany({ select: { kind: true, after: true } })).toEqual([{ kind: "jira_epic", after: "2:Q3Vyc29y" }]);
+    const lookupId = (asked as { lookupId: string; virtualAgentId: string }).lookupId;
+    expect(await pendingLookup(prisma, (asked as { virtualAgentId: string }).virtualAgentId, lookupId)).toMatchObject({
+      kind: "jira_epic",
+      after: "2:Q3Vyc29y"
+    });
+  });
+
   it("should record a read of a Jira issue for a pod that claims jira-lookups", async () => {
     const { id } = await answeringAssistant(["lookups", "jira-lookups"]);
 
@@ -2557,7 +2584,15 @@ describe("atlassian lookups", () => {
     const asked = ask({ kind: "github_project", query: "roadmap", owner: "hmcts" });
     const [frame] = await stream.named("lookup", 1);
     const lookup = JSON.parse(frame!.data!);
-    expect(lookup).toEqual({ lookup_id: expect.any(String), kind: "github_project", query: "roadmap", space: null, owner: "hmcts", sign_in: false });
+    expect(lookup).toEqual({
+      lookup_id: expect.any(String),
+      kind: "github_project",
+      query: "roadmap",
+      space: null,
+      owner: "hmcts",
+      after: null,
+      sign_in: false
+    });
     const project = { owner: "hmcts", number: 12, title: "CFT roadmap" };
     expect((await answer(id, token, lookup.lookup_id, { results: [project] })).status).toBe(204);
     const answered = await jsonOf(await asked);

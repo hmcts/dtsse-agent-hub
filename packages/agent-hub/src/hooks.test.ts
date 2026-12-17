@@ -286,6 +286,35 @@ describe("runHook", () => {
     expect(fs.existsSync(path.join(home.hub, "handoff", "old-sess.json"))).toBe(false);
   });
 
+  it("should key the handoff by the live Claude process, not the dead pid in agent.json, when the session was resumed", async () => {
+    // Arrange
+    const dir = ensureStateDir("resumed-sess");
+    fs.writeFileSync(path.join(dir, "enabled"), "x");
+    writeJson(path.join(dir, "agent.json"), { agent_id: "a-resumed", claude_pid: DEAD_PID, topics: [] });
+
+    // Act
+    await hookText("SessionEnd", { session_id: "resumed-sess", reason: "clear" }, { AGENT_HUB_CLAUDE_PID: String(process.pid) });
+
+    // Assert
+    expect(JSON.parse(fs.readFileSync(path.join(home.hub, "handoff", "resumed-sess.json"), "utf8")).claude_pid).toBe(process.pid);
+  });
+
+  it("should adopt a handoff for the live Claude process when the registry has no entry for the new session yet", async () => {
+    // Arrange
+    fs.mkdirSync(path.join(home.hub, "handoff"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home.hub, "handoff", "early.json"),
+      JSON.stringify({ from: "early", claude_pid: process.pid, topics: ["pcs-api"], at: Date.now() })
+    );
+
+    // Act
+    const started = await hookText("SessionStart", { session_id: "no-entry-yet", source: "clear" }, { AGENT_HUB_CLAUDE_PID: String(process.pid) });
+
+    // Assert
+    expect(started).toMatch(/comms are enabled/);
+    expect(JSON.parse(fs.readFileSync(path.join(home.hub, "no-entry-yet", "agent.json"), "utf8")).handed_off_from).toBe("early");
+  });
+
   it("should not adopt a handoff when it came from a different Claude process", async () => {
     // Arrange
     fs.mkdirSync(path.join(home.hub, "handoff"), { recursive: true });
@@ -411,11 +440,11 @@ describe("runHook", () => {
     enable("unknown-sess");
 
     // Act
-    const out = await hookText("PostToolUse", { session_id: "unknown-sess" });
+    const out = await hookText("Notification", { session_id: "unknown-sess" });
 
     // Assert
     expect(out).toBe("");
-    expect(fs.readFileSync(statePath("unknown-sess", "log"), "utf8")).toMatch(/unknown hook event PostToolUse/);
+    expect(fs.readFileSync(statePath("unknown-sess", "log"), "utf8")).toMatch(/unknown hook event Notification/);
   });
 });
 

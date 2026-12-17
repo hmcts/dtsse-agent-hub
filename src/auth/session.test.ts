@@ -4,7 +4,7 @@ import { authSettings, sessionSecret } from "./settings.ts";
 
 const SECRET = "a-test-session-secret-long-enough-to-be-plausible";
 
-const READER: Session = { oid: "0000-1111", tid: "tenant-1", name: "A Reader", email: "a.reader@justice.gov.uk", aiGateway: false };
+const READER: Session = { oid: "0000-1111", tid: "tenant-1", name: "A Reader", email: "a.reader@justice.gov.uk", aiGateway: false, actionLogReader: false };
 
 describe("sealSession and readSession", () => {
   it("should carry a reader back out unchanged", async () => {
@@ -12,7 +12,7 @@ describe("sealSession and readSession", () => {
   });
 
   it("should carry a reader with no email address", async () => {
-    const anonymous: Session = { oid: "0000-2222", tid: "tenant-1", name: "No Address", aiGateway: false };
+    const anonymous: Session = { oid: "0000-2222", tid: "tenant-1", name: "No Address", aiGateway: false, actionLogReader: false };
 
     expect(await readSession(await sealSession(anonymous, SECRET), SECRET)).toEqual(anonymous);
   });
@@ -27,7 +27,7 @@ describe("sealSession and readSession", () => {
     const { seal } = await import("./sealed.ts");
     const older = await seal({ oid: "0000-1111", tid: "tenant-1", name: "A Reader" }, SECRET, SESSION_MAX_AGE);
 
-    expect(await readSession(older, SECRET)).toEqual({ oid: "0000-1111", tid: "tenant-1", name: "A Reader", aiGateway: false });
+    expect(await readSession(older, SECRET)).toEqual({ oid: "0000-1111", tid: "tenant-1", name: "A Reader", aiGateway: false, actionLogReader: false });
   });
 
   it("should read no AIGateway.User role when the field is anything but true", async () => {
@@ -35,6 +35,23 @@ describe("sealSession and readSession", () => {
     const odd = await seal({ oid: "0000-1111", tid: "tenant-1", name: "A Reader", aiGateway: "true" }, SECRET, SESSION_MAX_AGE);
 
     expect((await readSession(odd, SECRET))?.aiGateway).toBe(false);
+  });
+
+  it("should carry the ActionLog.Reader role when the reader holds it", async () => {
+    const reader: Session = { ...READER, actionLogReader: true };
+
+    expect(await readSession(await sealSession(reader, SECRET), SECRET)).toEqual(reader);
+  });
+
+  it.each([undefined, "true", 1])("should read no ActionLog.Reader role when the field is %j", async (field) => {
+    const { seal } = await import("./sealed.ts");
+    const odd = await seal(
+      { oid: "0000-1111", tid: "tenant-1", name: "A Reader", ...(field === undefined ? {} : { actionLogReader: field }) },
+      SECRET,
+      SESSION_MAX_AGE
+    );
+
+    expect((await readSession(odd, SECRET))?.actionLogReader).toBe(false);
   });
 
   it("should not put the reader's identity where a browser can read it", async () => {

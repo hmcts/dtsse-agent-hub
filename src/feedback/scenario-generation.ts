@@ -28,13 +28,17 @@ const jiraKeys = boundedArray(jiraKey, MAX_JIRA_KEYS, {
   message: `at most ${MAX_JIRA_KEYS} Jira keys`
 }).default([]);
 
-/** A story with no set-up yet, named by its Jira key or else its title, and the link it is tried on. */
+/** A story to write a set-up for, named by its Jira key or else its title, and the link it is tried on. */
 const setUpStory = z.strictObject({ title: z.string().min(1).max(MAX_SCENARIO_TITLE), jiraKey: jiraKey.optional(), linkLabel: z.string().optional() });
 
-/** The epic whose stories without a set-up a generation fills in: the pod reads their text from the project. */
+/**
+ * The epic whose stories a generation writes set-ups for: those without one, or all of them when `rewrite` is set. The pod
+ * reads their text from the project.
+ */
 const epicScope = z.strictObject({
   title: z.string().trim().min(1).max(MAX_SOURCE_NAME),
   jiraKey: jiraKey.optional(),
+  rewrite: z.boolean().default(false),
   stories: boundedArray(setUpStory, MAX_SCENARIOS_PER_GROUP, {
     message: `at most ${MAX_SCENARIOS_PER_GROUP} stories`,
     refine: { check: (stories) => stories.length > 0, message: "the epic has no stories to write set-ups for" }
@@ -68,6 +72,7 @@ export const generateScenariosBody = z
         : {
             title: body.epic.title,
             jiraKey: body.epic.jiraKey ?? null,
+            rewrite: body.epic.rewrite,
             stories: body.epic.stories.map((story) => ({ title: story.title, jiraKey: story.jiraKey ?? null, linkLabel: story.linkLabel ?? null }))
           }
   }));
@@ -156,11 +161,17 @@ function epicSection(epic: EpicScope, projectId: string, withLink: boolean, show
   const identity = epic.jiraKey === null ? "" : `, "jiraKey": ${JSON.stringify(epic.jiraKey)}`;
   const listed = epic.stories.slice(0, shown).map((story) => storyLine(story, withLink));
   const all = shown >= epic.stories.length;
-  const rest = "Run `get` and do every story in that epic that has no `recipe`, whether or not it is listed here.";
+  const rest = epic.rewrite
+    ? "Run `get` and do every story in that epic, whether or not it is listed here."
+    : "Run `get` and do every story in that epic that has no `recipe`, whether or not it is listed here.";
+  const heading = epic.rewrite ? "These stories are to be written again, whether or not they have a set-up" : "These stories have no set-up yet";
   const stories = all
-    ? `These stories have no set-up yet:\n${listed.join("\n")}`
-    : `${listed.length === 0 ? "" : `These stories have no set-up yet (the list is not complete):\n${listed.join("\n")}\n\n`}${rest}`;
-  return `Write the set-ups for the stories under the epic "${epic.title}"${key} in project ${projectId} that have none yet. The project already holds each story's text: run \`scripts/agent-hub feedback scenarios get ${projectId}\`, and for each story below read its "story", "background" and "acceptanceCriteria" from the group ${JSON.stringify(epic.title)} in that output. A scenario without a "recipe" there has no set-up. Do not add or remove stories: write the recipe for each one, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as \`get\` gives them so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. A story's Background is the state its recipe sets up, and its "linkLabel" is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n${stories}`;
+    ? `${heading}:\n${listed.join("\n")}`
+    : `${listed.length === 0 ? "" : `${heading} (the list is not complete):\n${listed.join("\n")}\n\n`}${rest}`;
+  const replace = epic.rewrite
+    ? ' Write a new "recipe" for every story listed, and push it; where a story already has a recipe, replace it with the new one. Push each story under its same "title" and "jiraKey" so that it is updated and not added again.'
+    : "";
+  return `Write the set-ups for ${epic.rewrite ? "every story" : "the stories"} under the epic "${epic.title}"${key} in project ${projectId}${epic.rewrite ? "" : " that have none yet"}. The project already holds each story's text: run \`scripts/agent-hub feedback scenarios get ${projectId}\`, and for each story below read its "story", "background" and "acceptanceCriteria" from the group ${JSON.stringify(epic.title)} in that output. A scenario without a "recipe" there has no set-up.${replace} Do not add or remove stories: write the recipe for each one, in a group \`{"title": ${JSON.stringify(epic.title)}${identity}}\`, with each scenario carrying only its "title", "jiraKey" (when it has one) and the "recipe" you write, copied exactly as \`get\` gives them so that the push fills the existing scenario in rather than adding another. Leave out "story", "background", "acceptanceCriteria" and "linkLabel": the project keeps what it has for them, and a story's words are not yours to change. A story's Background is the state its recipe sets up, and its "linkLabel" is the prototype link it is tried on, whose origin is {{target}} in that recipe.\n\n${stories}`;
 }
 
 function sourcesSection(input: GenerateScenariosInput): string {

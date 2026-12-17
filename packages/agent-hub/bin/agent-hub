@@ -12,7 +12,8 @@
 # start node for a session that is neither enabled nor opted out. UserPromptContext
 # starts it only when the stop worker has held a feed note for the next prompt, and
 # PreToolUse only in a pod or an Assistant conversation, where a tool prompt cannot be
-# answered by anyone.
+# answered by anyone. PostToolUse and PostToolUseFailure, whatever the session's comms state, file
+# their payload for the action log's shipper in bash, and start node only when no shipper is alive.
 
 set -u
 
@@ -20,16 +21,24 @@ set -u
 # bin as a symlink from <prefix>/bin, and the unresolved directory holds no dist/. `readlink -f` would do it in
 # one call but macOS ships a BSD readlink without -f, so the loop walks the chain itself; it costs one `[ -L ]`
 # test for a real path, which is what the hooks always have.
-target="${BASH_SOURCE[0]}"
-while [ -L "$target" ]; do
-    link="$(readlink "$target")"
-    case "$link" in
-        /*) target="$link" ;;
-        *) target="$(cd "$(dirname "$target")" && pwd)/$link" ;;
-    esac
-done
-HERE="$(cd "$(dirname "$target")" && pwd)"
-CLI="${AGENT_HUB_CLI_JS:-$HERE/../dist/cli.js}"
+#
+# It is a function because the action log's hook, which runs on every tool call, only needs the path in the rare
+# case it has to start the shipper, and the lookup costs two forks.
+find_cli() {
+    target="${BASH_SOURCE[0]}"
+    while [ -L "$target" ]; do
+        link="$(readlink "$target")"
+        case "$link" in
+            /*) target="$link" ;;
+            *) target="$(cd "$(dirname "$target")" && pwd)/$link" ;;
+        esac
+    done
+    HERE="$(cd "$(dirname "$target")" && pwd)"
+    CLI="${AGENT_HUB_CLI_JS:-$HERE/../dist/cli.js}"
+}
+if [ "${1:-}" != "hook" ] || { [ "${2:-}" != "PostToolUse" ] && [ "${2:-}" != "PostToolUseFailure" ]; }; then
+    find_cli
+fi
 # How the CLI names itself in the commands it tells anyone to run. A wrapper that wants its own spelling sets
 # this before calling. Otherwise the bare name is used only when it resolves to something: a machine whose only
 # agent-hub is cft-workspace's `scripts/agent-hub` shim was told to run `agent-hub reply …`, which is not a
@@ -47,6 +56,110 @@ if [ "${1:-}" = "hook" ]; then
     # A hook must never fail or slow the session: every exit below is 0.
     [ -n "${AGENT_HUB_CHILD:-}" ] && exit 0
     [ -t 0 ] && exit 0
+    # The action log: every tool call of every session, enabled or not, so this runs before the per-session gate
+    # below. stdin streams straight into the spool file with one `cat`: bash's `read` takes a pipe a byte per
+    # syscall, which a Read's tool_response of a few hundred KiB turns into real CPU. `read` and `kill -0` check the
+    # shipper, and node starts only when none is alive. An empty file is discarded by the shipper. The file name is
+    # the format parseSpoolName() reads in src/actions/spool.ts, and the directory is actionsDir() there;
+    # src/bin.test.ts holds the two in step.
+    case "${2:-}" in
+        PostToolUse | PostToolUseFailure)
+            umask 077
+            # The C locale makes the substitutions below replace each byte, as actionsDir() and unsupportedFile() do with the
+            # UTF-8 bytes of the value.
+            LC_ALL=C
+            actions="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/agent-hub/actions"
+            # One directory per hub target, so a shipper is never fed another hub's calls.
+            if [ -n "${AGENT_HUB_URL:-}${AGENT_HUB_DEV_USER:-}" ]; then
+                hub_url="${AGENT_HUB_URL:-}"
+                dev_user="${AGENT_HUB_DEV_USER:-}"
+                actions="$actions/${hub_url//[^A-Za-z0-9]/_}-${dev_user//[^A-Za-z0-9]/_}"
+            fi
+            # Nothing here can be shipped without node, and a spool nobody reads only fills the disk. Every path out of
+            # this branch reads stdin to the end first, so Claude Code is never left writing to a closed pipe.
+            # The first executable file called node on the PATH is the node the shipper will run on, found as nodeOnPath()
+            # in src/actions/spool.ts finds it.
+            node_path=""
+            IFS=: read -r -a path_dirs <<<"${PATH:-}"
+            for dir in ${path_dirs[@]+"${path_dirs[@]}"}; do
+                if [ -n "$dir" ] && [ -f "$dir/node" ] && [ -x "$dir/node" ]; then
+                    node_path="$dir/node"
+                    break
+                fi
+            done
+            [ -n "$node_path" ] || { cat >/dev/null 2>&1; exit 0; }
+            # Microseconds without the separator, which a locale may spell as a comma. Bash before 5 has no
+            # EPOCHREALTIME and pays one fork for date.
+            now="${EPOCHREALTIME:-}"
+            now="${now//[.,]/}"
+            [ -n "$now" ] || now="$(date +%s)000000"
+            # A node that cannot run the shipper (older than 22) leaves a marker, for that node alone, with a time to stay
+            # quiet until; the spool would otherwise fill with payloads nothing will ever ship.
+            unsupported=""
+            { read -r unsupported <"$actions/unsupported-${node_path//[^A-Za-z0-9]/_}"; } 2>/dev/null
+            case "$unsupported" in
+                '' | *[!0-9]*) ;;
+                *)
+                    if [ $((${now%??????} - 10#$unsupported)) -lt 0 ]; then
+                        cat >/dev/null 2>&1
+                        exit 0
+                    fi
+                    ;;
+            esac
+            [ -d "$actions/spool" ] || mkdir -p "$actions/spool" "$actions/outbox" 2>/dev/null
+            # The cap holds whatever the shipper's state, because a wedged one, or a pid number reused on a machine
+            # with no /proc, would otherwise let the spool grow without bound. A healthy shipper keeps it near
+            # empty, so the glob is cheap; bash has no builtin to delete a file, so the check is made before the write.
+            waiting=("$actions/spool"/*)
+            if [ "${#waiting[@]}" -ge 2000 ]; then
+                cat >/dev/null 2>&1
+            else
+                # Written before the shipper is looked for, so a shipper that releases its pid between the two
+                # still finds the file when it looks at the spool once more.
+                { cat >"$actions/spool/$now-$$.$2.json"; } 2>/dev/null || { cat >/dev/null 2>&1; exit 0; }
+            fi
+            # A pid file outlives its process across a container restart, and its number may then be anyone's, so
+            # where /proc names the process it has to be running ship-actions. No /proc (macOS): kill -0 alone.
+            shipper=""
+            { read -r shipper <"$actions/shipper.pid"; } 2>/dev/null
+            case "$shipper" in '' | *[!0-9]*) shipper="" ;; esac
+            alive=0
+            if [ -n "$shipper" ] && kill -0 "$shipper" 2>/dev/null; then
+                alive=1
+                if [ -r "/proc/$shipper/cmdline" ]; then
+                    alive=0
+                    while IFS= read -r -d '' arg; do
+                        [ "$arg" = "ship-actions" ] && alive=1
+                    done <"/proc/$shipper/cmdline"
+                fi
+            fi
+            if [ "$alive" -eq 0 ]; then
+                # At most one attempt a minute, so a shipper that cannot start (no node it accepts, no dist/) does
+                # not make every tool call fork node.
+                secs="${now%??????}"
+                last=""
+                { read -r last <"$actions/spawned"; } 2>/dev/null
+                case "$last" in '' | *[!0-9]*) last=0 ;; esac
+                if [ $((secs - 10#$last)) -ge 60 ]; then
+                    { printf '%s' "$secs" >"$actions/spawned"; } 2>/dev/null
+                    find_cli
+                    # A new session where setsid exists, so a hook's process group being killed does not take the
+                    # shipper with it; every descriptor is the log's or /dev/null, so no pipe is held open. Without
+                    # setsid (macOS) it stays in the terminal's session, so it starts with SIGHUP ignored to outlive
+                    # the terminal closing.
+                    if command -v setsid >/dev/null 2>&1; then
+                        setsid node "$CLI" ship-actions </dev/null >>"$actions/log" 2>&1 &
+                    else
+                        (
+                            trap '' HUP
+                            exec node "$CLI" ship-actions </dev/null >>"$actions/log" 2>&1
+                        ) &
+                    fi
+                fi
+            fi
+            exit 0
+            ;;
+    esac
     input=$(cat)
     # HOME is defaulted for the same reason it is below: `set -u` aborts on an unset one, and this
     # block must never fail a hook.
