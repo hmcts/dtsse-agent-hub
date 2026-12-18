@@ -138,3 +138,15 @@ resource "azurerm_role_assignment" "hub_visual_regression_blobs" {
   principal_id         = azurerm_user_assigned_identity.hub[0].principal_id
   principal_type       = "ServicePrincipal"
 }
+
+# cath-service's GitHub Actions identity, the one its e2e tests sign in to Azure as, reads the bundle a check leaves for
+# each draft pull request (`fix/<target>.tar.gz` in the run's folder) when the hub starts its ui-baseline-fix workflow.
+# Read only, and only this container: the bundles hold the same AAT captures the reports show.
+resource "azurerm_role_assignment" "cath_github_actions_visual_regression_reader" {
+  count = local.feedback_storage_enabled ? 1 : 0
+
+  scope                = azurerm_storage_container.visual_regression[0].id
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = var.cath_github_actions_object_id
+  principal_type       = "ServicePrincipal"
+}

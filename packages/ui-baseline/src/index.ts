@@ -4,7 +4,18 @@ export { type AxeSummary, type CaptureMeta, type CaptureOptions, capturePage, ex
 export { type CaptureServer, type CaptureServerOptions, startCaptureServer } from "./capture/capture-server.ts";
 export { type CaptureResult, type CaptureSettings, type CaptureTarget, captureTarget } from "./capture/capture-target.ts";
 export { gotoSettled, settle, trackRequests } from "./capture/settle.ts";
-export { type CompareOptions, type CompareSummary, compareRuns, type Finding, NOT_DECIDING, type PairResult, type Pattern } from "./compare/compare.ts";
+export type { AccessibilityFinding } from "./compare/accessibility.ts";
+export {
+  type CompareOptions,
+  type CompareSummary,
+  compareRuns,
+  type Finding,
+  NOT_DECIDING,
+  type PairResult,
+  type Pattern,
+  patternDetail,
+  type TargetOnlyResult
+} from "./compare/compare.ts";
 export {
   compareExcel,
   compareFileRuns,
@@ -28,3 +39,4 @@ export { type JourneyResult, type RunJourneysOptions, runJourneySuite, runJourne
 export { type ReportFile, type ReportInput, type ReportJourney, type ReportPage, writeReport } from "./report/report.ts";
 export { type InvestigateOptions, type InvestigateResult, investigateFindings, type Source } from "./review/investigate.ts";
 export { type ReviewOptions, type ReviewResult, reviewFindings } from "./review/review.ts";
+export { systemCommand } from "./system-command.ts";

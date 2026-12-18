@@ -2,6 +2,7 @@ import "server-only";
 import { HttpError } from "../agent-api/http.ts";
 import { prisma } from "../store/prisma.ts";
 import type { Identity } from "../users/identity.ts";
+import { listRunFixes, type RunFixes } from "../visual-regression/fix-store.ts";
 import { getRun, listRuns, type RunSummary, type RunView } from "../visual-regression/run-store.ts";
 import { getVerification, listVerifications, type VerificationSummary, type VerificationView } from "../visual-regression/store.ts";
 
@@ -36,4 +37,9 @@ export async function visualRegressionRuns(viewer: Identity, verificationId: str
 
 export async function visualRegressionRun(viewer: Identity, verificationId: string, runId: string): Promise<RunView | undefined> {
   return await orMissing(async () => await getRun(prisma, viewer.oid, verificationId, runId));
+}
+
+/** What a check's page offers to fix, and the fixes asked for; `null` when it has none to offer. */
+export async function visualRegressionRunFixes(viewer: Identity, verificationId: string, runId: string): Promise<RunFixes | null> {
+  return (await orMissing(async () => await listRunFixes(prisma, viewer.oid, verificationId, runId))) ?? null;
 }

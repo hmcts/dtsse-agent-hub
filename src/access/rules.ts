@@ -23,7 +23,8 @@ import type { ModelRoute } from "../viewer/identity.ts";
  * - **A visual regression verification is its owner's and its team's**, and nobody else's: there is no link to it.
  *   `visualRegressionAccess` reads the member rows, and only the owner changes it (`canChangeVisualRegression`). The
  *   team starts its runs (`canStartVisualRegressionRun`), and the owner or whoever started one cancels it
- *   (`canCancelVisualRegressionRun`).
+ *   (`canCancelVisualRegressionRun`). The team asks for draft pull requests fixing a check's differences
+ *   (`canRequestVisualRegressionFix`).
  *
  * A direct message is between one owner's sessions, or is an agent's reply to a person (`canReadMessage`,
  * `replyRoute`). A launch token acts as its owner only for its own virtual agent and the agents its sessions
@@ -710,6 +711,15 @@ export function canChangeVisualRegression(access: VisualRegressionAccess): boole
 
 /** Whether the viewer may start a run of a verification, a baseline or a check: anyone on its team. */
 export function canStartVisualRegressionRun(access: VisualRegressionAccess): boolean {
+  return access !== "none";
+}
+
+/**
+ * Whether the viewer may ask for a draft pull request fixing a check's differences: anyone on the team, as anyone on it
+ * may start the check. The pull request is a draft into a protected branch, so it changes nothing until a person
+ * reviews and merges it.
+ */
+export function canRequestVisualRegressionFix(access: VisualRegressionAccess): boolean {
   return access !== "none";
 }
 
