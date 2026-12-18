@@ -207,6 +207,7 @@ describe("the new verification wizard", () => {
       retention_days: 14
     });
     expect(heading()).toBe("Verification started");
+    expect(screen.getByRole("status").textContent).toBe("“CaTH release 4” is set up. Next, record a baseline on its Runs tab: it captures pip, and each check of CaTH compares with it.");
     expect(screen.getByRole("link", { name: "Go to verification" }).getAttribute("href")).toBe("/assistant/visual-regression/v1");
   });
 
