@@ -36,6 +36,7 @@ import {
   canRecordPickAsOwner,
   canRemoveUploadFromDisk,
   canRequestPodJob,
+  canRequestVisualRegressionFix,
   canSeeFeedbackRecording,
   canSeeFeedbackTeamNotes,
   canSeeOtherFeedbackLinks,
@@ -1217,6 +1218,14 @@ describe("prototype feedback", () => {
       expect(canStartVisualRegressionRun("owner")).toBe(true);
       expect(canStartVisualRegressionRun("member")).toBe(true);
       expect(canStartVisualRegressionRun("none")).toBe(false);
+    });
+  });
+
+  describe("canRequestVisualRegressionFix", () => {
+    it("should let anyone on the team ask for a fix, and nobody else", () => {
+      expect(canRequestVisualRegressionFix("owner")).toBe(true);
+      expect(canRequestVisualRegressionFix("member")).toBe(true);
+      expect(canRequestVisualRegressionFix("none")).toBe(false);
     });
   });
 

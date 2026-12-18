@@ -2,10 +2,12 @@ import {
   archiveVisualRegressionVerification,
   cancelVisualRegressionRun,
   createVisualRegressionVerification,
+  requestVisualRegressionFix,
   setVisualRegressionMembers,
   startVisualRegressionRun,
   updateVisualRegressionSettings
 } from "@/app/_actions/visual-regression";
+import type { FixActions } from "@/components/visual-regression/RunFixes";
 import type { VerificationActions } from "@/components/visual-regression/VerificationPage";
 import type { VerificationWizardActions } from "@/components/visual-regression/VerificationWizard";
 
@@ -20,3 +22,6 @@ export const VERIFICATION_ACTIONS: VerificationActions = {
   startRun: startVisualRegressionRun,
   cancelRun: cancelVisualRegressionRun
 };
+
+/** The server action a check's draft pull requests hand their component. */
+export const FIX_ACTIONS: FixActions = { requestFix: requestVisualRegressionFix };

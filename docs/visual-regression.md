@@ -101,6 +101,8 @@ check compares only what its scope selects, so a narrowed check is not told the 
    verification's current baseline.
 3. **Run a check.** "Run a check" captures CaTH AAT and compares it with the current baseline. Its report opens from the
    run, for the team alone.
+4. **Fix what it found.** On a check's own page, "Draft pull requests" lists what it found by list type and page. Tick
+   the differences to fix and "Create draft pull request" (Draft pull requests, below).
 
 The owner, or whoever started a run, can cancel it while it is queued or running.
 
@@ -268,10 +270,75 @@ to judge in the report, and a failure is a run to fix and start again.
 A run's report is the engine's HTML, with inline scripts, so it is served on the viewer's host rather than the hub's, and
 read again against the run's team on every request.
 
+## Draft pull requests
+
+A check that ran to the end, passed or found differences, offers a draft pull request in cath-service for what it found,
+which Claude writes in cath-service's `ui-baseline-fix` workflow (`.github/workflows/ui-baseline-fix.yml` there). The
+check's page lists each **target**: a list type, another page, or the findings seen on more than one of those, which
+have one cause (a shared template, layout or locale) and so are fixed once. Each target's findings are listed with a
+tick each, all ticked to start with; "Create draft pull request" starts the workflow for the ticked ones. The workflow
+gives every finding it was given a verdict: fixed, a difference CaTH means to have, or one left for a person. It opens a
+draft into `master` only when it fixed something, and its tests passed.
+
+```mermaid
+sequenceDiagram
+  actor Team as Team member
+  participant Hub
+  participant Blob as Blob Storage
+  participant GH as GitHub (cath-service)
+  Note over Blob: the check left fix/targets.json and fix/<target>.tar.gz
+  Team->>Hub: Create draft pull request (requestVisualRegressionFix)
+  Hub->>GH: dispatch ui-baseline-fix.yml as the GitHub App
+  GH-->>Hub: the workflow run's id
+  GH->>Blob: download the target's bundle, as cath-service's CI identity
+  Note over GH: Claude fixes, the steps around it check, push, open the draft
+  Team->>Hub: open the check's page
+  Hub->>GH: the workflow run, and a pull request on its branch
+```
+
+- **What a check leaves.** At the end of a check the runner sorts its findings into targets
+  (`packages/visual-regression-runner/src/fix/targets.ts`, as cath-service's ui-baseline sorted them) and writes, under
+  `fix/` in the run's folder, `targets.json` and a bundle per target: `findings.json`, the pairs compared on the pages
+  the findings are on (`results.json`), and both sides' captures of those pages (`pages/`). A finding's id is a hash of
+  what it is, so the same difference has the same id in every run. A check whose findings cannot be bundled still ends
+  as it would, with a line in its log.
+- **Starting one** (`requestFix`, `src/visual-regression/fix-store.ts`) dispatches the workflow with the
+  verification's and run's ids, the target, the ticked findings (none when all are) and `master` as the base. The hub
+  claims the target's row before it calls GitHub, so two people pressing at once start one fix. A target is refused while
+  a fix of it is going or its pull request is open, and while any open pull request labelled `claude:ui-baseline-fix`
+  names it in its marker; after a fix failed or found nothing, it can be asked for again.
+- **How it went** is read from GitHub each time the page loads, every 30 seconds while a fix is going, and kept once
+  it is settled (`settle` in `src/visual-regression/fix.ts`):
+
+| State | Shown as | What GitHub said |
+| --- | --- | --- |
+| `running` | Fixing | The workflow run is queued or in progress |
+| `pr` | Draft pull request open | A pull request is open on `ui-baseline-fix/<target>/run-<run id>` |
+| `open` | Already being fixed | The run succeeded without one, as another fix pull request covers the target |
+| `no-fix` | Nothing to fix | The run succeeded without one: every finding was intended or left for a person |
+| `failed` | The fix failed | The run did not succeed, or GitHub has no such run |
+
+What the bundle holds is the same AAT test data the report shows. The workflow reads it with cath-service's own GitHub
+Actions identity, which the hub's Terraform lets read the `visual-regression` container and nothing else
+(`cath_github_actions_visual_regression_reader` in `infrastructure/storage.tf`); nothing secret is passed in the
+workflow's inputs, which a public repository shows to anyone.
+
+### What fixes need
+
+Without these the page still lists what a check found, and says fixes are not set up or why GitHub could not be read:
+
+- A GitHub App installed on hmcts/cath-service with Actions: write and Pull requests: read. Its id and private key go in
+  the hub's `dtsse` vault as `ui-baseline-fix-github-app-id` and `ui-baseline-fix-github-app-private-key`; the chart
+  names the vault in `VISUAL_REGRESSION_FIX_VAULT`. The hub reads them the first time a page needs them, so a hub without
+  them still starts.
+- cath-service's `ui-baseline-fix` workflow on its `master`, with what its README asks for.
+- The role assignment above, applied by this repository's Terraform.
+
 ## Who may do what
 
 A verification is its owner's and its team's (`visualRegressionAccess` in `src/access/rules.ts`). The team sees it and
-its runs, starts runs, and pins it in their own sidebar; only the owner renames it, changes what it checks, changes the
+its runs, starts runs, asks for draft pull requests from a check (`canRequestVisualRegressionFix`), and pins it in their
+own sidebar; only the owner renames it, changes what it checks, changes the
 team or archives it (`canChangeVisualRegression`). There is no share link: anyone else is answered as if it were not
 there.
 

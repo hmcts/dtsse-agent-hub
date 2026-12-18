@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { parse } from "@/agent-api/http";
 import { prisma } from "@/store/prisma";
 import { requireViewer } from "@/viewer/current";
+import { type FixView, requestFix } from "@/visual-regression/fix-store";
 import { cancelRun, type RunView, startRun } from "@/visual-regression/run-store";
-import { createVerificationBody, startRunBody, verificationMembersBody, verificationSettingsBody } from "@/visual-regression/schemas";
+import { createVerificationBody, requestFixBody, startRunBody, verificationMembersBody, verificationSettingsBody } from "@/visual-regression/schemas";
 import {
   archiveVerification,
   createVerification,
@@ -106,5 +107,16 @@ export async function cancelVisualRegressionRun(input: { verificationId: unknown
     const run = await cancelRun(prisma, viewer.oid, text(input.verificationId), text(input.runId));
     revalidatePath("/assistant", "layout");
     return { ok: true, run };
+  });
+}
+
+/** Starts cath-service's ui-baseline-fix workflow for one target of a check, with the findings ticked. */
+export async function requestVisualRegressionFix(input: { verificationId: unknown; runId: unknown; fix: unknown }): Promise<ActionResult<{ fix: FixView }>> {
+  return await runAction<{ fix: FixView }>("request visual regression fix", async () => {
+    const viewer = await requireViewer();
+    const { target, finding_ids: findingIds } = parse(requestFixBody, input.fix);
+    const fix = await requestFix(prisma, viewer.oid, text(input.verificationId), text(input.runId), { target, findingIds });
+    revalidatePath("/assistant", "layout");
+    return { ok: true, fix };
   });
 }

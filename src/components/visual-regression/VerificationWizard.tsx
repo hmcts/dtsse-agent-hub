@@ -196,7 +196,7 @@ export function VerificationWizard({ actions, viewerOid }: Readonly<{ actions: V
       {step === DONE && created !== null ? (
         <div className="flex flex-col gap-4">
           <output className="block text-[13px] text-asst-body">
-            {created.name} is set up. Runs are an upcoming feature and are not available yet: for now its page holds what it checks and who is on its team.
+            “{created.name}” is set up. Next, record a baseline on its Runs tab: it captures pip, and each check of CaTH compares with it.
           </output>
           <div>
             <Link href={verificationPath(created.id)} className={PRIMARY}>

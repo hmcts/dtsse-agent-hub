@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundedArray } from "../agent-api/bounded-array.ts";
 import { isRunFile } from "./blob.ts";
+import { FINDING_ID, FIX_TARGET } from "./fix.ts";
 import {
   DEFAULT_RETENTION_DAYS,
   MAX_MEMBERS,
@@ -156,12 +157,21 @@ export const MAX_UPLOADS_SIGNED = 500;
 /** Files the runner is about to upload, by their path in its run's folder. */
 export const runUploadsBody = z
   .strictObject({
-    paths: boundedArray(z.string().min(1).max(1024).refine(isRunFile, "must be a path under report/ or capture/"), MAX_UPLOADS_SIGNED, {
+    paths: boundedArray(z.string().min(1).max(1024).refine(isRunFile, "must be a path under report/, capture/ or fix/"), MAX_UPLOADS_SIGNED, {
       min: 1,
       message: `at most ${MAX_UPLOADS_SIGNED} paths`
     })
   })
   .transform((body) => ({ paths: body.paths }));
+
+/** Most findings one fix is asked for by id; a target with more is asked for whole. */
+export const MAX_FIX_FINDINGS = 200;
+
+/** A draft pull request for one target of a check: the findings ticked, or none for all of them. */
+export const requestFixBody = z.strictObject({
+  target: z.string().max(200).regex(FIX_TARGET, "must be shared, a list type or a route"),
+  finding_ids: boundedArray(z.string().regex(FINDING_ID, "must be a finding's id"), MAX_FIX_FINDINGS, { message: `at most ${MAX_FIX_FINDINGS} findings` })
+});
 
 /** How the orchestrator ends a run its runner could not end: the runner alone says a run passed, differs or failed. */
 export const orchestratorRunEndBody = z.strictObject({

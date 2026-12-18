@@ -477,6 +477,39 @@ describe("runVerification checking", () => {
       summary: { pages: { pairs: 2, differs: 2 }, journeys: null },
       reportPath: "report/index.html"
     });
+    expect([...hub.stored.keys()].filter((file) => file.startsWith("fix/"))).toEqual([]);
+  });
+
+  it("should upload what its page offers draft pull requests for when a check finds differences", async () => {
+    // Arrange
+    const baseline = await recordedBaseline();
+    const hub = fakeHub(specOf(CHECK), baseline);
+    const fakes = world();
+    const engine = fakeEngine(fakes, {
+      compareRuns: async (options) => {
+        const compared = await ENGINE.compareRuns(options);
+        if (!options.source.endsWith("lists")) {
+          return compared;
+        }
+        const finding = { category: "text", change: "extra", detail: "Only CaTH" };
+        const result = { id: "civil-and-family-daily-cause-list", locale: "en", state: "default", verdict: "differs" as const, findings: [finding] };
+        return {
+          ...compared,
+          results: [...compared.results, result],
+          totals: { ...compared.totals, pairs: compared.totals.pairs + 1, differs: compared.totals.differs + 1 }
+        };
+      }
+    });
+
+    // Act
+    const outcome = await run({ hub, fakes, engine, workDir: await workDir() });
+
+    // Assert
+    expect(outcome.status).toBe("differs");
+    const fixFiles = [...hub.stored.keys()].filter((file) => file.startsWith("fix/"));
+    expect(fixFiles).toContain("fix/targets.json");
+    expect(fixFiles.some((file) => file.endsWith(".tar.gz"))).toBe(true);
+    expect(outcome.logTail).toMatch(/fix files uploaded/);
   });
 
   it("should leave out a page CaTH did not serve, and say so in its log", async () => {

@@ -15,6 +15,7 @@ import {
 } from "@hmcts-cft/ui-baseline/src/index.ts";
 import type { Browser } from "playwright";
 import { checkCath } from "./cath/check.ts";
+import { writeFixBundles } from "./fix/bundle.ts";
 import { DATA_DIR, loadFixtures } from "./fixtures/fixtures.ts";
 import type { Engine, FlowContext, FlowResult } from "./flow.ts";
 import type { HubClient, RunEndReport } from "./hub.ts";
@@ -269,6 +270,9 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
     if (spec.kind === "baseline") {
       log.line(`${await unlessStopped(uploadDirectory(options.hub, result.reference, "capture", options.fetch))} baseline files uploaded`);
     }
+    if (spec.kind === "check" && result.compare !== null && result.target !== null) {
+      await unlessStopped(uploadFixBundles(options, { spec, fixtures, result: { ...result, target: result.target, compare: result.compare } }, log));
+    }
 
     const summary = { pages: pages?.totals ?? null, journeys: null, files: result.compare?.files?.totals ?? null, skipped: result.skipped.length };
     const found = compare !== null && differs(compare);
@@ -288,6 +292,38 @@ export async function runVerification(options: RunOptions): Promise<RunEndReport
   await cleanUp(cleanUps, log);
   outcome = await settled(outcome);
   return { ...outcome, error: outcome.error ?? null, logTail: log.tail() };
+}
+
+/**
+ * What the run's page offers draft pull requests for: a check whose differences cannot be bundled still has its report,
+ * so a failure here is logged rather than failing the run.
+ */
+async function uploadFixBundles(
+  options: RunOptions,
+  {
+    spec,
+    fixtures,
+    result
+  }: { spec: FlowContext["spec"]; fixtures: FlowContext["fixtures"]; result: FlowResult & { target: string; compare: NonNullable<FlowResult["compare"]> } },
+  log: RunLog
+): Promise<void> {
+  try {
+    const out = path.join(options.workDir, "fix");
+    const targets = await writeFixBundles({
+      runId: spec.run_id,
+      verificationId: spec.verification_id,
+      compared: { lists: result.compare.lists, pages: result.compare.pages },
+      fixtures,
+      reference: result.reference,
+      target: result.target,
+      out
+    });
+    if (targets.length) {
+      log.line(`${await uploadDirectory(options.hub, out, "fix", options.fetch)} fix files uploaded, for ${targets.length} list types and pages`);
+    }
+  } catch (error) {
+    log.line(`the differences could not be bundled for fixing: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Runs each clean-up, the last registered first; a failure is logged and the rest still run, as the run has ended. */

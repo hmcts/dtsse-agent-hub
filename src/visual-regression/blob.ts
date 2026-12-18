@@ -7,14 +7,16 @@ import { type FeedbackBlobSettings, feedbackBlobSettings } from "../feedback/set
  * Everything of one run is under its own folder, and every run of a verification under the verification's, so
  * deleting either is deleting a prefix. The runner names files by their path in its run's folder: `report/…`, and a
  * baseline's `capture/…`, which a later check downloads to compare with.
+ * A check that found differences writes `fix/…` too: what its page offers draft pull requests for, and the bundle each
+ * one is made from, which cath-service's ui-baseline-fix workflow reads with its own identity.
  */
 
 export const DEFAULT_VISUAL_REGRESSION_CONTAINER = "visual-regression";
 
 const CONTAINER = /^(?=.{3,63}$)[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** A path the runner may write in its run's folder: under `report/` or `capture/`, with no step out of it. */
-const RUN_FILE = /^(?:report|capture)\/(?:[A-Za-z0-9@._-]+\/)*[A-Za-z0-9@._-]+$/;
+/** A path the runner may write in its run's folder: under `report/`, `capture/` or `fix/`, with no step out of it. */
+const RUN_FILE = /^(?:report|capture|fix)\/(?:[A-Za-z0-9@._-]+\/)*[A-Za-z0-9@._-]+$/;
 
 export function runPrefix(verificationId: string, runId: string): string {
   return `verifications/${verificationId}/runs/${runId}/`;
@@ -27,7 +29,7 @@ export function isRunFile(relative: string): boolean {
 /** The blob a run's file is kept as; a path the runner may not write is a 400. */
 export function runBlobPath(verificationId: string, runId: string, relative: string): string {
   if (!isRunFile(relative)) {
-    throw new HttpError(400, `${relative} is not a path under report/ or capture/`);
+    throw new HttpError(400, `${relative} is not a path under report/, capture/ or fix/`);
   }
   return `${runPrefix(verificationId, runId)}${relative}`;
 }

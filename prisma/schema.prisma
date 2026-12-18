@@ -185,6 +185,7 @@ model User {
   visualRegressionVerifications VisualRegressionVerification[] @relation("visualRegressionOwner")
   visualRegressionMemberships   VisualRegressionMember[]       @relation("visualRegressionMember")
   visualRegressionMembersAdded  VisualRegressionMember[]       @relation("visualRegressionMemberAddedBy")
+  visualRegressionFixes         VisualRegressionFix[]          @relation("visualRegressionFixRequestedBy")
   visualRegressionStates        VisualRegressionPerson[]
   visualRegressionRuns          VisualRegressionRun[]
 
@@ -1719,12 +1720,38 @@ model VisualRegressionRun {
   checks       VisualRegressionRun[]          @relation("visualRegressionRunBaseline")
   baselineOf   VisualRegressionVerification[] @relation("visualRegressionBaseline")
   seeds        VisualRegressionSeed[]
+  fixes        VisualRegressionFix[]
 
   @@index([verificationId, createdAt(sort: Desc)], map: "visual_regression_run_verification_idx")
   @@map("visual_regression_run")
 }
 
 /// A run token a run seeded pip or CaTH under, until a run says it removed it. See src/visual-regression/seed.ts.
+/// A draft pull request asked for from a check's differences. See src/visual-regression/fix.ts.
+model VisualRegressionFix {
+  runId          String   @map("run_id") @db.Uuid
+  target         String
+  /// The findings ticked, by id; empty when every one of the target's was.
+  findingIds     String[] @default([]) @map("finding_ids")
+  requestedByOid String   @map("requested_by_oid")
+  baseBranch     String   @map("base_branch")
+  /// requested, running, pr, open, no-fix or failed.
+  state          String   @default("requested")
+  workflowRunId  BigInt?  @map("workflow_run_id")
+  workflowUrl    String?  @map("workflow_url")
+  prNumber       Int?     @map("pr_number")
+  prUrl          String?  @map("pr_url")
+  requestedAt    DateTime @default(now()) @map("requested_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  run         VisualRegressionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  requestedBy User                @relation("visualRegressionFixRequestedBy", fields: [requestedByOid], references: [oid], onDelete: Cascade)
+
+  @@id([runId, target])
+  @@index([requestedByOid], map: "visual_regression_fix_requested_by_idx")
+  @@map("visual_regression_fix")
+}
+
 model VisualRegressionSeed {
   /// pip or cath.
   service    String

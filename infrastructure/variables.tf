@@ -39,3 +39,9 @@ variable "location" {
   type        = string
   default     = "uksouth"
 }
+
+variable "cath_github_actions_object_id" {
+  description = "Object id of cath-service's GitHub Actions OIDC app registration (its e2e_oidc_object_id)."
+  type        = string
+  default     = "9a5a8d6f-c926-46e3-89d4-ed3472ea0edc"
+}
